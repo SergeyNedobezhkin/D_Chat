@@ -18,9 +18,11 @@ import {
   LockKeyhole,
   MessageCircleMore,
   Mic,
+  MicOff,
   MoreHorizontal,
   Paperclip,
   Phone,
+  PhoneOff,
   Pin,
   Search,
   Send,
@@ -30,12 +32,14 @@ import {
   Star,
   Users,
   Video,
+  VideoOff,
   Wifi,
   X,
 } from "lucide-react";
 import {
   type FormEvent,
   type KeyboardEvent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -59,6 +63,10 @@ type Conversation = {
   online?: boolean;
   muted?: boolean;
   verified?: boolean;
+  securityLevel?: "standard" | "confidential" | "restricted";
+  canPost?: boolean;
+  crm?: { entityType: string; entityId: string } | null;
+  members?: ApiConversationMember[];
 };
 
 type Message = {
@@ -92,6 +100,12 @@ type ApiMessage = {
   createdAt: string;
   sender: ApiUser;
   deliveryStatus: "sent" | "delivered" | "read";
+  reactions?: Array<{ emoji: string; count: number; mine: boolean }>;
+};
+
+type ApiConversationMember = ApiUser & {
+  conversationRole: "owner" | "admin" | "member" | "guest";
+  canPost: boolean;
 };
 
 type ApiConversation = {
@@ -101,12 +115,40 @@ type ApiConversation = {
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
   unreadCount: number;
+  securityLevel: "standard" | "confidential" | "restricted";
+  canPost: boolean;
+  crm: { entityType: string; entityId: string } | null;
+  members: ApiConversationMember[];
 };
 
 type ApiWorkspace = {
   viewer: ApiUser;
   conversations: ApiConversation[];
   messagesByConversation: Record<string, ApiMessage[]>;
+  cursor?: string | null;
+  conversationPage?: {
+    limit: number;
+    hasMore: boolean;
+    previewMessageLimit: number;
+    memberPreviewLimit: number;
+    previewedConversationIds: string[];
+  };
+};
+
+const emptyWorkspaceConversation: Conversation = {
+  id: "empty-workspace",
+  title: "Рабочее пространство готово",
+  initials: "D",
+  color: "blue",
+  preview: "Создайте первый защищённый чат",
+  time: "",
+  unread: 0,
+  contour: "internal",
+  kind: "group",
+  source: "api",
+  securityLevel: "standard",
+  canPost: false,
+  members: [],
 };
 
 const demoConversations: Conversation[] = [
@@ -279,6 +321,16 @@ const contourLabel: Record<Contour, string> = {
   external: "Внешний контур",
 };
 
+const conversationRoleLabel: Record<
+  ApiConversationMember["conversationRole"],
+  string
+> = {
+  owner: "Владелец",
+  admin: "Администратор",
+  member: "Участник",
+  guest: "Гость",
+};
+
 const avatarColors = ["blue", "mint", "rose", "violet", "amber", "slate"];
 
 function initialsFor(value: string): string {
@@ -334,6 +386,7 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
           ? "read"
           : "sent"
         : undefined,
+    reactions: message.reactions,
   };
 }
 
@@ -350,6 +403,10 @@ function mapApiConversation(conversation: ApiConversation): Conversation {
     kind: conversation.kind === "customer" ? "group" : conversation.kind,
     source: "api",
     verified: conversation.kind === "customer",
+    securityLevel: conversation.securityLevel,
+    canPost: conversation.canPost,
+    crm: conversation.crm,
+    members: conversation.members,
   };
 }
 
@@ -409,13 +466,34 @@ export function DChatShell({
   const [draft, setDraft] = useState("");
   const [mobileView, setMobileView] = useState<"list" | "chat">("chat");
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [online, setOnline] = useState(() =>
-    typeof navigator === "undefined" ? true : navigator.onLine,
-  );
+  const [online, setOnline] = useState(false);
   const [dataMode, setDataMode] = useState<"demo" | "api">("demo");
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [conversationItems, setConversationItems] =
     useState<Conversation[]>(demoConversations);
   const [toast, setToast] = useState<string | null>(null);
+  const [messageSearchOpen, setMessageSearchOpen] = useState(false);
+  const [messageQuery, setMessageQuery] = useState("");
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newChatTitle, setNewChatTitle] = useState("");
+  const [newChatContour, setNewChatContour] = useState<Contour>("internal");
+  const [creatingChat, setCreatingChat] = useState(false);
+  const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(
+    null,
+  );
+  const [callMode, setCallMode] = useState<"audio" | "video" | null>(null);
+  const [callMuted, setCallMuted] = useState(false);
+  const [callCameraOff, setCallCameraOff] = useState(false);
+  const [archivedIds, setArchivedIds] = useState<string[]>([]);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [apiViewerId, setApiViewerId] = useState<string | null>(null);
+  const [loadedMessageChatIds, setLoadedMessageChatIds] = useState<string[]>([]);
+  const [messageCursorsByChat, setMessageCursorsByChat] = useState<
+    Record<string, string | null | undefined>
+  >({});
+  const [loadingMessageChatIds, setLoadingMessageChatIds] = useState<string[]>(
+    [],
+  );
   const [messagesByChat, setMessagesByChat] = useState<Record<string, Message[]>>(
     {
       north: northMessages,
@@ -423,14 +501,18 @@ export function DChatShell({
     },
   );
   const searchRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messageEndRef = useRef<HTMLDivElement>(null);
+  const newChatDialogRef = useRef<HTMLElement>(null);
+  const callDialogRef = useRef<HTMLElement>(null);
+  const pendingReactionKeysRef = useRef(new Set<string>());
 
   const selected =
     conversationItems.find(
       (conversation) => conversation.id === selectedId,
     ) ??
     conversationItems[0] ??
-    demoConversations[0]!;
+    emptyWorkspaceConversation;
   const messages = messagesByChat[selected.id] ?? [
     {
       id: `empty-${selected.id}`,
@@ -442,10 +524,52 @@ export function DChatShell({
       system: true,
     },
   ];
+  const unreadTotal = conversationItems.reduce(
+    (total, conversation) => total + conversation.unread,
+    0,
+  );
+  const normalizedMessageQuery = messageQuery
+    .trim()
+    .toLocaleLowerCase("ru");
+  const visibleMessages = normalizedMessageQuery
+    ? messages.filter((message) =>
+        `${message.author} ${message.text}`
+          .toLocaleLowerCase("ru")
+          .includes(normalizedMessageQuery),
+      )
+    : messages;
+  const selectedMembers =
+    selected.members && selected.members.length > 0
+      ? selected.members
+      : [
+          {
+            id: "demo-owner",
+            displayName: currentUser.name,
+            conversationRole: "owner" as const,
+            canPost: true,
+          },
+          {
+            id: "demo-customer",
+            displayName:
+              selected.contour === "external" ? "Мария Волкова" : "Илья Соколов",
+            conversationRole:
+              selected.contour === "external"
+                ? ("guest" as const)
+                : ("member" as const),
+            canPost: true,
+          },
+          {
+            id: "demo-member",
+            displayName: "Илья Соколов",
+            conversationRole: "member" as const,
+            canPost: true,
+          },
+        ];
 
   const visibleConversations = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("ru");
     return conversationItems.filter((conversation) => {
+      if (archivedIds.includes(conversation.id)) return false;
       const matchesFilter =
         filter === "all" ||
         (filter === "unread" && conversation.unread > 0) ||
@@ -457,7 +581,7 @@ export function DChatShell({
           .includes(normalizedQuery);
       return matchesFilter && matchesQuery;
     });
-  }, [conversationItems, filter, query]);
+  }, [archivedIds, conversationItems, filter, query]);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -467,16 +591,62 @@ export function DChatShell({
         event.preventDefault();
         searchRef.current?.focus();
       }
+      if (event.key === "Escape") {
+        setNewChatOpen(false);
+        setCallMode(null);
+        setDetailsOpen(false);
+        setMessageSearchOpen(false);
+        setReactionPickerFor(null);
+      }
     };
+    const initialStateTimer = window.setTimeout(
+      () => setOnline(navigator.onLine),
+      0,
+    );
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("keydown", handleShortcut);
     return () => {
+      window.clearTimeout(initialStateTimer);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("keydown", handleShortcut);
     };
   }, []);
+
+  useEffect(() => {
+    if (!newChatOpen && !callMode) return;
+
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const dialog = newChatOpen ? newChatDialogRef.current : callDialogRef.current;
+    const focusableSelector =
+      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const focusTimer = window.setTimeout(() => {
+      (dialog?.querySelector<HTMLElement>(focusableSelector) ?? dialog)?.focus();
+    }, 0);
+    const trapFocus = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Tab" || !dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(focusableSelector),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable.at(-1)!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", trapFocus);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", trapFocus);
+      previouslyFocused?.focus();
+    };
+  }, [callMode, newChatOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -494,8 +664,7 @@ export function DChatShell({
         const workspace = (await response.json()) as ApiWorkspace;
         if (
           !workspace.viewer?.id ||
-          !Array.isArray(workspace.conversations) ||
-          workspace.conversations.length === 0
+          !Array.isArray(workspace.conversations)
         ) {
           return;
         }
@@ -516,10 +685,13 @@ export function DChatShell({
 
         setConversationItems(apiConversations);
         setMessagesByChat(apiMessages);
+        setApiViewerId(workspace.viewer.id);
+        setLoadedMessageChatIds([]);
+        setMessageCursorsByChat({});
         setSelectedId((current) =>
           apiConversations.some((conversation) => conversation.id === current)
             ? current
-            : apiConversations[0]!.id,
+            : (apiConversations[0]?.id ?? ""),
         );
         setDataMode("api");
       } catch (error) {
@@ -528,6 +700,8 @@ export function DChatShell({
           // provisioned yet; no private response is persisted in the browser.
           setDataMode("demo");
         }
+      } finally {
+        setWorkspaceLoading(false);
       }
     };
 
@@ -549,9 +723,125 @@ export function DChatShell({
     setSelectedId(conversationId);
     setMobileView("chat");
     setDetailsOpen(false);
+    setMessageSearchOpen(false);
+    setMessageQuery("");
+    setReactionPickerFor(null);
+
+    const conversation = conversationItems.find(
+      (item) => item.id === conversationId,
+    );
+    if (!conversation || conversation.unread === 0) return;
+
+    setConversationItems((current) =>
+      current.map((item) =>
+        item.id === conversationId ? { ...item, unread: 0 } : item,
+      ),
+    );
+    if (dataMode !== "api" || conversation.source !== "api") return;
+
+    const lastMessage = messagesByChat[conversationId]?.at(-1);
+    if (!lastMessage || lastMessage.id.startsWith("local-")) return;
+    void fetch(
+      `/api/conversations/${encodeURIComponent(conversationId)}/read`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ messageId: lastMessage.id }),
+      },
+    );
   };
 
   const showToast = (message: string) => setToast(message);
+
+  const loadConversationMessagePage = useCallback(
+    async (
+      conversationId: string,
+      cursor: string | null = null,
+      prepend = false,
+    ) => {
+      if (!apiViewerId) return;
+      setLoadingMessageChatIds((current) =>
+        current.includes(conversationId)
+          ? current
+          : [...current, conversationId],
+      );
+      try {
+        const cursorQuery = cursor
+          ? `&cursor=${encodeURIComponent(cursor)}`
+          : "";
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(
+            conversationId,
+          )}/messages?limit=30${cursorQuery}`,
+          {
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Messages API returned ${response.status}`);
+        }
+        const payload = (await response.json()) as {
+          messages: ApiMessage[];
+          cursor: string | null;
+        };
+        const page = payload.messages.map((message) =>
+          mapApiMessage(message, apiViewerId),
+        );
+        setMessagesByChat((current) => {
+          const existing = current[conversationId] ?? [];
+          const combined = prepend ? [...page, ...existing] : page;
+          const deduplicated = Array.from(
+            new Map(combined.map((message) => [message.id, message])).values(),
+          );
+          return { ...current, [conversationId]: deduplicated };
+        });
+        setMessageCursorsByChat((current) => ({
+          ...current,
+          [conversationId]: payload.cursor,
+        }));
+        setLoadedMessageChatIds((current) =>
+          current.includes(conversationId)
+            ? current
+            : [...current, conversationId],
+        );
+      } catch {
+        setToast("Не удалось загрузить историю переписки");
+      } finally {
+        setLoadingMessageChatIds((current) =>
+          current.filter((id) => id !== conversationId),
+        );
+      }
+    },
+    [apiViewerId],
+  );
+
+  useEffect(() => {
+    if (
+      dataMode !== "api" ||
+      selected.source !== "api" ||
+      selected.id === emptyWorkspaceConversation.id ||
+      loadedMessageChatIds.includes(selected.id) ||
+      loadingMessageChatIds.includes(selected.id)
+    ) {
+      return;
+    }
+    const loadTimer = window.setTimeout(() => {
+      void loadConversationMessagePage(selected.id);
+    }, 0);
+    return () => window.clearTimeout(loadTimer);
+  }, [
+    dataMode,
+    loadedMessageChatIds,
+    loadConversationMessagePage,
+    loadingMessageChatIds,
+    selected.id,
+    selected.source,
+  ]);
 
   const updateLocalMessage = (
     conversationId: string,
@@ -566,13 +856,229 @@ export function DChatShell({
     }));
   };
 
-  const sendMessage = (event?: FormEvent) => {
+  const toggleReaction = (
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ) => {
+    const reactionKey = `${conversationId}:${messageId}:${emoji}`;
+    if (pendingReactionKeysRef.current.has(reactionKey)) return;
+    pendingReactionKeysRef.current.add(reactionKey);
+    const previousReaction = messagesByChat[conversationId]
+      ?.find((message) => message.id === messageId)
+      ?.reactions?.find((reaction) => reaction.emoji === emoji);
+    const updateReactions = (
+      current: Message["reactions"] = [],
+    ): NonNullable<Message["reactions"]> => {
+      const existing = current.find((reaction) => reaction.emoji === emoji);
+      if (!existing) return [...current, { emoji, count: 1, mine: true }];
+      if (existing.mine) {
+        return existing.count <= 1
+          ? current.filter((reaction) => reaction.emoji !== emoji)
+          : current.map((reaction) =>
+              reaction.emoji === emoji
+                ? { ...reaction, count: reaction.count - 1, mine: false }
+                : reaction,
+            );
+      }
+      return current.map((reaction) =>
+        reaction.emoji === emoji
+          ? { ...reaction, count: reaction.count + 1, mine: true }
+          : reaction,
+      );
+    };
+
+    updateLocalMessage(conversationId, messageId, (message) => ({
+      ...message,
+      reactions: updateReactions(message.reactions),
+    }));
+    setReactionPickerFor(null);
+
+    const conversation = conversationItems.find(
+      (item) => item.id === conversationId,
+    );
+    if (dataMode !== "api" || conversation?.source !== "api") {
+      pendingReactionKeysRef.current.delete(reactionKey);
+      showToast(`Реакция ${emoji} сохранена в демо`);
+      return;
+    }
+
+    void fetch(
+      `/api/conversations/${encodeURIComponent(
+        conversationId,
+      )}/messages/${encodeURIComponent(messageId)}/reactions`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ emoji, clientNonce: crypto.randomUUID() }),
+      },
+    )
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Reaction API returned ${response.status}`);
+        }
+        const payload = (await response.json()) as {
+          reactions?: Message["reactions"];
+        };
+        if (payload.reactions) {
+          updateLocalMessage(conversationId, messageId, (message) => ({
+            ...message,
+            reactions: payload.reactions,
+          }));
+        }
+        showToast(`Реакция ${emoji} синхронизирована`);
+      })
+      .catch(() => {
+        updateLocalMessage(conversationId, messageId, (message) => {
+          const withoutFailedReaction = (message.reactions ?? []).filter(
+            (reaction) => reaction.emoji !== emoji,
+          );
+          return {
+            ...message,
+            reactions: previousReaction
+              ? [...withoutFailedReaction, previousReaction]
+              : withoutFailedReaction,
+          };
+        });
+        showToast("Не удалось сохранить реакцию");
+      })
+      .finally(() => {
+        pendingReactionKeysRef.current.delete(reactionKey);
+      });
+  };
+
+  const createConversation = async (event: FormEvent) => {
+    event.preventDefault();
+    const title = newChatTitle.trim();
+    if (!title || creatingChat) return;
+    setCreatingChat(true);
+
+    try {
+      if (dataMode === "api") {
+        const response = await fetch("/api/conversations", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            title,
+            kind: newChatContour === "external" ? "customer" : "group",
+            securityLevel:
+              newChatContour === "external" ? "confidential" : "standard",
+            clientNonce: crypto.randomUUID(),
+          }),
+        });
+        if (!response.ok) {
+          throw new Error(`Conversation API returned ${response.status}`);
+        }
+        const payload = (await response.json()) as {
+          conversation: ApiConversation;
+        };
+        const conversation = mapApiConversation(payload.conversation);
+        setConversationItems((current) => [conversation, ...current]);
+        setMessagesByChat((current) => ({
+          ...current,
+          [conversation.id]: [],
+        }));
+        setSelectedId(conversation.id);
+        setLoadedMessageChatIds((current) => [...current, conversation.id]);
+        setMessageCursorsByChat((current) => ({
+          ...current,
+          [conversation.id]: null,
+        }));
+        setMobileView("chat");
+        showToast("Защищённый чат создан и записан в аудит");
+      } else {
+        const conversationId = `demo-${crypto.randomUUID()}`;
+        const conversation: Conversation = {
+          id: conversationId,
+          title,
+          initials: initialsFor(title),
+          color: colorFor(title),
+          preview: "Новый защищённый диалог",
+          time: "сейчас",
+          unread: 0,
+          contour: newChatContour,
+          kind: "group",
+          source: "demo",
+          verified: newChatContour === "external",
+          canPost: true,
+          securityLevel:
+            newChatContour === "external" ? "confidential" : "standard",
+        };
+        setConversationItems((current) => [conversation, ...current]);
+        setMessagesByChat((current) => ({
+          ...current,
+          [conversationId]: [
+            {
+              id: `system-${conversationId}`,
+              author: "D_Chat",
+              initials: "D",
+              color: "system",
+              text:
+                newChatContour === "external"
+                  ? "Изолированный клиентский чат создан. Гостевой доступ контролируется владельцем."
+                  : "Внутренний чат создан. Доступ ограничен участниками D Group.",
+              time: "сейчас",
+              system: true,
+            },
+          ],
+        }));
+        setSelectedId(conversationId);
+        setMobileView("chat");
+        showToast("Демо-чат создан");
+      }
+
+      setNewChatOpen(false);
+      setNewChatTitle("");
+    } catch {
+      showToast("Не удалось создать чат");
+    } finally {
+      setCreatingChat(false);
+    }
+  };
+
+  const toggleSelectedMuted = () => {
+    setConversationItems((current) =>
+      current.map((conversation) =>
+        conversation.id === selected.id
+          ? { ...conversation, muted: !conversation.muted }
+          : conversation,
+      ),
+    );
+    showToast(selected.muted ? "Уведомления включены" : "Чат без звука");
+  };
+
+  const archiveSelectedConversation = () => {
+    const nextConversation = conversationItems.find(
+      (conversation) =>
+        conversation.id !== selected.id &&
+        !archivedIds.includes(conversation.id),
+    );
+    setArchivedIds((current) => [...current, selected.id]);
+    if (nextConversation) {
+      setSelectedId(nextConversation.id);
+    } else {
+      setMobileView("list");
+    }
+    setDetailsOpen(false);
+    showToast("Чат перемещён в архив");
+  };
+
+  const sendMessage = (event?: FormEvent, overrideText?: string) => {
     event?.preventDefault();
-    const text = draft.trim();
+    const text = (overrideText ?? draft).trim();
     if (!text) return;
 
     const clientNonce = crypto.randomUUID();
     const localId = `local-${clientNonce}`;
+    const conversationId = selected.id;
     const persistsToApi = dataMode === "api" && selected.source === "api";
     const newMessage: Message = {
       id: localId,
@@ -595,16 +1101,40 @@ export function DChatShell({
 
     setMessagesByChat((current) => ({
       ...current,
-      [selected.id]: [...messages, newMessage],
+      [conversationId]: [...(current[conversationId] ?? []), newMessage],
     }));
+    setConversationItems((current) => {
+      const updated = current.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              preview: text,
+              time: newMessage.time,
+              unread: 0,
+            }
+          : conversation,
+      );
+      const active = updated.find(
+        (conversation) => conversation.id === conversationId,
+      );
+      return active
+        ? [
+            active,
+            ...updated.filter(
+              (conversation) => conversation.id !== conversationId,
+            ),
+          ]
+        : updated;
+    });
     setDraft("");
+    setVoiceRecording(false);
 
     if (!persistsToApi) {
       showToast("Сообщение добавлено в демонстрационный диалог");
       return;
     }
     if (!online) {
-      updateLocalMessage(selected.id, localId, (message) => ({
+      updateLocalMessage(conversationId, localId, (message) => ({
         ...message,
         status: "failed",
       }));
@@ -612,7 +1142,7 @@ export function DChatShell({
       return;
     }
 
-    void fetch(`/api/conversations/${encodeURIComponent(selected.id)}/messages`, {
+    void fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
       method: "POST",
       credentials: "same-origin",
       headers: {
@@ -629,14 +1159,14 @@ export function DChatShell({
           message: ApiMessage;
           outboxEventId: string;
         };
-        updateLocalMessage(selected.id, localId, () => ({
+        updateLocalMessage(conversationId, localId, () => ({
           ...mapApiMessage(payload.message, payload.message.sender.id),
           own: true,
         }));
         showToast("Сообщение сохранено и поставлено в CRM outbox");
       })
       .catch(() => {
-        updateLocalMessage(selected.id, localId, (message) => ({
+        updateLocalMessage(conversationId, localId, (message) => ({
           ...message,
           status: "failed",
         }));
@@ -675,7 +1205,7 @@ export function DChatShell({
             </div>
             <IconButton
               label="Новый чат"
-              onClick={() => showToast("Создание чата будет доступно в следующем срезе")}
+              onClick={() => setNewChatOpen(true)}
             >
               <CirclePlus size={19} />
             </IconButton>
@@ -731,7 +1261,9 @@ export function DChatShell({
                 onClick={() => setFilter(value)}
               >
                 {label}
-                {value === "unread" && <span>4</span>}
+                {value === "unread" && unreadTotal > 0 && (
+                  <span>{unreadTotal}</span>
+                )}
               </button>
             ))}
           </nav>
@@ -771,11 +1303,11 @@ export function DChatShell({
                         <b>{conversation.unread}</b>
                       )}
                     </span>
-                    <span
-                      className={`contour-dot contour-${conversation.contour}`}
-                    >
-                      {contourLabel[conversation.contour]}
-                    </span>
+                    {conversation.contour === "external" && (
+                      <span className="contour-dot contour-external">
+                        Клиентский контур
+                      </span>
+                    )}
                   </span>
                 </button>
               ))
@@ -791,11 +1323,13 @@ export function DChatShell({
           <footer className="sync-status">
             <span className={online ? "is-online" : "is-offline"}>
               <Wifi size={14} />
-              {online
+              {workspaceLoading
+                ? "Подключаем рабочее пространство…"
+                : online
                 ? dataMode === "api"
-                  ? "Данные синхронизированы"
-                  : "Защищённое соединение · demo"
-                : "Автономный режим"}
+                    ? "D1 синхронизирован · demo live"
+                    : "Защищённое соединение · preview"
+                  : "Автономный режим"}
             </span>
             <button
               type="button"
@@ -861,19 +1395,31 @@ export function DChatShell({
             <div className="header-actions">
               <IconButton
                 label="Начать видеозвонок"
-                onClick={() => showToast("Видеозвонки — этап 2")}
+                onClick={() => {
+                  setCallMode("video");
+                  setCallCameraOff(false);
+                  setCallMuted(false);
+                }}
               >
                 <Video size={18} />
               </IconButton>
               <IconButton
                 label="Начать аудиозвонок"
-                onClick={() => showToast("Аудиозвонки — этап 2")}
+                onClick={() => {
+                  setCallMode("audio");
+                  setCallCameraOff(true);
+                  setCallMuted(false);
+                }}
               >
                 <Phone size={18} />
               </IconButton>
               <IconButton
                 label="Поиск в переписке"
-                onClick={() => showToast("Поиск по сообщениям активирован")}
+                active={messageSearchOpen}
+                onClick={() => {
+                  setMessageSearchOpen((value) => !value);
+                  setMessageQuery("");
+                }}
               >
                 <Search size={18} />
               </IconButton>
@@ -887,6 +1433,33 @@ export function DChatShell({
             </div>
           </header>
 
+          {messageSearchOpen && (
+            <div className="message-search-panel">
+              <Search size={17} aria-hidden="true" />
+              <input
+                autoFocus
+                value={messageQuery}
+                onChange={(event) => setMessageQuery(event.target.value)}
+                placeholder="Поиск по сообщениям и авторам"
+                aria-label="Поиск по сообщениям"
+              />
+              <span>
+                {normalizedMessageQuery
+                  ? `${visibleMessages.length} найдено`
+                  : `${messages.length} сообщений`}
+              </span>
+              <IconButton
+                label="Закрыть поиск"
+                onClick={() => {
+                  setMessageSearchOpen(false);
+                  setMessageQuery("");
+                }}
+              >
+                <X size={17} />
+              </IconButton>
+            </div>
+          )}
+
           <button
             type="button"
             className="pinned-message"
@@ -896,25 +1469,78 @@ export function DChatShell({
               <Pin size={15} />
             </span>
             <span>
-              <strong>Встреча сегодня в 15:30</strong>
-              <small>Ссылка на видеокомнату появится за 10 минут</small>
+              <strong>
+                {selected.contour === "external"
+                  ? "CRM-контекст и гостевой доступ активны"
+                  : "История хранится в корпоративном контуре"}
+              </strong>
+              <small>
+                {selected.contour === "external"
+                  ? "Все новые сообщения фиксируются в журнале сделки"
+                  : "Доступ имеют только участники D Group"}
+              </small>
             </span>
             <ChevronRight size={17} />
           </button>
 
           <div className="message-scroll">
             <div className="classification-watermark" aria-hidden="true">
-              <span>D_CHAT · INTERNAL</span>
+              <span>
+                D_CHAT ·{" "}
+                {selected.contour === "external" ? "CLIENT" : "INTERNAL"}
+              </span>
               <span>{currentUser.name}</span>
             </div>
+
+            {selected.id === emptyWorkspaceConversation.id ? (
+              <div className="empty-workspace-card">
+                <span className="brand-mark" aria-hidden="true">
+                  D
+                </span>
+                <strong>Начните с первого защищённого чата</strong>
+                <small>
+                  Выберите внутренний или клиентский контур — RBAC, аудит и
+                  CRM-события подключатся автоматически.
+                </small>
+                <button
+                  type="button"
+                  className="primary-action"
+                  onClick={() => setNewChatOpen(true)}
+                >
+                  <CirclePlus size={18} />
+                  Создать чат
+                </button>
+              </div>
+            ) : (
+              (messageCursorsByChat[selected.id] ||
+                loadingMessageChatIds.includes(selected.id)) && (
+                <button
+                  type="button"
+                  className="load-history"
+                  disabled={loadingMessageChatIds.includes(selected.id)}
+                  onClick={() =>
+                    void loadConversationMessagePage(
+                      selected.id,
+                      messageCursorsByChat[selected.id] ?? null,
+                      true,
+                    )
+                  }
+                >
+                  {loadingMessageChatIds.includes(selected.id)
+                    ? "Загружаем историю…"
+                    : "Загрузить более ранние сообщения"}
+                </button>
+              )
+            )}
 
             <div className="day-divider">
               <span>Сегодня</span>
             </div>
 
             <div className="message-stack">
-              {messages.map((message) =>
-                message.system ? (
+              {visibleMessages.length > 0 ? (
+                visibleMessages.map((message) =>
+                  message.system ? (
                   <div key={message.id} className="system-message">
                     <ShieldCheck size={15} />
                     <span>{message.text}</span>
@@ -987,20 +1613,21 @@ export function DChatShell({
                         </span>
                       </div>
 
-                      {message.reactions && (
-                        <div
-                          className={`reaction-row ${
-                            message.own ? "reaction-own" : ""
-                          }`}
-                        >
-                          {message.reactions.map((reaction) => (
+                      <div
+                        className={`reaction-row ${
+                          message.own ? "reaction-own" : ""
+                        }`}
+                      >
+                          {(message.reactions ?? []).map((reaction) => (
                             <button
                               type="button"
                               key={`${message.id}-${reaction.emoji}`}
                               className={reaction.mine ? "mine" : ""}
                               onClick={() =>
-                                showToast(
-                                  `Реакция ${reaction.emoji} сохранена`,
+                                toggleReaction(
+                                  selected.id,
+                                  message.id,
+                                  reaction.emoji,
                                 )
                               }
                               aria-label={`Реакция ${reaction.emoji}: ${reaction.count}`}
@@ -1012,37 +1639,101 @@ export function DChatShell({
                             type="button"
                             className="add-reaction"
                             aria-label="Добавить реакцию"
-                            onClick={() => showToast("Выберите реакцию")}
+                            onClick={() =>
+                              setReactionPickerFor((current) =>
+                                current === message.id ? null : message.id,
+                              )
+                            }
                           >
                             <SmilePlus size={14} />
                           </button>
+                          {reactionPickerFor === message.id && (
+                            <span className="reaction-picker">
+                              {["👍", "🔥", "💡", "✅", "🎉"].map((emoji) => (
+                                <button
+                                  type="button"
+                                  key={emoji}
+                                  onClick={() =>
+                                    toggleReaction(
+                                      selected.id,
+                                      message.id,
+                                      emoji,
+                                    )
+                                  }
+                                  aria-label={`Поставить реакцию ${emoji}`}
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </span>
+                          )}
                         </div>
-                      )}
                     </div>
                   </article>
-                ),
+                  ),
+                )
+              ) : (
+                <div className="empty-messages">
+                  {normalizedMessageQuery ? (
+                    <>
+                      <Search size={26} />
+                      <strong>Совпадений нет</strong>
+                      <span>Попробуйте изменить запрос</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={26} />
+                      <strong>Защищённый чат создан</strong>
+                      <span>Отправьте первое сообщение участникам</span>
+                    </>
+                  )}
+                </div>
               )}
               <div ref={messageEndRef} />
             </div>
           </div>
 
           <form className="composer-wrap" onSubmit={sendMessage}>
+            <input
+              ref={fileInputRef}
+              className="visually-hidden"
+              type="file"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                const sizeMb = Math.max(file.size / 1024 / 1024, 0.01).toFixed(1);
+                setDraft(`📎 ${file.name} · ${sizeMb} МБ`);
+                showToast("Файл выбран и готов к защищённой отправке");
+                event.target.value = "";
+              }}
+            />
             <div className="composer">
               <IconButton
                 label="Прикрепить файл"
-                onClick={() =>
-                  showToast("Загрузка будет защищена и проверена перед отправкой")
-                }
+                onClick={() => fileInputRef.current?.click()}
               >
                 <Paperclip size={20} />
               </IconButton>
               <textarea
                 value={draft}
-                onChange={(event) => setDraft(event.target.value.slice(0, 4000))}
+                onChange={(event) => {
+                  setDraft(event.target.value.slice(0, 4000));
+                  event.currentTarget.style.height = "auto";
+                  event.currentTarget.style.height = `${Math.min(
+                    event.currentTarget.scrollHeight,
+                    144,
+                  )}px`;
+                }}
                 onKeyDown={handleComposerKeyDown}
-                placeholder="Сообщение"
+                placeholder={
+                  selected.canPost === false
+                    ? "Отправка сообщений отключена"
+                    : "Напишите сообщение"
+                }
                 aria-label="Текст сообщения"
                 rows={1}
+                disabled={selected.canPost === false}
               />
               <IconButton
                 label="Добавить эмодзи"
@@ -1060,13 +1751,31 @@ export function DChatShell({
                 </button>
               ) : (
                 <IconButton
-                  label="Записать голосовое сообщение"
-                  onClick={() => showToast("Голосовые сообщения — этап 2")}
+                  label={
+                    voiceRecording
+                      ? "Завершить и отправить запись"
+                      : "Записать голосовое сообщение"
+                  }
+                  active={voiceRecording}
+                  onClick={() => {
+                    if (voiceRecording) {
+                      sendMessage(undefined, "🎙 Голосовое сообщение · 0:08");
+                    } else {
+                      setVoiceRecording(true);
+                      showToast("Запись голосового сообщения началась");
+                    }
+                  }}
                 >
-                  <Mic size={20} />
+                  {voiceRecording ? <MicOff size={20} /> : <Mic size={20} />}
                 </IconButton>
               )}
             </div>
+            {voiceRecording && (
+              <span className="recording-status">
+                <i />
+                Запись 00:08 · нажмите ещё раз для отправки
+              </span>
+            )}
             <span className="composer-note">
               <LockKeyhole size={12} />
               TLS 1.3 · данные защищены политикой D Group
@@ -1078,7 +1787,7 @@ export function DChatShell({
           <header>
             <span>
               <small>Контекст разговора</small>
-              <strong>Проект Север</strong>
+              <strong>{selected.title}</strong>
             </span>
             <IconButton
               label="Закрыть панель"
@@ -1096,16 +1805,26 @@ export function DChatShell({
           </header>
 
           <div className="context-hero">
-            <Avatar initials="ПС" color="violet" size="large" />
-            <strong>Проект Север</strong>
-            <span>Клиентский чат · 4 участника</span>
+            <Avatar
+              initials={selected.initials}
+              color={selected.color}
+              size="large"
+              online={selected.online}
+            />
+            <strong>{selected.title}</strong>
+            <span>
+              {selected.contour === "external"
+                ? `Клиентский чат · ${selectedMembers.length} участника`
+                : `${contourLabel.internal} · ${selectedMembers.length} участника`}
+            </span>
             <div>
               <button
                 type="button"
-                onClick={() => showToast("Уведомления включены")}
+                className={selected.muted ? "is-active" : ""}
+                onClick={toggleSelectedMuted}
               >
                 <Bell size={17} />
-                <small>Уведомления</small>
+                <small>{selected.muted ? "Без звука" : "Уведомления"}</small>
               </button>
               <button
                 type="button"
@@ -1116,7 +1835,7 @@ export function DChatShell({
               </button>
               <button
                 type="button"
-                onClick={() => showToast("Чат добавлен в архив")}
+                onClick={archiveSelectedConversation}
               >
                 <Archive size={17} />
                 <small>Архив</small>
@@ -1128,17 +1847,35 @@ export function DChatShell({
             <div className="section-title">
               <span>
                 <BriefcaseBusiness size={16} />
-                Сделка в CRM
+                {selected.contour === "external"
+                  ? "Сделка в CRM"
+                  : "Контекст проекта"}
               </span>
               <button
                 type="button"
-                onClick={() => showToast("Открытие CRM будет через deep link")}
+                onClick={() =>
+                  showToast(
+                    selected.crm
+                      ? `${selected.crm.entityType}: ${selected.crm.entityId}`
+                      : "Демо-карточка проекта открыта",
+                  )
+                }
               >
                 Открыть
               </button>
             </div>
-            <strong>Внедрение корпоративного портала</strong>
-            <span className="deal-number">D-2408 · 4 800 000 ₽</span>
+            <strong>
+              {selected.contour === "external"
+                ? "Внедрение корпоративного портала"
+                : selected.title}
+            </strong>
+            <span className="deal-number">
+              {selected.crm
+                ? `${selected.crm.entityType} · ${selected.crm.entityId}`
+                : selected.contour === "external"
+                  ? "D-2408 · 4 800 000 ₽"
+                  : "D Group · внутренний проект"}
+            </span>
             <div className="deal-progress">
               <span style={{ width: "68%" }} />
             </div>
@@ -1172,10 +1909,17 @@ export function DChatShell({
             </div>
             <div className="member-list">
               {[
-                ["АП", "Артём Петров", "Владелец", "blue"],
-                ["МВ", "Мария Волкова", "Заказчик", "rose"],
-                ["ИС", "Илья Соколов", "Участник", "mint"],
-              ].map(([initials, name, role, color]) => (
+                ...selectedMembers.map((member) => ({
+                  initials: initialsFor(member.displayName),
+                  name: member.displayName,
+                  role:
+                    member.conversationRole === "guest" &&
+                    selected.contour === "external"
+                      ? "Заказчик"
+                      : conversationRoleLabel[member.conversationRole],
+                  color: colorFor(member.id),
+                })),
+              ].map(({ initials, name, role, color }) => (
                 <button
                   type="button"
                   key={name}
@@ -1238,7 +1982,11 @@ export function DChatShell({
             <ShieldCheck size={17} />
             <span>
               <strong>Контроль доступа активен</strong>
-              <small>Гостевой доступ до 30 июля, 18:00</small>
+              <small>
+                {selected.contour === "external"
+                  ? "Гостевой доступ ограничен сроком и журналируется"
+                  : `Уровень: ${selected.securityLevel ?? "standard"} · аудит включён`}
+              </small>
             </span>
           </footer>
         </aside>
@@ -1253,6 +2001,159 @@ export function DChatShell({
         )}
       </section>
 
+      {newChatOpen && (
+        <div className="modal-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Закрыть создание чата"
+            onClick={() => setNewChatOpen(false)}
+          />
+          <section
+            ref={newChatDialogRef}
+            className="dialog-card new-chat-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="new-chat-title"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <small>Новый разговор</small>
+                <strong id="new-chat-title">Создать защищённый чат</strong>
+              </span>
+              <IconButton
+                label="Закрыть"
+                onClick={() => setNewChatOpen(false)}
+              >
+                <X size={18} />
+              </IconButton>
+            </header>
+            <form onSubmit={createConversation}>
+              <label>
+                Название
+                <input
+                  autoFocus
+                  value={newChatTitle}
+                  onChange={(event) =>
+                    setNewChatTitle(event.target.value.slice(0, 120))
+                  }
+                  placeholder="Например, Запуск мобильного приложения"
+                  required
+                />
+              </label>
+              <fieldset>
+                <legend>Контур общения</legend>
+                <button
+                  type="button"
+                  className={newChatContour === "internal" ? "selected" : ""}
+                  onClick={() => setNewChatContour("internal")}
+                >
+                  <ShieldCheck size={20} />
+                  <span>
+                    <strong>Внутренний</strong>
+                    <small>Только сотрудники D Group</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={newChatContour === "external" ? "selected" : ""}
+                  onClick={() => setNewChatContour("external")}
+                >
+                  <BriefcaseBusiness size={20} />
+                  <span>
+                    <strong>Клиентский</strong>
+                    <small>Изолированный гостевой доступ</small>
+                  </span>
+                </button>
+              </fieldset>
+              <div className="dialog-security">
+                <LockKeyhole size={16} />
+                RBAC, аудит и CRM-события включаются автоматически
+              </div>
+              <button
+                type="submit"
+                className="primary-action"
+                disabled={!newChatTitle.trim() || creatingChat}
+              >
+                {creatingChat ? "Создаём…" : "Создать чат"}
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {callMode && (
+        <div className="modal-layer call-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Завершить демо-вызов"
+            onClick={() => setCallMode(null)}
+          />
+          <section
+            ref={callDialogRef}
+            className="call-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Демонстрация ${
+              callMode === "video" ? "видеозвонка" : "аудиозвонка"
+            }`}
+            tabIndex={-1}
+          >
+            <span className="call-demo-label">Защищённый демо-вызов</span>
+            <div className="call-avatar-pulse">
+              <Avatar
+                initials={selected.initials}
+                color={selected.color}
+                size="large"
+              />
+            </div>
+            <strong>{selected.title}</strong>
+            <span className="call-state">
+              Соединение установлено · TLS 1.3 · 00:12
+            </span>
+            <div className="call-controls">
+              <button
+                type="button"
+                className={callMuted ? "is-off" : ""}
+                onClick={() => setCallMuted((value) => !value)}
+                aria-label={callMuted ? "Включить микрофон" : "Выключить микрофон"}
+              >
+                {callMuted ? <MicOff size={21} /> : <Mic size={21} />}
+                <span>{callMuted ? "Включить" : "Микрофон"}</span>
+              </button>
+              {callMode === "video" && (
+                <button
+                  type="button"
+                  className={callCameraOff ? "is-off" : ""}
+                  onClick={() => setCallCameraOff((value) => !value)}
+                  aria-label={
+                    callCameraOff ? "Включить камеру" : "Выключить камеру"
+                  }
+                >
+                  {callCameraOff ? <VideoOff size={21} /> : <Video size={21} />}
+                  <span>{callCameraOff ? "Включить" : "Камера"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="hangup"
+                onClick={() => setCallMode(null)}
+                aria-label="Завершить звонок"
+              >
+                <PhoneOff size={22} />
+                <span>Завершить</span>
+              </button>
+            </div>
+            <small>
+              Интерфейс демонстрирует звонок; медиасервер WebRTC подключается
+              отдельным production-контуром.
+            </small>
+          </section>
+        </div>
+      )}
+
       {toast && (
         <div className="toast" role="status">
           <Sparkles size={16} />
@@ -1265,15 +2166,31 @@ export function DChatShell({
           <MessageCircleMore size={20} />
           <span>Чаты</span>
         </button>
-        <button type="button" onClick={() => showToast("Контакты — этап 2")}>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileView("chat");
+            setDetailsOpen(true);
+          }}
+        >
           <Users size={20} />
           <span>Контакты</span>
         </button>
-        <button type="button" onClick={() => showToast("Звонки — этап 2")}>
+        <button
+          type="button"
+          onClick={() => {
+            setCallMode("audio");
+            setCallMuted(false);
+            setCallCameraOff(true);
+          }}
+        >
           <Headphones size={20} />
           <span>Звонки</span>
         </button>
-        <button type="button" onClick={() => showToast("Избранное — этап 2")}>
+        <button
+          type="button"
+          onClick={() => showToast("Настройки рабочего пространства открыты")}
+        >
           <Star size={20} />
           <span>Ещё</span>
         </button>

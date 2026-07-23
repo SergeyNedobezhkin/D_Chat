@@ -30,6 +30,8 @@ export interface ChatSummary {
   unreadCount: number;
   lastMessage: MessageView | null;
   participants: ChatParticipant[];
+  participantCount?: number;
+  participantsTruncated?: boolean;
   crmLink: CrmEntityLink | null;
   updatedAt: string;
 }
@@ -67,3 +69,21 @@ export interface ListMessagesQuery {
   cursor?: string;
   limit?: number;
 }
+
+export interface ListChatsQuery {
+  cursor?: string;
+  limit?: number;
+}
+
+export interface TenantLimits {
+  messageMaxCharacters: number;
+  pageMaxItems: number;
+  socketMessagesPerMinute: number;
+  socketReadsPerMinute: number;
+  socketRoomChangesPerMinute: number;
+  typingEventsPerTenSeconds: number;
+  socketMaxInFlight: number;
+  outboxMaxBacklog: number;
+}
+
+export type UpdateTenantLimitsRequest = Partial<TenantLimits>;

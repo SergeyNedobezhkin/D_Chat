@@ -11,6 +11,7 @@ import {
 } from "@nestjs/platform-fastify";
 
 import { AppModule } from "./app.module";
+import { RedisSocketIoAdapter } from "./realtime/redis-socket-io.adapter";
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -55,6 +56,12 @@ async function bootstrap(): Promise<void> {
       transformOptions: { enableImplicitConversion: true },
     }),
   );
+  const socketAdapter = new RedisSocketIoAdapter(app);
+  await socketAdapter.connect(
+    config.getOrThrow<string>("REDIS_URL"),
+    config.getOrThrow<string>("SOCKET_IO_REDIS_PREFIX"),
+  );
+  app.useWebSocketAdapter(socketAdapter);
   app.enableShutdownHooks();
 
   const port = config.get<number>("PORT", 3001);

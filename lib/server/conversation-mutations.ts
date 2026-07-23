@@ -1,0 +1,498 @@
+import { and, eq, inArray, ne } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  auditLog,
+  conversations,
+  crmOutbox,
+  members,
+  operationRequests,
+  users,
+  type User,
+} from "@/db/schema";
+import { validateResourceId } from "./access";
+import { requireTenantRole } from "./auth";
+import type { PublicConversation, PublicUser } from "./chat";
+import { ApiError, requiredString } from "./http";
+import {
+  findOperationRequest,
+  isUniqueConstraintError,
+  operationRequestRow,
+  requestFingerprint,
+} from "./idempotency";
+
+const CREATE_SCOPE = "conversation.create";
+const KINDS = ["direct", "group", "channel", "customer"] as const;
+const SECURITY_LEVELS = [
+  "standard",
+  "confidential",
+  "restricted",
+] as const;
+
+type ConversationKind = (typeof KINDS)[number];
+
+export async function createConversation(
+  viewer: User,
+  input: Record<string, unknown>,
+  requestId: string,
+): Promise<{
+  conversation: PublicConversation;
+  outboxEventId: string | null;
+  deduplicated: boolean;
+}> {
+  if (viewer.accountType !== "internal") {
+    throw new ApiError(
+      403,
+      "CONTOUR_FORBIDDEN",
+      "Customer accounts cannot create conversations.",
+    );
+  }
+  requireTenantRole(viewer, ["owner", "admin", "manager", "member"]);
+
+  const title = requiredString(input.title, "title", { min: 2, max: 100 });
+  if (/[\u0000-\u001f\u007f]/u.test(title)) {
+    throw new ApiError(
+      400,
+      "INVALID_TITLE",
+      "Conversation title contains unsupported control characters.",
+    );
+  }
+  const kind = parseEnum(input.kind, "kind", KINDS);
+  const securityLevel =
+    input.securityLevel === undefined
+      ? "standard"
+      : parseEnum(
+          input.securityLevel,
+          "securityLevel",
+          SECURITY_LEVELS,
+        );
+  const clientNonce = requiredString(input.clientNonce, "clientNonce", {
+    min: 8,
+    max: 100,
+  });
+  if (!/^[A-Za-z0-9._:-]{8,100}$/.test(clientNonce)) {
+    throw new ApiError(
+      400,
+      "INVALID_FIELD",
+      "clientNonce has an invalid format.",
+    );
+  }
+
+  if (
+    kind === "channel" &&
+    !hasRole(viewer, ["owner", "admin", "manager"])
+  ) {
+    throw new ApiError(
+      403,
+      "ROLE_FORBIDDEN",
+      "Only owners, administrators and managers can create channels.",
+    );
+  }
+  if (
+    securityLevel === "restricted" &&
+    !hasRole(viewer, ["owner", "admin"])
+  ) {
+    throw new ApiError(
+      403,
+      "ROLE_FORBIDDEN",
+      "Only owners and administrators can create restricted conversations.",
+    );
+  }
+
+  const participantIds = parseParticipantIds(input.participantIds).filter(
+    (id) => id !== viewer.id,
+  );
+  const crm = parseCrmLink(input.crm);
+  if (
+    crm &&
+    !hasRole(viewer, ["owner", "admin", "manager"])
+  ) {
+    throw new ApiError(
+      403,
+      "ROLE_FORBIDDEN",
+      "Your role cannot link a conversation to CRM.",
+    );
+  }
+
+  const requestHash = await requestFingerprint({
+    title,
+    kind,
+    securityLevel,
+    participantIds: [...participantIds].sort(),
+    crm,
+  });
+  const existing = await findOperationRequest(
+    viewer,
+    CREATE_SCOPE,
+    clientNonce,
+    requestHash,
+  );
+  if (existing) {
+    return {
+      conversation: await loadConversation(viewer, existing.entityId),
+      outboxEventId: existing.outboxEventId,
+      deduplicated: true,
+    };
+  }
+  const participants = await resolveParticipants(
+    viewer,
+    kind,
+    participantIds,
+  );
+
+  const now = new Date().toISOString();
+  const conversationId = `conv_${crypto.randomUUID()}`;
+  const outboxEventId = `outbox_${conversationId}`;
+  const db = getDb();
+  const conversationRow = {
+    id: conversationId,
+    tenantId: viewer.tenantId,
+    kind,
+    title,
+    status: "active" as const,
+    securityLevel,
+    createdBy: viewer.id,
+    crmEntityType: crm?.entityType ?? null,
+    crmEntityId: crm?.entityId ?? null,
+    createdAt: now,
+    updatedAt: now,
+  } satisfies typeof conversations.$inferInsert;
+  const membershipRows = [
+    {
+      tenantId: viewer.tenantId,
+      conversationId,
+      userId: viewer.id,
+      role: "owner" as const,
+      canPost: true,
+      joinedAt: now,
+    },
+    ...participants.map((participant) => ({
+      tenantId: viewer.tenantId,
+      conversationId,
+      userId: participant.id,
+      role:
+        participant.accountType === "customer"
+          ? ("guest" as const)
+          : ("member" as const),
+      canPost: kind !== "channel",
+      joinedAt: now,
+    })),
+  ] satisfies (typeof members.$inferInsert)[];
+  const contentIncluded = securityLevel === "standard";
+
+  try {
+    await db.batch([
+      db.insert(conversations).values(conversationRow),
+      db.insert(members).values(membershipRows),
+      db.insert(auditLog).values({
+        id: `audit_${crypto.randomUUID()}`,
+        tenantId: viewer.tenantId,
+        actorId: viewer.id,
+        action: "conversation.create",
+        entityType: "conversation",
+        entityId: conversationId,
+        conversationId,
+        metadataJson: JSON.stringify({
+          requestId,
+          kind,
+          securityLevel,
+          memberCount: membershipRows.length,
+          crmLinked: Boolean(crm),
+        }),
+        occurredAt: now,
+      }),
+      db.insert(crmOutbox).values({
+        id: outboxEventId,
+        tenantId: viewer.tenantId,
+        aggregateType: "conversation",
+        aggregateId: conversationId,
+        eventType: "chat.conversation.created.v1",
+        payloadJson: JSON.stringify({
+          version: 1,
+          eventId: outboxEventId,
+          tenantId: viewer.tenantId,
+          occurredAt: now,
+          conversation: {
+            id: conversationId,
+            kind,
+            ...(contentIncluded ? { title } : {}),
+          },
+          crm,
+          security: {
+            level: securityLevel,
+            contentIncluded,
+          },
+        }),
+        status: "pending",
+        attempts: 0,
+        availableAt: now,
+        createdAt: now,
+      }),
+      db.insert(operationRequests).values(
+        operationRequestRow({
+          viewer,
+          scope: CREATE_SCOPE,
+          clientNonce,
+          requestHash,
+          entityId: conversationId,
+          outboxEventId,
+          now,
+        }),
+      ),
+    ]);
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      const raced = await findOperationRequest(
+        viewer,
+        CREATE_SCOPE,
+        clientNonce,
+        requestHash,
+      );
+      if (raced) {
+        return {
+          conversation: await loadConversation(viewer, raced.entityId),
+          outboxEventId: raced.outboxEventId,
+          deduplicated: true,
+        };
+      }
+    }
+    throw error;
+  }
+
+  return {
+    conversation: await loadConversation(viewer, conversationId),
+    outboxEventId,
+    deduplicated: false,
+  };
+}
+
+async function resolveParticipants(
+  viewer: User,
+  kind: ConversationKind,
+  requestedIds: string[],
+): Promise<User[]> {
+  const db = getDb();
+  let participantRows: User[];
+
+  if (requestedIds.length > 0) {
+    participantRows = await db
+      .select()
+      .from(users)
+      .where(
+        and(
+          eq(users.tenantId, viewer.tenantId),
+          eq(users.status, "active"),
+          inArray(users.id, requestedIds),
+        ),
+      );
+    if (participantRows.length !== requestedIds.length) {
+      throw new ApiError(
+        400,
+        "INVALID_PARTICIPANTS",
+        "One or more participants are unavailable in this tenant.",
+      );
+    }
+  } else {
+    const candidates = await db
+      .select()
+      .from(users)
+      .where(
+        and(
+          eq(users.tenantId, viewer.tenantId),
+          eq(users.status, "active"),
+          ne(users.id, viewer.id),
+          eq(
+            users.accountType,
+            kind === "customer" ? "customer" : "internal",
+          ),
+        ),
+      )
+      .limit(kind === "direct" ? 1 : 4);
+    participantRows =
+      kind === "customer"
+        ? candidates.filter((user) => user.accountType === "customer").slice(0, 1)
+        : candidates
+            .filter((user) => user.accountType === "internal")
+            .slice(0, kind === "direct" ? 1 : 2);
+  }
+
+  if (
+    kind !== "customer" &&
+    participantRows.some((user) => user.accountType === "customer")
+  ) {
+    throw new ApiError(
+      400,
+      "CONTOUR_FORBIDDEN",
+      "Customer users can only join customer conversations.",
+    );
+  }
+  if (kind === "direct" && participantRows.length !== 1) {
+    throw new ApiError(
+      400,
+      "INVALID_PARTICIPANTS",
+      "A direct conversation requires exactly one other participant.",
+    );
+  }
+  if (
+    kind === "customer" &&
+    !participantRows.some((user) => user.accountType === "customer")
+  ) {
+    throw new ApiError(
+      400,
+      "INVALID_PARTICIPANTS",
+      "A customer conversation requires an active customer participant.",
+    );
+  }
+
+  return participantRows;
+}
+
+async function loadConversation(
+  viewer: User,
+  conversationId: string,
+): Promise<PublicConversation> {
+  const db = getDb();
+  const [row] = await db
+    .select({
+      conversation: conversations,
+      membership: members,
+    })
+    .from(members)
+    .innerJoin(
+      conversations,
+      and(
+        eq(conversations.id, members.conversationId),
+        eq(conversations.tenantId, members.tenantId),
+      ),
+    )
+    .where(
+      and(
+        eq(members.tenantId, viewer.tenantId),
+        eq(members.userId, viewer.id),
+        eq(members.conversationId, conversationId),
+      ),
+    )
+    .limit(1);
+  if (!row) {
+    throw new ApiError(
+      409,
+      "IDEMPOTENCY_TARGET_UNAVAILABLE",
+      "The conversation created by this request is unavailable.",
+    );
+  }
+
+  const memberRows = await db
+    .select({ membership: members, user: users })
+    .from(members)
+    .innerJoin(
+      users,
+      and(
+        eq(users.id, members.userId),
+        eq(users.tenantId, members.tenantId),
+      ),
+    )
+    .where(
+      and(
+        eq(members.tenantId, viewer.tenantId),
+        eq(members.conversationId, conversationId),
+      ),
+    );
+
+  return {
+    id: row.conversation.id,
+    kind: row.conversation.kind,
+    title: row.conversation.title,
+    avatarUrl: row.conversation.avatarUrl,
+    status: row.conversation.status,
+    securityLevel: row.conversation.securityLevel,
+    lastMessageAt: row.conversation.lastMessageAt,
+    lastMessagePreview: row.conversation.lastMessagePreview,
+    unreadCount: 0,
+    memberRole: row.membership.role,
+    canPost: row.membership.canPost,
+    crm:
+      row.conversation.crmEntityType && row.conversation.crmEntityId
+        ? {
+            entityType: row.conversation.crmEntityType,
+            entityId: row.conversation.crmEntityId,
+          }
+        : null,
+    members: memberRows.map(({ membership, user }) => ({
+      ...toPublicUser(user),
+      conversationRole: membership.role,
+      canPost: membership.canPost,
+    })),
+  };
+}
+
+function parseParticipantIds(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20) {
+    throw new ApiError(
+      400,
+      "INVALID_FIELD",
+      "participantIds must be an array with at most 20 items.",
+    );
+  }
+  const result = [...new Set(value.map((item) => {
+    if (typeof item !== "string") {
+      throw new ApiError(
+        400,
+        "INVALID_FIELD",
+        "participantIds must contain strings.",
+      );
+    }
+    return validateResourceId(item, "participantId");
+  }))];
+  return result;
+}
+
+function parseCrmLink(value: unknown): {
+  entityType: string;
+  entityId: string;
+} | null {
+  if (value === undefined || value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ApiError(400, "INVALID_FIELD", "crm must be an object.");
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    entityType: requiredString(record.entityType, "crm.entityType", {
+      max: 40,
+    }),
+    entityId: requiredString(record.entityId, "crm.entityId", {
+      max: 100,
+    }),
+  };
+}
+
+function parseEnum<const T extends readonly string[]>(
+  value: unknown,
+  field: string,
+  allowed: T,
+): T[number] {
+  const normalized = requiredString(value, field, { max: 40 });
+  if (!allowed.includes(normalized)) {
+    throw new ApiError(
+      400,
+      "INVALID_FIELD",
+      `${field} has an unsupported value.`,
+    );
+  }
+  return normalized as T[number];
+}
+
+function toPublicUser(user: User): PublicUser {
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    avatarUrl: user.avatarUrl,
+    role: user.role,
+    accountType: user.accountType,
+    status: user.status,
+    lastSeenAt: user.lastSeenAt,
+  };
+}
+
+function hasRole(viewer: User, allowed: readonly User["role"][]): boolean {
+  return allowed.includes(viewer.role);
+}

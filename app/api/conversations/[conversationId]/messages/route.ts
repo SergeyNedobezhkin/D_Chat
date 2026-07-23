@@ -65,6 +65,7 @@ export async function POST(
 ): Promise<Response> {
   const requestId = requestIdFor(request);
   try {
+    requireSameOriginMutation(request);
     await ensureD1Schema();
     const viewer = await requireViewer(request);
     const { conversationId } = await context.params;

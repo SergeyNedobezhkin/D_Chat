@@ -58,6 +58,19 @@ function allowedOrigins(value: unknown): string {
   return origins.join(",");
 }
 
+function booleanValue(value: unknown, fallback: boolean, name: string): boolean {
+  if (value === undefined) {
+    return fallback;
+  }
+  if (value === true || value === "true") {
+    return true;
+  }
+  if (value === false || value === "false") {
+    return false;
+  }
+  throw new Error(`${name} must be true or false`);
+}
+
 export function validateEnvironment(
   input: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -75,7 +88,7 @@ export function validateEnvironment(
     throw new Error("Development JWT secret is forbidden in production");
   }
 
-  return {
+  const validated = {
     ...input,
     NODE_ENV: nodeEnv,
     PORT: positiveInteger(input.PORT, 3001, "PORT"),
@@ -123,6 +136,36 @@ export function validateEnvironment(
       60,
       "OUTBOX_LOCK_TIMEOUT_SECONDS",
     ),
+    OUTBOX_MAX_ATTEMPTS: positiveInteger(
+      input.OUTBOX_MAX_ATTEMPTS,
+      10,
+      "OUTBOX_MAX_ATTEMPTS",
+    ),
+    OUTBOX_BASE_BACKOFF_MS: positiveInteger(
+      input.OUTBOX_BASE_BACKOFF_MS,
+      1_000,
+      "OUTBOX_BASE_BACKOFF_MS",
+    ),
+    OUTBOX_MAX_BACKOFF_MS: positiveInteger(
+      input.OUTBOX_MAX_BACKOFF_MS,
+      300_000,
+      "OUTBOX_MAX_BACKOFF_MS",
+    ),
+    OUTBOX_PUBLISH_TIMEOUT_MS: positiveInteger(
+      input.OUTBOX_PUBLISH_TIMEOUT_MS,
+      5_000,
+      "OUTBOX_PUBLISH_TIMEOUT_MS",
+    ),
+    OUTBOX_MAX_IN_FLIGHT: positiveInteger(
+      input.OUTBOX_MAX_IN_FLIGHT,
+      8,
+      "OUTBOX_MAX_IN_FLIGHT",
+    ),
+    OUTBOX_STREAM_MAX_LENGTH: positiveInteger(
+      input.OUTBOX_STREAM_MAX_LENGTH,
+      1_000_000,
+      "OUTBOX_STREAM_MAX_LENGTH",
+    ),
     RATE_LIMIT_MAX: positiveInteger(
       input.RATE_LIMIT_MAX,
       120,
@@ -133,5 +176,74 @@ export function validateEnvironment(
       60_000,
       "RATE_LIMIT_WINDOW_MS",
     ),
+    SOCKET_IO_ALLOW_POLLING: booleanValue(
+      input.SOCKET_IO_ALLOW_POLLING,
+      false,
+      "SOCKET_IO_ALLOW_POLLING",
+    ),
+    SOCKET_IO_REDIS_PREFIX: requiredString(
+      input.SOCKET_IO_REDIS_PREFIX,
+      "SOCKET_IO_REDIS_PREFIX",
+      "dchat:socket.io",
+    ),
+    TENANT_LIMIT_CACHE_TTL_MS: positiveInteger(
+      input.TENANT_LIMIT_CACHE_TTL_MS,
+      5_000,
+      "TENANT_LIMIT_CACHE_TTL_MS",
+    ),
+    TENANT_LIMIT_MESSAGE_MAX_CHARACTERS: positiveInteger(
+      input.TENANT_LIMIT_MESSAGE_MAX_CHARACTERS,
+      32_000,
+      "TENANT_LIMIT_MESSAGE_MAX_CHARACTERS",
+    ),
+    TENANT_LIMIT_PAGE_MAX_ITEMS: positiveInteger(
+      input.TENANT_LIMIT_PAGE_MAX_ITEMS,
+      100,
+      "TENANT_LIMIT_PAGE_MAX_ITEMS",
+    ),
+    TENANT_LIMIT_SOCKET_MESSAGES_PER_MINUTE: positiveInteger(
+      input.TENANT_LIMIT_SOCKET_MESSAGES_PER_MINUTE,
+      30,
+      "TENANT_LIMIT_SOCKET_MESSAGES_PER_MINUTE",
+    ),
+    TENANT_LIMIT_SOCKET_READS_PER_MINUTE: positiveInteger(
+      input.TENANT_LIMIT_SOCKET_READS_PER_MINUTE,
+      120,
+      "TENANT_LIMIT_SOCKET_READS_PER_MINUTE",
+    ),
+    TENANT_LIMIT_SOCKET_ROOM_CHANGES_PER_MINUTE: positiveInteger(
+      input.TENANT_LIMIT_SOCKET_ROOM_CHANGES_PER_MINUTE,
+      30,
+      "TENANT_LIMIT_SOCKET_ROOM_CHANGES_PER_MINUTE",
+    ),
+    TENANT_LIMIT_TYPING_EVENTS_PER_TEN_SECONDS: positiveInteger(
+      input.TENANT_LIMIT_TYPING_EVENTS_PER_TEN_SECONDS,
+      60,
+      "TENANT_LIMIT_TYPING_EVENTS_PER_TEN_SECONDS",
+    ),
+    TENANT_LIMIT_SOCKET_MAX_IN_FLIGHT: positiveInteger(
+      input.TENANT_LIMIT_SOCKET_MAX_IN_FLIGHT,
+      8,
+      "TENANT_LIMIT_SOCKET_MAX_IN_FLIGHT",
+    ),
+    TENANT_LIMIT_OUTBOX_MAX_BACKLOG: positiveInteger(
+      input.TENANT_LIMIT_OUTBOX_MAX_BACKLOG,
+      10_000,
+      "TENANT_LIMIT_OUTBOX_MAX_BACKLOG",
+    ),
   };
+  if (
+    validated.OUTBOX_PUBLISH_TIMEOUT_MS >=
+    validated.OUTBOX_LOCK_TIMEOUT_SECONDS * 1000
+  ) {
+    throw new Error(
+      "OUTBOX_PUBLISH_TIMEOUT_MS must be shorter than the outbox lock timeout",
+    );
+  }
+  if (validated.OUTBOX_BASE_BACKOFF_MS > validated.OUTBOX_MAX_BACKOFF_MS) {
+    throw new Error(
+      "OUTBOX_BASE_BACKOFF_MS must not exceed OUTBOX_MAX_BACKOFF_MS",
+    );
+  }
+  return validated;
 }

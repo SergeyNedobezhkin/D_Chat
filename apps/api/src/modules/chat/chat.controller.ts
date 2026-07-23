@@ -20,6 +20,7 @@ import { AtomicAudit } from "../../common/decorators/atomic-audit.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ChatService } from "./chat.service";
 import {
+  ListChatsQueryDto,
   ListMessagesQueryDto,
   MarkMessageReadDto,
   SendMessageDto,
@@ -32,6 +33,14 @@ export class ChatController {
   @Get()
   list(@CurrentUser() user: AuthPrincipal): Promise<ChatSummary[]> {
     return this.chats.listChats(user);
+  }
+
+  @Get("page")
+  listPage(
+    @CurrentUser() user: AuthPrincipal,
+    @Query() query: ListChatsQueryDto,
+  ): Promise<CursorPage<ChatSummary>> {
+    return this.chats.listChatsPage(user, query);
   }
 
   @Get(":chatId/messages")

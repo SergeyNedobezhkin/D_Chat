@@ -52,8 +52,35 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     await this.client.set(key, JSON.stringify(value), "EX", ttlSeconds);
   }
 
+  async setJsonPersistent(key: string, value: unknown): Promise<void> {
+    await this.client.set(key, JSON.stringify(value));
+  }
+
   async delete(key: string): Promise<void> {
     await this.client.del(key);
+  }
+
+  async appendStream(
+    stream: string,
+    eventId: string,
+    value: unknown,
+    maxLength: number,
+  ): Promise<string> {
+    const result = await this.client.xadd(
+      stream,
+      "MAXLEN",
+      "~",
+      maxLength,
+      "*",
+      "eventId",
+      eventId,
+      "payload",
+      JSON.stringify(value),
+    );
+    if (!result) {
+      throw new Error("Redis did not acknowledge the stream append");
+    }
+    return result;
   }
 
   async consumeFixedWindow(

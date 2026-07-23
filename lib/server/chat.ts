@@ -16,8 +16,8 @@ import {
   messages,
   receipts,
   users,
+  type Member,
   type Message,
-  type Receipt,
   type User,
 } from "@/db/schema";
 import { requireConversationAccess, validateResourceId } from "./access";
@@ -45,6 +45,11 @@ export type PublicMessage = {
   sender: PublicUser;
   deliveryStatus: "sent" | "delivered" | "read";
   readByViewer: boolean;
+  reactions: Array<{
+    emoji: string;
+    count: number;
+    mine: boolean;
+  }>;
 };
 
 export type PublicConversation = {
@@ -68,14 +73,26 @@ export type PublicConversation = {
   >;
 };
 
+const WORKSPACE_CONVERSATION_LIMIT = 50;
+const PREVIEWED_CONVERSATION_LIMIT = 6;
+const MESSAGE_PREVIEW_LIMIT = 30;
+const MEMBER_PREVIEW_LIMIT = 24;
+
 export async function loadWorkspace(viewer: User): Promise<{
   viewer: PublicUser;
   conversations: PublicConversation[];
   messagesByConversation: Record<string, PublicMessage[]>;
   cursor: string | null;
+  conversationPage: {
+    limit: number;
+    hasMore: boolean;
+    previewMessageLimit: number;
+    memberPreviewLimit: number;
+    previewedConversationIds: string[];
+  };
 }> {
   const db = getDb();
-  const accessRows = await db
+  const accessWindow = await db
     .select({
       conversation: conversations,
       membership: members,
@@ -94,7 +111,11 @@ export async function loadWorkspace(viewer: User): Promise<{
         eq(members.userId, viewer.id),
       ),
     )
-    .orderBy(desc(conversations.lastMessageAt), desc(conversations.createdAt));
+    .orderBy(desc(conversations.lastMessageAt), desc(conversations.createdAt))
+    .limit(WORKSPACE_CONVERSATION_LIMIT + 1);
+  const hasMoreConversations =
+    accessWindow.length > WORKSPACE_CONVERSATION_LIMIT;
+  const accessRows = accessWindow.slice(0, WORKSPACE_CONVERSATION_LIMIT);
 
   if (accessRows.length === 0) {
     return {
@@ -102,40 +123,29 @@ export async function loadWorkspace(viewer: User): Promise<{
       conversations: [],
       messagesByConversation: {},
       cursor: null,
+      conversationPage: {
+        limit: WORKSPACE_CONVERSATION_LIMIT,
+        hasMore: false,
+        previewMessageLimit: MESSAGE_PREVIEW_LIMIT,
+        memberPreviewLimit: MEMBER_PREVIEW_LIMIT,
+        previewedConversationIds: [],
+      },
     };
   }
 
   const conversationIds = accessRows.map((row) => row.conversation.id);
+  const previewedConversationIds = conversationIds.slice(
+    0,
+    PREVIEWED_CONVERSATION_LIMIT,
+  );
   const [memberRows, messageRows] = await Promise.all([
-    db
-      .select({ membership: members, user: users })
-      .from(members)
-      .innerJoin(
-        users,
-        and(
-          eq(users.id, members.userId),
-          eq(users.tenantId, members.tenantId),
-        ),
-      )
-      .where(
-        and(
-          eq(members.tenantId, viewer.tenantId),
-          inArray(members.conversationId, conversationIds),
-        ),
-      ),
-    db
-      .select()
-      .from(messages)
-      .where(
-        and(
-          eq(messages.tenantId, viewer.tenantId),
-          inArray(messages.conversationId, conversationIds),
-          ne(messages.status, "deleted"),
-        ),
-      )
-      .orderBy(desc(messages.createdAt), desc(messages.id))
-      .limit(200),
+    loadBoundedConversationMembers(viewer, conversationIds),
+    loadBoundedWorkspaceMessages(viewer, previewedConversationIds),
   ]);
+  const unreadByConversation = await loadUnreadCounts(
+    viewer,
+    conversationIds,
+  );
 
   const hydrated = await hydrateMessages(viewer, messageRows);
   const messagesByConversation: Record<string, PublicMessage[]> = Object.fromEntries(
@@ -153,24 +163,16 @@ export async function loadWorkspace(viewer: User): Promise<{
     PublicConversation["members"]
   >();
   for (const row of memberRows) {
-    const list = conversationMembers.get(row.membership.conversationId) ?? [];
+    const list = conversationMembers.get(row.conversationId) ?? [];
     list.push({
       ...toPublicUser(row.user),
-      conversationRole: row.membership.role,
-      canPost: row.membership.canPost,
+      conversationRole: row.conversationRole,
+      canPost: row.canPost,
     });
-    conversationMembers.set(row.membership.conversationId, list);
+    conversationMembers.set(row.conversationId, list);
   }
 
   const result = accessRows.map(({ conversation, membership }) => {
-    const items = messagesByConversation[conversation.id] ?? [];
-    const unreadCount = items.reduce(
-      (count, item) =>
-        count +
-        Number(item.sender.id !== viewer.id && item.readByViewer === false),
-      0,
-    );
-
     return {
       id: conversation.id,
       kind: conversation.kind,
@@ -180,7 +182,7 @@ export async function loadWorkspace(viewer: User): Promise<{
       securityLevel: conversation.securityLevel,
       lastMessageAt: conversation.lastMessageAt,
       lastMessagePreview: conversation.lastMessagePreview,
-      unreadCount,
+      unreadCount: unreadByConversation.get(conversation.id) ?? 0,
       memberRole: membership.role,
       canPost: membership.canPost,
       crm:
@@ -200,6 +202,13 @@ export async function loadWorkspace(viewer: User): Promise<{
     conversations: result,
     messagesByConversation,
     cursor: newest ? encodeMessageCursor(newest) : null,
+    conversationPage: {
+      limit: WORKSPACE_CONVERSATION_LIMIT,
+      hasMore: hasMoreConversations,
+      previewMessageLimit: MESSAGE_PREVIEW_LIMIT,
+      memberPreviewLimit: MEMBER_PREVIEW_LIMIT,
+      previewedConversationIds,
+    },
   };
 }
 
@@ -530,6 +539,289 @@ export async function markConversationRead(
   };
 }
 
+async function loadBoundedConversationMembers(
+  viewer: User,
+  conversationIds: string[],
+): Promise<
+  Array<{
+    conversationId: string;
+    conversationRole: Member["role"];
+    canPost: boolean;
+    user: Pick<
+      User,
+      | "id"
+      | "displayName"
+      | "avatarUrl"
+      | "role"
+      | "accountType"
+      | "status"
+      | "lastSeenAt"
+    >;
+  }>
+> {
+  if (conversationIds.length === 0) return [];
+
+  const placeholders = conversationIds.map(() => "?").join(", ");
+  const result = await getD1Binding()
+    .prepare(
+      `WITH ranked_members AS (
+         SELECT
+           m.*,
+           ROW_NUMBER() OVER (
+             PARTITION BY m.conversation_id
+             ORDER BY
+               CASE m.role
+                 WHEN 'owner' THEN 0
+                 WHEN 'admin' THEN 1
+                 WHEN 'member' THEN 2
+                 ELSE 3
+               END,
+               m.joined_at,
+               m.user_id
+           ) AS member_rank
+         FROM members AS m
+         WHERE m.tenant_id = ?
+           AND m.conversation_id IN (${placeholders})
+       )
+       SELECT
+         rm.conversation_id AS conversationId,
+         rm.role AS conversationRole,
+         rm.can_post AS canPost,
+         u.id AS userId,
+         u.display_name AS displayName,
+         u.avatar_url AS avatarUrl,
+         u.role AS userRole,
+         u.account_type AS accountType,
+         u.status AS userStatus,
+         u.last_seen_at AS lastSeenAt
+       FROM ranked_members AS rm
+       INNER JOIN users AS u
+         ON u.tenant_id = rm.tenant_id
+        AND u.id = rm.user_id
+       WHERE rm.member_rank <= ?`,
+    )
+    .bind(viewer.tenantId, ...conversationIds, MEMBER_PREVIEW_LIMIT)
+    .all<{
+      conversationId: string;
+      conversationRole: Member["role"];
+      canPost: number;
+      userId: string;
+      displayName: string;
+      avatarUrl: string | null;
+      userRole: User["role"];
+      accountType: User["accountType"];
+      userStatus: User["status"];
+      lastSeenAt: string | null;
+    }>();
+
+  return result.results.map((row) => ({
+    conversationId: row.conversationId,
+    conversationRole: row.conversationRole,
+    canPost: Boolean(row.canPost),
+    user: {
+      id: row.userId,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+      role: row.userRole,
+      accountType: row.accountType,
+      status: row.userStatus,
+      lastSeenAt: row.lastSeenAt,
+    },
+  }));
+}
+
+async function loadBoundedWorkspaceMessages(
+  viewer: User,
+  conversationIds: string[],
+): Promise<Message[]> {
+  if (conversationIds.length === 0) return [];
+
+  const placeholders = conversationIds.map(() => "?").join(", ");
+  const result = await getD1Binding()
+    .prepare(
+      `WITH ranked_messages AS (
+         SELECT
+           id,
+           tenant_id,
+           conversation_id,
+           sender_id,
+           kind,
+           body,
+           reply_to_id,
+           client_nonce,
+           status,
+           edited_at,
+           created_at,
+           ROW_NUMBER() OVER (
+             PARTITION BY conversation_id
+             ORDER BY created_at DESC, id DESC
+           ) AS message_rank
+         FROM messages
+         WHERE tenant_id = ?
+           AND conversation_id IN (${placeholders})
+           AND status <> 'deleted'
+       )
+       SELECT
+         id,
+         tenant_id AS tenantId,
+         conversation_id AS conversationId,
+         sender_id AS senderId,
+         kind,
+         body,
+         reply_to_id AS replyToId,
+         client_nonce AS clientNonce,
+         status,
+         edited_at AS editedAt,
+         created_at AS createdAt
+       FROM ranked_messages
+       WHERE message_rank <= ?
+       ORDER BY created_at DESC, id DESC`,
+    )
+    .bind(
+      viewer.tenantId,
+      ...conversationIds,
+      MESSAGE_PREVIEW_LIMIT,
+    )
+    .all<Message>();
+
+  return result.results;
+}
+
+async function loadUnreadCounts(
+  viewer: User,
+  conversationIds: string[],
+): Promise<Map<string, number>> {
+  if (conversationIds.length === 0) return new Map();
+
+  const placeholders = conversationIds.map(() => "?").join(", ");
+  const result = await getD1Binding()
+    .prepare(
+      `SELECT
+         m.conversation_id AS conversationId,
+         COUNT(*) AS unreadCount
+       FROM messages AS m
+       WHERE m.tenant_id = ?
+         AND m.conversation_id IN (${placeholders})
+         AND m.sender_id <> ?
+         AND m.status <> 'deleted'
+         AND NOT EXISTS (
+           SELECT 1
+           FROM receipts AS r
+           WHERE r.tenant_id = m.tenant_id
+             AND r.message_id = m.id
+             AND r.user_id = ?
+             AND r.read_at IS NOT NULL
+         )
+       GROUP BY m.conversation_id`,
+    )
+    .bind(
+      viewer.tenantId,
+      ...conversationIds,
+      viewer.id,
+      viewer.id,
+    )
+    .all<{ conversationId: string; unreadCount: number }>();
+
+  return new Map(
+    result.results.map((row) => [
+      row.conversationId,
+      Number(row.unreadCount),
+    ]),
+  );
+}
+
+async function loadReceiptStates(
+  viewer: User,
+  messageIds: string[],
+): Promise<
+  Array<{
+    messageId: string;
+    viewerRead: number;
+    othersRead: number;
+    othersDelivered: number;
+  }>
+> {
+  if (messageIds.length === 0) return [];
+
+  const placeholders = messageIds.map(() => "?").join(", ");
+  const result = await getD1Binding()
+    .prepare(
+      `SELECT
+         r.message_id AS messageId,
+         MAX(
+           CASE
+             WHEN r.user_id = ? AND r.read_at IS NOT NULL THEN 1
+             ELSE 0
+           END
+         ) AS viewerRead,
+         MAX(
+           CASE
+             WHEN r.user_id <> m.sender_id AND r.read_at IS NOT NULL THEN 1
+             ELSE 0
+           END
+         ) AS othersRead,
+         MAX(
+           CASE
+             WHEN r.user_id <> m.sender_id AND r.delivered_at IS NOT NULL THEN 1
+             ELSE 0
+           END
+         ) AS othersDelivered
+       FROM receipts AS r
+       INNER JOIN messages AS m
+         ON m.tenant_id = r.tenant_id
+        AND m.id = r.message_id
+       WHERE r.tenant_id = ?
+         AND r.message_id IN (${placeholders})
+       GROUP BY r.message_id`,
+    )
+    .bind(viewer.id, viewer.tenantId, ...messageIds)
+    .all<{
+      messageId: string;
+      viewerRead: number;
+      othersRead: number;
+      othersDelivered: number;
+    }>();
+
+  return result.results;
+}
+
+async function loadReactionAggregates(
+  viewer: User,
+  messageIds: string[],
+): Promise<
+  Array<{
+    messageId: string;
+    emoji: string;
+    count: number;
+    mine: number;
+  }>
+> {
+  if (messageIds.length === 0) return [];
+
+  const placeholders = messageIds.map(() => "?").join(", ");
+  const result = await getD1Binding()
+    .prepare(
+      `SELECT
+         message_id AS messageId,
+         emoji,
+         COUNT(*) AS count,
+         MAX(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
+       FROM message_reactions
+       WHERE tenant_id = ?
+         AND message_id IN (${placeholders})
+       GROUP BY message_id, emoji`,
+    )
+    .bind(viewer.id, viewer.tenantId, ...messageIds)
+    .all<{
+      messageId: string;
+      emoji: string;
+      count: number;
+      mine: number;
+    }>();
+
+  return result.results;
+}
+
 async function hydrateMessages(
   viewer: User,
   rows: Message[],
@@ -539,7 +831,7 @@ async function hydrateMessages(
   const db = getDb();
   const messageIds = rows.map((row) => row.id);
   const senderIds = [...new Set(rows.map((row) => row.senderId))];
-  const [senderRows, receiptRows] = await Promise.all([
+  const [senderRows, receiptStates, reactionRows] = await Promise.all([
     db
       .select()
       .from(users)
@@ -549,34 +841,36 @@ async function hydrateMessages(
           inArray(users.id, senderIds),
         ),
       ),
-    db
-      .select()
-      .from(receipts)
-      .where(
-        and(
-          eq(receipts.tenantId, viewer.tenantId),
-          inArray(receipts.messageId, messageIds),
-        ),
-      ),
+    loadReceiptStates(viewer, messageIds),
+    loadReactionAggregates(viewer, messageIds),
   ]);
   const senderById = new Map(senderRows.map((row) => [row.id, row]));
-  const receiptsByMessage = groupReceipts(receiptRows);
+  const receiptStateByMessage = new Map(
+    receiptStates.map((state) => [state.messageId, state]),
+  );
+  const reactionsByMessage = new Map<
+    string,
+    Array<{ emoji: string; count: number; mine: boolean }>
+  >();
+  for (const reaction of reactionRows) {
+    const list = reactionsByMessage.get(reaction.messageId) ?? [];
+    list.push({
+      emoji: reaction.emoji,
+      count: Number(reaction.count),
+      mine: Boolean(reaction.mine),
+    });
+    reactionsByMessage.set(reaction.messageId, list);
+  }
 
   return rows.map((row) => {
     const sender = senderById.get(row.senderId);
     if (!sender) {
       throw new Error(`Message sender ${row.senderId} is unavailable.`);
     }
-    const messageReceipts = receiptsByMessage.get(row.id) ?? [];
-    const viewerReceipt = messageReceipts.find(
-      (receipt) => receipt.userId === viewer.id,
-    );
-    const otherReceipts = messageReceipts.filter(
-      (receipt) => receipt.userId !== row.senderId,
-    );
-    const deliveryStatus = otherReceipts.some((receipt) => receipt.readAt)
+    const receiptState = receiptStateByMessage.get(row.id);
+    const deliveryStatus = receiptState?.othersRead
       ? "read"
-      : otherReceipts.some((receipt) => receipt.deliveredAt)
+      : receiptState?.othersDelivered
         ? "delivered"
         : "sent";
 
@@ -594,12 +888,26 @@ async function hydrateMessages(
       createdAt: row.createdAt,
       sender: toPublicUser(sender),
       deliveryStatus,
-      readByViewer: Boolean(viewerReceipt?.readAt) || row.senderId === viewer.id,
+      readByViewer: Boolean(receiptState?.viewerRead) || row.senderId === viewer.id,
+      reactions: (reactionsByMessage.get(row.id) ?? []).sort((left, right) =>
+        left.emoji.localeCompare(right.emoji),
+      ),
     };
   });
 }
 
-function toPublicUser(user: User): PublicUser {
+function toPublicUser(
+  user: Pick<
+    User,
+    | "id"
+    | "displayName"
+    | "avatarUrl"
+    | "role"
+    | "accountType"
+    | "status"
+    | "lastSeenAt"
+  >,
+): PublicUser {
   return {
     id: user.id,
     displayName: user.displayName,
@@ -609,16 +917,6 @@ function toPublicUser(user: User): PublicUser {
     status: user.status,
     lastSeenAt: user.lastSeenAt,
   };
-}
-
-function groupReceipts(rows: Receipt[]): Map<string, Receipt[]> {
-  const result = new Map<string, Receipt[]>();
-  for (const row of rows) {
-    const list = result.get(row.messageId) ?? [];
-    list.push(row);
-    result.set(row.messageId, list);
-  }
-  return result;
 }
 
 async function findMessageByNonce(

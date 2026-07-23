@@ -26,6 +26,7 @@ export async function POST(request: Request): Promise<Response> {
       {
         requestId,
         cursor: workspace.cursor,
+        conversationPage: workspace.conversationPage,
         seeded,
         viewer: workspace.viewer,
         conversations: workspace.conversations,

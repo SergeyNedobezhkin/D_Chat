@@ -8,6 +8,20 @@
       "when": 1784831260071,
       "tag": "0000_dear_black_crow",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1784836103884,
+      "tag": "0001_rapid_wendigo",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1784836549958,
+      "tag": "0002_black_mastermind",
+      "breakpoints": true
     }
   ]
 }

@@ -5,8 +5,10 @@ import {
   conversations,
   crmOutbox,
   members,
+  messageReactions,
   messages,
   receipts,
+  tenants,
   users,
   type User,
 } from "@/db/schema";
@@ -15,12 +17,12 @@ import { ApiError } from "./http";
 
 export const DEMO_TENANT_ID = "tenant-dchat-demo";
 
-export function assertDemoBootstrapEnabled(): void {
-  const isProduction = process.env.NODE_ENV === "production";
-  const explicitlyEnabled =
-    process.env.DCHAT_DEMO_BOOTSTRAP?.toLowerCase() === "enabled";
+export function isDemoBootstrapEnabled(): boolean {
+  return process.env.DCHAT_DEMO_BOOTSTRAP === "enabled";
+}
 
-  if (isProduction && !explicitlyEnabled) {
+export function assertDemoBootstrapEnabled(): void {
+  if (!isDemoBootstrapEnabled()) {
     throw new ApiError(404, "NOT_FOUND", "Route not found.");
   }
 }
@@ -29,7 +31,8 @@ export async function bootstrapDemo(request: Request): Promise<{
   viewer: User;
   seeded: boolean;
 }> {
-  const identity = getRequestIdentity(request);
+  assertDemoBootstrapEnabled();
+  const identity = getDemoIdentity(request);
   const db = getDb();
   const [existingViewer] = await db
     .select()
@@ -49,6 +52,13 @@ export async function bootstrapDemo(request: Request): Promise<{
       );
     }
     requireTenantRole(viewer, ["owner", "admin"]);
+    const now = new Date().toISOString();
+    viewer = {
+      ...viewer,
+      displayName: identity.displayName,
+      lastSeenAt: now,
+      updatedAt: now,
+    };
   } else {
     const [tenantState] = await db
       .select({ total: count() })
@@ -136,6 +146,14 @@ async function seedDemoRows(viewer: User): Promise<void> {
       updatedAt: ago(9),
     },
   ] satisfies (typeof users.$inferInsert)[];
+  const demoTenant = {
+    id: DEMO_TENANT_ID,
+    slug: "dchat-demo",
+    name: "D_Chat Demo Workspace",
+    status: "active" as const,
+    createdAt: ago(30_000),
+    updatedAt: ago(1),
+  } satisfies typeof tenants.$inferInsert;
 
   const demoConversations = [
     {
@@ -315,6 +333,15 @@ async function seedDemoRows(viewer: User): Promise<void> {
     receipt("msg-announcement-1", viewer.id, ago(1_439)),
   ] satisfies (typeof receipts.$inferInsert)[];
 
+  const demoReactions = [
+    reaction("msg-product-1", viewer.id, "👍", ago(84)),
+    reaction("msg-product-1", "usr-alina", "👍", ago(83)),
+    reaction("msg-product-3", "usr-alina", "✅", ago(60)),
+    reaction("msg-product-3", "usr-maxim", "✅", ago(59)),
+    reaction("msg-customer-1", viewer.id, "👀", ago(33)),
+    reaction("msg-customer-4", "usr-olga-customer", "👍", ago(6)),
+  ] satisfies (typeof messageReactions.$inferInsert)[];
+
   const seedAudit = {
     id: "audit-demo-bootstrap",
     tenantId: DEMO_TENANT_ID,
@@ -344,17 +371,69 @@ async function seedDemoRows(viewer: User): Promise<void> {
   } satisfies typeof crmOutbox.$inferInsert;
 
   await db.batch([
+    db.insert(tenants).values(demoTenant).onConflictDoNothing(),
     db.insert(users).values(demoUsers).onConflictDoNothing(),
+    db
+      .update(users)
+      .set({
+        displayName: viewer.displayName,
+        lastSeenAt: viewer.lastSeenAt,
+        updatedAt: viewer.updatedAt,
+      })
+      .where(eq(users.id, viewer.id)),
     db
       .insert(conversations)
       .values(demoConversations)
       .onConflictDoNothing(),
     db.insert(members).values(demoMembers).onConflictDoNothing(),
-    db.insert(messages).values(demoMessages).onConflictDoNothing(),
+  ]);
+
+  // D1/SQLite caps the number of bind parameters per statement. Keeping
+  // message seed inserts deliberately small makes the bootstrap portable
+  // across local Miniflare and production D1 limits.
+  const messageSeedChunkSize = 5;
+  for (let offset = 0; offset < demoMessages.length; offset += messageSeedChunkSize) {
+    await db
+      .insert(messages)
+      .values(demoMessages.slice(offset, offset + messageSeedChunkSize))
+      .onConflictDoNothing();
+  }
+
+  await db.batch([
     db.insert(receipts).values(demoReceipts).onConflictDoNothing(),
+    db
+      .insert(messageReactions)
+      .values(demoReactions)
+      .onConflictDoNothing(),
     db.insert(auditLog).values(seedAudit).onConflictDoNothing(),
     db.insert(crmOutbox).values(seedOutbox).onConflictDoNothing(),
   ]);
+}
+
+function getDemoIdentity(request: Request): {
+  email: string;
+  displayName: string;
+} {
+  try {
+    return getRequestIdentity(request);
+  } catch (error) {
+    const allowFixedDevelopmentIdentity =
+      process.env.NODE_ENV === "development" && isDemoBootstrapEnabled();
+    if (
+      !allowFixedDevelopmentIdentity ||
+      !(error instanceof ApiError) ||
+      error.code !== "AUTH_REQUIRED"
+    ) {
+      throw error;
+    }
+
+    // This identity is fixed server-side. No user-controlled development
+    // header, cookie or query parameter is trusted as an authorization source.
+    return {
+      email: "demo.owner@dchat.local",
+      displayName: "D_Chat Demo Owner",
+    };
+  }
 }
 
 function member(
@@ -405,3 +484,17 @@ function receipt(
   };
 }
 
+function reaction(
+  messageId: string,
+  userId: string,
+  emoji: string,
+  createdAt: string,
+): typeof messageReactions.$inferInsert {
+  return {
+    tenantId: DEMO_TENANT_ID,
+    messageId,
+    userId,
+    emoji,
+    createdAt,
+  };
+}

@@ -25,12 +25,19 @@ import { randomUUID } from "node:crypto";
 import type { AuthPrincipal } from "../../common/auth-principal";
 import { PrismaService } from "../../database/prisma.service";
 import { OutboxService } from "../../outbox/outbox.service";
+import { TenantLimitsService } from "../../tenant-limits/tenant-limits.service";
+import {
+  decodeCursor,
+  encodeCursor,
+  isLegacyUuidCursor,
+} from "./chat-cursor";
 import {
   INTERNAL_CHAT_EVENTS,
   type InternalMessageCreatedEvent,
   type InternalMessageReadEvent,
 } from "./chat.events";
 import type {
+  ListChatsQueryDto,
   ListMessagesQueryDto,
   SendMessageDto,
 } from "./dto/chat.dto";
@@ -41,16 +48,47 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly outbox: OutboxService,
     private readonly events: EventEmitter2,
+    private readonly tenantLimits: TenantLimitsService,
   ) {}
 
   async listChats(principal: AuthPrincipal): Promise<ChatSummary[]> {
+    const page = await this.listChatsPage(principal, { limit: 100 });
+    return page.items;
+  }
+
+  async listChatsPage(
+    principal: AuthPrincipal,
+    query: Pick<ListChatsQueryDto, "cursor" | "limit">,
+  ): Promise<CursorPage<ChatSummary>> {
+    const tenantLimits = await this.tenantLimits.get(principal.tenantId);
+    const limit = Math.min(
+      query.limit ?? 50,
+      tenantLimits.pageMaxItems,
+      500,
+    );
+    const cursor = query.cursor
+      ? decodeCursor(query.cursor, "chat")
+      : undefined;
     const chats = await this.prisma.chat.findMany({
       where: {
         tenantId: principal.tenantId,
         members: { some: { userId: principal.userId } },
+        ...(cursor
+          ? {
+              OR: [
+                { updatedAt: { lt: cursor.at } },
+                {
+                  updatedAt: cursor.at,
+                  id: { lt: cursor.id },
+                },
+              ],
+            }
+          : {}),
       },
       include: {
         members: {
+          orderBy: { joinedAt: "asc" },
+          take: 100,
           include: {
             user: {
               select: {
@@ -65,36 +103,48 @@ export class ChatService {
           orderBy: { createdAt: "desc" },
           take: 1,
         },
+        _count: {
+          select: { members: true },
+        },
       },
-      orderBy: { updatedAt: "desc" },
-      take: 100,
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
     });
 
-    return Promise.all(
-      chats.map(async (chat): Promise<ChatSummary> => {
-        const membership = chat.members.find(
-          ({ userId }) => userId === principal.userId,
-        );
-        const unreadCount = await this.prisma.message.count({
-          where: {
-            tenantId: principal.tenantId,
-            chatId: chat.id,
-            senderId: { not: principal.userId },
-            deletedAt: null,
-            createdAt: {
-              gt: membership?.lastReadAt ?? membership?.joinedAt ?? chat.createdAt,
-            },
-          },
-        });
-
-        return {
+    const hasMore = chats.length > limit;
+    const records = chats.slice(0, limit);
+    const chatIds = records.map(({ id }) => id);
+    const unreadRows = chatIds.length
+      ? await this.prisma.$queryRaw<
+          Array<{ chatId: string; unreadCount: bigint }>
+        >(Prisma.sql`
+          SELECT m."chatId", COUNT(*)::bigint AS "unreadCount"
+          FROM "Message" m
+          INNER JOIN "ChatMember" cm
+            ON cm."chatId" = m."chatId"
+            AND cm."tenantId" = m."tenantId"
+            AND cm."userId" = ${principal.userId}::uuid
+          WHERE m."tenantId" = ${principal.tenantId}::uuid
+            AND m."chatId" IN (${Prisma.join(chatIds)})
+            AND m."senderId" IS NOT NULL
+            AND m."senderId" <> ${principal.userId}::uuid
+            AND m."deletedAt" IS NULL
+            AND m."createdAt" > COALESCE(cm."lastReadAt", cm."joinedAt")
+          GROUP BY m."chatId"
+        `)
+      : [];
+    const unreadByChat = new Map(
+      unreadRows.map((row) => [row.chatId, Number(row.unreadCount)]),
+    );
+    const items = records.map(
+      (chat): ChatSummary => ({
           id: chat.id,
           tenantId: chat.tenantId,
           type: chat.type,
           scope: chat.scope,
           title: chat.title,
           avatarUrl: chat.avatarUrl,
-          unreadCount,
+          unreadCount: unreadByChat.get(chat.id) ?? 0,
           lastMessage: chat.messages[0]
             ? this.toMessageView(chat.messages[0])
             : null,
@@ -104,11 +154,21 @@ export class ChatService {
             avatarUrl: member.user.avatarUrl,
             role: member.role,
           })),
+          participantCount: chat._count.members,
+          participantsTruncated:
+            chat._count.members > chat.members.length,
           crmLink: this.toCrmLink(chat),
           updatedAt: chat.updatedAt.toISOString(),
-        };
-      }),
+        }),
     );
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor("chat", new Date(last.updatedAt), last.id)
+          : null,
+    };
   }
 
   async listMessages(
@@ -117,23 +177,60 @@ export class ChatService {
     query: ListMessagesQueryDto,
   ): Promise<CursorPage<MessageView>> {
     await this.assertMember(principal, chatId);
-    const limit = Math.min(query.limit ?? 50, 100);
+    const tenantLimits = await this.tenantLimits.get(principal.tenantId);
+    const limit = Math.min(
+      query.limit ?? 50,
+      tenantLimits.pageMaxItems,
+      500,
+    );
+    let cursor: { at: Date; id: string } | undefined;
+    if (query.cursor) {
+      if (isLegacyUuidCursor(query.cursor)) {
+        const legacy = await this.prisma.message.findFirst({
+          where: {
+            id: query.cursor,
+            tenantId: principal.tenantId,
+            chatId,
+          },
+          select: { id: true, createdAt: true },
+        });
+        if (!legacy) {
+          throw new BadRequestException("Invalid pagination cursor");
+        }
+        cursor = { at: legacy.createdAt, id: legacy.id };
+      } else {
+        cursor = decodeCursor(query.cursor, "message");
+      }
+    }
     const records = await this.prisma.message.findMany({
       where: {
         tenantId: principal.tenantId,
         chatId,
+        ...(cursor
+          ? {
+              OR: [
+                { createdAt: { lt: cursor.at } },
+                {
+                  createdAt: cursor.at,
+                  id: { lt: cursor.id },
+                },
+              ],
+            }
+          : {}),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit,
-      ...(query.cursor
-        ? { cursor: { id: query.cursor }, skip: 1 }
-        : {}),
+      take: limit + 1,
     });
 
+    const hasMore = records.length > limit;
+    const page = records.slice(0, limit);
+    const last = page[page.length - 1];
     return {
-      items: records.map((message) => this.toMessageView(message)),
+      items: page.map((message) => this.toMessageView(message)),
       nextCursor:
-        records.length === limit ? records[records.length - 1]?.id ?? null : null,
+        hasMore && last
+          ? encodeCursor("message", last.createdAt, last.id)
+          : null,
     };
   }
 
@@ -144,6 +241,7 @@ export class ChatService {
     correlationId = randomUUID(),
   ): Promise<MessageView> {
     const membership = await this.assertMember(principal, chatId);
+    const limits = await this.tenantLimits.get(principal.tenantId);
     if (
       input.kind !== undefined &&
       !MESSAGE_KINDS.includes(input.kind as MessageKind)
@@ -153,7 +251,7 @@ export class ChatService {
     if (input.text !== undefined && typeof input.text !== "string") {
       throw new BadRequestException("Message text must be a string");
     }
-    if ((input.text?.length ?? 0) > 32_000) {
+    if ((input.text?.length ?? 0) > limits.messageMaxCharacters) {
       throw new BadRequestException("Message text is too long");
     }
     if (
@@ -193,6 +291,10 @@ export class ChatService {
     if (existing) {
       return this.toMessageView(existing);
     }
+    await this.outbox.assertCapacity(
+      principal.tenantId,
+      limits.outboxMaxBacklog,
+    );
 
     let created: Message;
     try {
@@ -292,6 +394,7 @@ export class ChatService {
     correlationId = randomUUID(),
   ): Promise<void> {
     await this.assertMember(principal, chatId);
+    const limits = await this.tenantLimits.get(principal.tenantId);
     const message = await this.prisma.message.findFirst({
       where: {
         id: messageId,
@@ -303,6 +406,10 @@ export class ChatService {
     if (!message) {
       throw new NotFoundException("Message not found");
     }
+    await this.outbox.assertCapacity(
+      principal.tenantId,
+      limits.outboxMaxBacklog,
+    );
 
     const readAt = new Date();
     await this.prisma.$transaction(async (transaction) => {

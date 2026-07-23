@@ -15,6 +15,7 @@ import { ChatModule } from "./modules/chat/chat.module";
 import { OutboxModule } from "./outbox/outbox.module";
 import { RealtimeModule } from "./realtime/realtime.module";
 import { RedisModule } from "./redis/redis.module";
+import { TenantLimitsModule } from "./tenant-limits/tenant-limits.module";
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { RedisModule } from "./redis/redis.module";
     AuditModule,
     DatabaseModule,
     RedisModule,
+    TenantLimitsModule,
     OutboxModule,
     AuthModule,
     ChatModule,

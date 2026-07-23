@@ -1,6 +1,16 @@
 import { getD1Binding } from "@/db";
 
 const schemaStatements = [
+  `CREATE TABLE IF NOT EXISTS tenants (
+    id TEXT PRIMARY KEY NOT NULL,
+    slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS tenants_slug_uidx ON tenants (slug)`,
+  `CREATE INDEX IF NOT EXISTS tenants_status_idx ON tenants (status)`,
   `CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY NOT NULL,
     tenant_id TEXT NOT NULL,
@@ -61,6 +71,7 @@ const schemaStatements = [
   )`,
   `CREATE INDEX IF NOT EXISTS messages_tenant_conversation_created_idx ON messages (tenant_id, conversation_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_reply_idx ON messages (reply_to_id)`,
+  `CREATE INDEX IF NOT EXISTS messages_tenant_conversation_sender_status_idx ON messages (tenant_id, conversation_id, sender_id, status)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS messages_client_nonce_uidx ON messages (conversation_id, sender_id, client_nonce)`,
   `CREATE TABLE IF NOT EXISTS receipts (
     tenant_id TEXT NOT NULL,
@@ -71,6 +82,29 @@ const schemaStatements = [
     CONSTRAINT receipts_pk PRIMARY KEY (message_id, user_id)
   )`,
   `CREATE INDEX IF NOT EXISTS receipts_tenant_user_read_idx ON receipts (tenant_id, user_id, read_at)`,
+  `CREATE TABLE IF NOT EXISTS message_reactions (
+    tenant_id TEXT NOT NULL,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL CHECK (length(emoji) BETWEEN 1 AND 16),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CONSTRAINT message_reactions_pk PRIMARY KEY (message_id, user_id, emoji)
+  )`,
+  `CREATE INDEX IF NOT EXISTS message_reactions_tenant_message_idx ON message_reactions (tenant_id, message_id)`,
+  `CREATE INDEX IF NOT EXISTS message_reactions_tenant_user_idx ON message_reactions (tenant_id, user_id)`,
+  `CREATE TABLE IF NOT EXISTS operation_requests (
+    tenant_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 160),
+    client_nonce TEXT NOT NULL CHECK (length(client_nonce) BETWEEN 8 AND 100),
+    request_hash TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    outbox_event_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    expires_at TEXT NOT NULL,
+    CONSTRAINT operation_requests_pk PRIMARY KEY (tenant_id, actor_id, scope, client_nonce)
+  )`,
+  `CREATE INDEX IF NOT EXISTS operation_requests_expiry_idx ON operation_requests (tenant_id, expires_at)`,
   `CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY NOT NULL,
     tenant_id TEXT NOT NULL,
@@ -124,4 +158,3 @@ async function initialize(): Promise<void> {
   const d1 = getD1Binding();
   await d1.batch(schemaStatements.map((statement) => d1.prepare(statement)));
 }
-

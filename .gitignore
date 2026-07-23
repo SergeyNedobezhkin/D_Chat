@@ -44,6 +44,7 @@ next-env.d.ts
 /outputs/
 /work/
 .devserver*.log
+/.dev.vars
 *.tsbuildinfo
 
 # Local ChatGPT project metadata and read-only synced references

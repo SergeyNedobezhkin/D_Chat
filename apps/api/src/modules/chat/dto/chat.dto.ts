@@ -1,5 +1,6 @@
 import {
   MESSAGE_KINDS,
+  type ListChatsQuery,
   type ListMessagesQuery,
   type MessageKind,
   type SendMessageRequest,
@@ -19,14 +20,29 @@ import {
 
 export class ListMessagesQueryDto implements ListMessagesQuery {
   @IsOptional()
-  @IsUUID()
+  @IsString()
+  @MaxLength(512)
   cursor?: string;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(500)
+  limit = 50;
+}
+
+export class ListChatsQueryDto implements ListChatsQuery {
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  cursor?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
   limit = 50;
 }
 
@@ -40,7 +56,7 @@ export class SendMessageDto implements SendMessageRequest {
 
   @IsOptional()
   @IsString()
-  @MaxLength(32_000)
+  @MaxLength(1_000_000)
   text?: string;
 
   @IsOptional()

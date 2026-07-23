@@ -48,6 +48,11 @@ npm run dev
 
 Локальный интерфейс откроется на `http://localhost:3000`.
 
+Для изолированной локальной демонстрации edge API можно временно задать
+`DCHAT_DEMO_BOOTSTRAP=enabled`. Флаг создаёт ограниченный набор D1-данных при
+первом аутентифицированном входе и не должен включаться в публичной или общей
+среде. Значение по умолчанию в `.env.example` — `disabled`.
+
 ## Локальная инфраструктура enterprise API
 
 Создайте локальные env-файлы, не добавляя их в Git:
@@ -103,7 +108,6 @@ npm test
 1. Корпоративный OIDC/SSO вместо локального password login.
 2. PostgreSQL RLS как дополнительная tenant-защита.
 3. R2/S3/MinIO pipeline: quarantine, AV scan, encryption и signed downloads.
-4. Durable event transport (Redis Streams, NATS JetStream или Kafka) и
-   webhook delivery ledger.
-5. Redis adapter для Socket.IO, OpenTelemetry и edge rate limits.
+4. Webhook delivery ledger поверх уже подключённых Redis Streams/PubSub.
+5. OpenTelemetry, централизованные edge rate limits и SLO-алерты.
 6. CRM provider adapters с per-chat content policy.

@@ -1,8 +1,8 @@
 # D_Chat enterprise API scaffold
 
-This package is an isolated NestJS/Fastify backend foundation for D_Chat. It
-does not replace the current web runtime. It is intended to become the
-enterprise API service once the repository enables npm workspaces.
+This package is the NestJS/Fastify enterprise backend for D_Chat. It remains
+isolated from the current edge MVP runtime, but is wired into the repository
+workspaces and shared `@d-chat/contracts` package.
 
 ## Included in the MVP foundation
 
@@ -13,12 +13,22 @@ enterprise API service once the repository enables npm workspaces.
 - Opaque refresh tokens stored as SHA-256 hashes, one-time rotation, replay
   detection, family revocation, and a user token version for central logout.
 - Global authentication and RBAC guards.
-- Tenant-scoped chat queries, cursor pagination, idempotent message sends, and
-  read receipts.
-- Authenticated Socket.IO namespace `/chat` with tenant-qualified rooms.
+- Tenant-scoped chat queries, opaque keyset cursors for chats/messages,
+  idempotent message sends, and read receipts.
+- Authenticated Socket.IO namespace `/chat` with tenant-qualified rooms and
+  the official Redis adapter for cross-replica fan-out.
+- Runtime per-tenant limits stored in Redis and editable by tenant
+  owner/admin; REST and realtime paths consume the same policy.
 - Transactional outbox records created in the same transaction as messages and
   read receipts.
-- At-least-once outbox relay to the `dchat.domain-events` Redis channel.
+- Bounded-concurrency, at-least-once outbox relay with claim locks, publish
+  timeouts, jittered exponential retry, terminal failure state and manual
+  tenant-scoped replay.
+- Durable Redis Stream `dchat.domain-events.stream`; the legacy
+  `dchat.domain-events` Pub/Sub channel remains as a low-latency compatibility
+  notification.
+- Per-tenant outbox backlog protection and per-socket in-flight protection
+  apply backpressure before PostgreSQL is overloaded.
 - Critical message/read audit records created atomically with the mutation;
   generic mutation audit records intentionally omit request bodies.
 - Liveness and dependency readiness endpoints.
@@ -34,6 +44,10 @@ Every chat lookup includes both the authenticated tenant and membership. Socket
 rooms use `tenant:{tenantId}:chat:{chatId}` and clients cannot provide a tenant
 identifier. CRM events carry a tenant ID in their envelope and are written via
 the same database transaction as the source aggregate.
+
+Redis is trusted internal infrastructure. Run it on private networking with
+TLS, ACLs and dedicated credentials; Socket.IO adapter traffic is not
+application-level encrypted or signed.
 
 For CRM-linked chats, event text and metadata are omitted unless
 `Chat.crmContentSyncEnabled` is explicitly enabled. Consumers must also check
@@ -58,30 +72,60 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `POST` | `/auth/logout` | Access token |
 | `POST` | `/auth/sessions/revoke-all` | Access token |
 | `GET` | `/chats` | Access token + membership |
+| `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
 | `GET` | `/chats/:chatId/messages` | Access token + membership |
 | `POST` | `/chats/:chatId/messages` | Access token + membership |
 | `POST` | `/chats/:chatId/read` | Access token + membership |
+| `GET` | `/tenant/limits` | Owner/admin |
+| `PUT` | `/tenant/limits` | Owner/admin |
+| `POST` | `/operations/outbox/:eventId/retry` | Owner/admin/security admin |
 | `GET` | `/health/live` | Public |
 | `GET` | `/health/ready` | Public |
 
 Socket clients connect to namespace `/chat` and provide the access token as
 `auth.token`. Runtime event names and payloads live in
-`@d-chat/contracts`.
+`@d-chat/contracts`. The default transport is WebSocket-only, so a stateless
+ingress can balance reconnects across replicas. If
+`SOCKET_IO_ALLOW_POLLING=true`, the ingress must also provide Socket.IO session
+affinity.
+
+`GET /chats` is retained for compatibility and returns the first page as an
+array. New clients should use `GET /chats/page`. Cursors are opaque and encode
+the stable `(updatedAt,id)` or `(createdAt,id)` boundary. Message pagination
+continues to accept the previous UUID cursor format during migration.
+
+Tenant limits have safe environment defaults and are persisted under the
+tenant-qualified Redis key `dchat:tenant-limits:{tenantId}`. Replicas cache the
+policy briefly (`TENANT_LIMIT_CACHE_TTL_MS`, five seconds by default), so
+updates converge without putting a Redis read on every typing event.
+Chat summary pages cap the embedded participant preview at 100 and expose
+`participantCount`/`participantsTruncated`, preventing large channels from
+inflating every inbox response.
 
 ## Transactional outbox and CRM
 
-Domain events use a versioned envelope. The current relay publishes JSON to
-Redis and marks an event published only after Redis acknowledges it. Consumers
-must deduplicate by `event.id`, because delivery is at least once.
+Domain events use a versioned envelope. The relay first appends JSON to the
+durable Redis Stream, then publishes the compatibility notification, and marks
+an event published only after Redis acknowledges both operations. Consumers
+must deduplicate by `event.id`, because delivery is at least once and a timeout
+can occur after Redis accepted an append.
 
-For production CRM webhooks, run a separate consumer of
-`dchat.domain-events`. It should resolve each tenant's `WebhookEndpoint`,
+The relay claims rows with replica-specific lock IDs. Abandoned claims become
+eligible after `OUTBOX_LOCK_TIMEOUT_SECONDS`. Publishing uses bounded
+concurrency, a strict timeout, jittered exponential retry and a configurable
+maximum attempt count. Terminal `FAILED` events are visible to operations and
+can be requeued through the tenant-scoped retry endpoint. When a tenant reaches
+`outboxMaxBacklog`, new event-producing mutations fail fast with
+`OUTBOX_BACKPRESSURE` instead of growing an unbounded queue.
+
+For production CRM webhooks, run a separate consumer group on
+`dchat.domain-events.stream`. It should resolve each tenant's `WebhookEndpoint`,
 calculate `HMAC-SHA256(timestamp + "." + rawBody)`, send the headers declared
 in `@d-chat/contracts`, persist delivery attempts, and place terminal failures
 in a dead-letter queue. Never perform outbound CRM HTTP calls inside the
 message transaction.
 
-## Local startup after workspace wiring
+## Local startup
 
 Copy `.env.example` to `.env`, provide PostgreSQL and Redis, then run from the
 repository root:
@@ -94,19 +138,17 @@ npm run api:prisma:migrate
 npm run api:dev
 ```
 
-The root scripts and workspace declaration are intentionally not added by this
-scaffold because this task owns only `apps/api/**` and
-`packages/contracts/**`.
-
 ## Required production follow-ups
 
 - Put secrets in Vault/KMS and add key rotation.
-- Add stricter route-specific limits for login, refresh, message send, and
-  typing events on top of the global API limit.
+- Add a dedicated login/refresh abuse-prevention policy in front of the
+  authenticated per-tenant limits.
 - Add a PostgreSQL row-level-security migration as defense in depth.
 - Add file metadata, malware scanning, encrypted object storage, and signed
   download URLs before enabling attachments.
-- Replace the Redis Pub/Sub transport with Redis Streams, NATS JetStream, or
-  Kafka if replay and durable CRM consumption are required.
+- Move the domain stream to NATS JetStream or Kafka when multi-region replay,
+  long retention or independently scaled consumer groups exceed Redis Stream
+  capacity.
 - Add OpenTelemetry traces and metrics using `event.id`/`correlationId`.
-- Add WebSocket fan-out through a Redis Socket.IO adapter for multiple replicas.
+- Load-test channel membership fan-out and move to Socket.IO sharded Pub/Sub
+  when Redis Cluster is introduced.

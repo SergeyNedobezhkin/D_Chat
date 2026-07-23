@@ -134,6 +134,7 @@ model Chat {
   messageReads          MessageRead[]
 
   @@index([tenantId, updatedAt(sort: Desc)])
+  @@index([tenantId, updatedAt(sort: Desc), id(sort: Desc)], map: "Chat_tenantId_updatedAt_id_idx")
   @@index([tenantId, crmProvider, crmEntityType, crmExternalId])
 }
 
@@ -175,6 +176,7 @@ model Message {
 
   @@unique([chatId, clientMessageId])
   @@index([tenantId, chatId, createdAt(sort: Desc)])
+  @@index([tenantId, chatId, createdAt(sort: Desc), id(sort: Desc)], map: "Message_tenantId_chatId_createdAt_id_idx")
 }
 
 model MessageRead {
@@ -232,6 +234,7 @@ model OutboxEvent {
   tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([status, availableAt, createdAt])
+  @@index([tenantId, status, availableAt], map: "OutboxEvent_tenantId_status_availableAt_idx")
   @@index([tenantId, aggregateType, aggregateId])
 }
 

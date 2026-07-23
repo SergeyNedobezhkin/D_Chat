@@ -39,16 +39,21 @@ import {
 } from "../modules/chat/chat.events";
 import { ChatService } from "../modules/chat/chat.service";
 import { RedisService } from "../redis/redis.service";
+import { TenantLimitsService } from "../tenant-limits/tenant-limits.service";
 
 const socketOrigins = (
   process.env.APP_ORIGIN ?? "http://localhost:3000"
 )
   .split(",")
   .map((origin) => origin.trim());
+const socketTransports =
+  process.env.SOCKET_IO_ALLOW_POLLING === "true"
+    ? (["websocket", "polling"] as const)
+    : (["websocket"] as const);
 
 @WebSocketGateway({
   namespace: "/chat",
-  transports: ["websocket", "polling"],
+  transports: socketTransports,
   cors: {
     origin: socketOrigins,
     credentials: true,
@@ -67,6 +72,7 @@ export class ChatGateway implements OnGatewayConnection {
     private readonly prisma: PrismaService,
     private readonly chats: ChatService,
     private readonly redis: RedisService,
+    private readonly tenantLimits: TenantLimitsService,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
@@ -102,7 +108,13 @@ export class ChatGateway implements OnGatewayConnection {
   ): Promise<SocketAck<{ chatId: string }>> {
     try {
       const principal = this.principal(client);
-      await this.enforceRateLimit(principal, "join", 30, 60);
+      const limits = await this.tenantLimits.get(principal.tenantId);
+      await this.enforceRateLimit(
+        principal,
+        "join",
+        limits.socketRoomChangesPerMinute,
+        60,
+      );
       this.requireUuid(command?.chatId, "chatId");
       await this.chats.assertMember(principal, command.chatId);
       await client.join(this.room(principal.tenantId, command.chatId));
@@ -119,7 +131,13 @@ export class ChatGateway implements OnGatewayConnection {
   ): Promise<SocketAck<{ chatId: string }>> {
     try {
       const principal = this.principal(client);
-      await this.enforceRateLimit(principal, "leave", 30, 60);
+      const limits = await this.tenantLimits.get(principal.tenantId);
+      await this.enforceRateLimit(
+        principal,
+        "leave",
+        limits.socketRoomChangesPerMinute,
+        60,
+      );
       this.requireUuid(command?.chatId, "chatId");
       await client.leave(this.room(principal.tenantId, command.chatId));
       return { ok: true, data: { chatId: command.chatId } };
@@ -135,16 +153,27 @@ export class ChatGateway implements OnGatewayConnection {
   ): Promise<SocketAck<MessageView>> {
     try {
       const principal = this.principal(client);
-      await this.enforceRateLimit(principal, "message-send", 30, 60);
+      const limits = await this.tenantLimits.get(principal.tenantId);
+      await this.enforceRateLimit(
+        principal,
+        "message-send",
+        limits.socketMessagesPerMinute,
+        60,
+      );
       this.requireUuid(command?.chatId, "chatId");
       this.requireUuid(command?.clientMessageId, "clientMessageId");
       if (command.replyToMessageId !== undefined) {
         this.requireUuid(command.replyToMessageId, "replyToMessageId");
       }
-      const message = await this.chats.sendMessage(
-        principal,
-        command.chatId,
-        command,
+      const message = await this.withInFlight(
+        client,
+        limits.socketMaxInFlight,
+        () =>
+          this.chats.sendMessage(
+            principal,
+            command.chatId,
+            command,
+          ),
       );
       return { ok: true, data: message };
     } catch (error) {
@@ -159,13 +188,24 @@ export class ChatGateway implements OnGatewayConnection {
   ): Promise<SocketAck<{ messageId: string }>> {
     try {
       const principal = this.principal(client);
-      await this.enforceRateLimit(principal, "message-read", 120, 60);
+      const limits = await this.tenantLimits.get(principal.tenantId);
+      await this.enforceRateLimit(
+        principal,
+        "message-read",
+        limits.socketReadsPerMinute,
+        60,
+      );
       this.requireUuid(command?.chatId, "chatId");
       this.requireUuid(command?.messageId, "messageId");
-      await this.chats.markRead(
-        principal,
-        command.chatId,
-        command.messageId,
+      await this.withInFlight(
+        client,
+        limits.socketMaxInFlight,
+        () =>
+          this.chats.markRead(
+            principal,
+            command.chatId,
+            command.messageId,
+          ),
       );
       return { ok: true, data: { messageId: command.messageId } };
     } catch (error) {
@@ -210,7 +250,13 @@ export class ChatGateway implements OnGatewayConnection {
   ): Promise<SocketAck<{ chatId: string }>> {
     try {
       const principal = this.principal(client);
-      await this.enforceRateLimit(principal, "typing", 60, 10);
+      const limits = await this.tenantLimits.get(principal.tenantId);
+      await this.enforceRateLimit(
+        principal,
+        "typing",
+        limits.typingEventsPerTenSeconds,
+        10,
+      );
       this.requireUuid(command?.chatId, "chatId");
       await this.chats.assertMember(principal, command.chatId);
       const event: TypingChangedEvent = {
@@ -325,6 +371,34 @@ export class ChatGateway implements OnGatewayConnection {
     }
   }
 
+  private async withInFlight<T>(
+    client: Socket,
+    maxInFlight: number,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const current =
+      typeof client.data.inFlight === "number" ? client.data.inFlight : 0;
+    if (current >= maxInFlight) {
+      throw new HttpException(
+        {
+          code: "SOCKET_BACKPRESSURE",
+          message: "Too many realtime operations are in flight",
+          retryAfterSeconds: 1,
+        },
+        429,
+      );
+    }
+    client.data.inFlight = current + 1;
+    try {
+      return await operation();
+    } finally {
+      client.data.inFlight = Math.max(
+        0,
+        Number(client.data.inFlight ?? 1) - 1,
+      );
+    }
+  }
+
   private requireUuid(value: unknown, field: string): asserts value is string {
     if (
       typeof value !== "string" ||
@@ -338,10 +412,23 @@ export class ChatGateway implements OnGatewayConnection {
 
   private errorResponse(error: unknown): {
     ok: false;
-    error: { code: string; message: string };
+    error: {
+      code: string;
+      message: string;
+      retryAfterSeconds?: number;
+    };
   } {
     const status = error instanceof HttpException ? error.getStatus() : 500;
+    const response =
+      error instanceof HttpException ? error.getResponse() : undefined;
+    const responseBody =
+      response && typeof response === "object"
+        ? (response as Record<string, unknown>)
+        : undefined;
     const code =
+      typeof responseBody?.code === "string"
+        ? responseBody.code
+        :
       status === 401
         ? "UNAUTHORIZED"
         : status === 403
@@ -353,16 +440,25 @@ export class ChatGateway implements OnGatewayConnection {
             : status < 500
               ? "BAD_REQUEST"
               : "INTERNAL_ERROR";
+    const responseMessage = responseBody?.message;
     const message =
-      error instanceof Error ? error.message : "Unexpected server error";
+      typeof responseMessage === "string"
+        ? responseMessage
+        : error instanceof Error
+          ? error.message
+          : "Unexpected server error";
     if (status >= 500) {
       this.logger.error(message);
     }
+    const retryAfterSeconds = responseBody?.retryAfterSeconds;
     return {
       ok: false,
       error: {
         code,
         message: status >= 500 ? "Unexpected server error" : message,
+        ...(typeof retryAfterSeconds === "number"
+          ? { retryAfterSeconds }
+          : {}),
       },
     };
   }

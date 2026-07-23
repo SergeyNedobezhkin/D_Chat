@@ -12,6 +12,30 @@ import {
 
 const isoNow = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
 
+export const tenants = sqliteTable(
+  "tenants",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    status: text("status", {
+      enum: ["active", "suspended"],
+    })
+      .notNull()
+      .default("active"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    uniqueIndex("tenants_slug_uidx").on(table.slug),
+    index("tenants_status_idx").on(table.status),
+    check(
+      "tenants_status_check",
+      sql`${table.status} in ('active', 'suspended')`,
+    ),
+  ],
+);
+
 export const users = sqliteTable(
   "users",
   {
@@ -183,6 +207,12 @@ export const messages = sqliteTable(
       table.createdAt,
     ),
     index("messages_reply_idx").on(table.replyToId),
+    index("messages_tenant_conversation_sender_status_idx").on(
+      table.tenantId,
+      table.conversationId,
+      table.senderId,
+      table.status,
+    ),
     uniqueIndex("messages_client_nonce_uidx").on(
       table.conversationId,
       table.senderId,
@@ -221,6 +251,79 @@ export const receipts = sqliteTable(
       table.tenantId,
       table.userId,
       table.readAt,
+    ),
+  ],
+);
+
+export const messageReactions = sqliteTable(
+  "message_reactions",
+  {
+    tenantId: text("tenant_id").notNull(),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emoji: text("emoji").notNull(),
+    createdAt: text("created_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "message_reactions_pk",
+      columns: [table.messageId, table.userId, table.emoji],
+    }),
+    index("message_reactions_tenant_message_idx").on(
+      table.tenantId,
+      table.messageId,
+    ),
+    index("message_reactions_tenant_user_idx").on(
+      table.tenantId,
+      table.userId,
+    ),
+    check(
+      "message_reactions_emoji_check",
+      sql`length(${table.emoji}) between 1 and 16`,
+    ),
+  ],
+);
+
+export const operationRequests = sqliteTable(
+  "operation_requests",
+  {
+    tenantId: text("tenant_id").notNull(),
+    actorId: text("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    clientNonce: text("client_nonce").notNull(),
+    requestHash: text("request_hash").notNull(),
+    entityId: text("entity_id").notNull(),
+    outboxEventId: text("outbox_event_id"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "operation_requests_pk",
+      columns: [
+        table.tenantId,
+        table.actorId,
+        table.scope,
+        table.clientNonce,
+      ],
+    }),
+    index("operation_requests_expiry_idx").on(
+      table.tenantId,
+      table.expiresAt,
+    ),
+    check(
+      "operation_requests_scope_check",
+      sql`length(${table.scope}) between 1 and 160`,
+    ),
+    check(
+      "operation_requests_nonce_check",
+      sql`length(${table.clientNonce}) between 8 and 100`,
     ),
   ],
 );
@@ -296,7 +399,10 @@ export const crmOutbox = sqliteTable(
 );
 
 export type User = typeof users.$inferSelect;
+export type Tenant = typeof tenants.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Member = typeof members.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type Receipt = typeof receipts.$inferSelect;
+export type MessageReaction = typeof messageReactions.$inferSelect;
+export type OperationRequest = typeof operationRequests.$inferSelect;

@@ -12,11 +12,13 @@ flowchart LR
 
   PWA -. "target enterprise path" .-> API["NestJS / Fastify API"]
   API --> PG[("PostgreSQL")]
-  API --> REDIS[("Redis")]
+  API --> REDIS[("Redis: limits / rate limits")]
   API --> OBJ[("S3 / MinIO")]
-  API --> WS["Socket.IO"]
+  API --> WS["Socket.IO replicas"]
+  WS --> ADAPTER["Redis Socket.IO adapter"]
+  ADAPTER --> REDIS
   PG --> OUTBOX["Transactional outbox"]
-  OUTBOX --> BUS["Durable event bus"]
+  OUTBOX --> BUS["Redis Stream / durable event bus"]
   BUS --> CRM["CRM adapters / webhooks"]
 ```
 
@@ -59,9 +61,38 @@ Production-цель — корпоративный OIDC/SSO. Password login в s
 - Room всегда формируется сервером:
   `tenant:{tenantId}:chat:{chatId}`.
 - Join, send, read и typing вызывают membership check.
-- Для нескольких реплик требуется Redis adapter и sticky-session-free ingress.
+- Все реплики используют официальный Socket.IO Redis adapter с отдельными
+  publisher/subscriber connections и tenant-qualified rooms. Broadcast,
+  созданный на одной реплике, доставляется локальным клиентам остальных
+  реплик.
+- По умолчанию разрешён только WebSocket transport, поэтому ingress не требует
+  sticky sessions. При включении HTTP long-polling affinity становится
+  обязательной.
+- Redis rate limit разделён по tenant/user/event. Дополнительный per-socket
+  `maxInFlight` не позволяет одному соединению накопить неограниченное число
+  конкурентных PostgreSQL операций.
+- Лимиты обновляются owner/admin через `/tenant/limits`, хранятся в Redis и
+  расходятся по репликам не более чем за короткий cache TTL.
 
-## 5. CRM events
+Redis для realtime считается доверенной внутренней инфраструктурой: private
+network, TLS, ACL и отдельный channel prefix обязательны.
+
+## 5. Пагинация и read model
+
+- Новый `GET /chats/page` и история сообщений используют opaque keyset cursor,
+  а не `OFFSET`.
+- Граница сортировки составная: `(updatedAt,id)` для чатов и
+  `(createdAt,id)` для сообщений. Это исключает пропуски при одинаковом
+  timestamp и сохраняет стабильное время запроса на глубокой истории.
+- Старый `GET /chats` остаётся совместимым first-page endpoint; UUID cursor
+  сообщений принимается на время миграции клиентов.
+- Unread counts вычисляются одним tenant-scoped агрегатным запросом по странице,
+  вместо N+1 `COUNT` запросов.
+- В summary чата участники ограничены preview из 100 записей; полный размер и
+  факт усечения передаются отдельно, чтобы крупный канал не раздувал inbox.
+- PostgreSQL indexes повторяют tenant/chat/sort/id access path.
+
+## 6. CRM events
 
 События имеют versioned envelope:
 
@@ -80,9 +111,20 @@ Production-цель — корпоративный OIDC/SSO. Password login в s
 }
 ```
 
-Outbox row создаётся в одной транзакции с сообщением. Consumer обязан
+Outbox row создаётся в одной транзакции с сообщением. Несколько relay-реплик
+конкурентно claim-ят строки через lock ID; stale lock восстанавливается.
+Публикация ограничена по concurrency и timeout, использует exponential backoff
+с jitter и terminal `FAILED` state. Операционный endpoint позволяет повторно
+поставить failed event в очередь только внутри tenant.
+
+Основной транспорт — Redis Stream `dchat.domain-events.stream`; Pub/Sub
+сохраняется как low-latency compatibility signal. Consumer обязан
 дедуплицировать по `event.id`. CRM HTTP вызов никогда не выполняется внутри
 message transaction.
+
+Tenant policy `outboxMaxBacklog` включает fail-fast backpressure до открытия
+message transaction. Это сохраняет PostgreSQL и CRM-контур управляемыми при
+деградации транспорта.
 
 Политика содержимого:
 
@@ -94,7 +136,7 @@ message transaction.
 Webhook delivery требует HMAC signature, timestamp/replay window, журнал
 попыток, exponential backoff и DLQ.
 
-## 6. PWA и offline
+## 7. PWA и offline
 
 Service worker:
 
@@ -107,7 +149,7 @@ Offline composer в следующем срезе может хранить ло
 зашифрованном IndexedDB и отправлять её с `clientMessageId`. История сообщений
 не должна становиться browser cache.
 
-## 7. Security headers и DLP
+## 8. Security headers и DLP
 
 Worker выставляет `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
 `nosniff`, HSTS на HTTPS, no-referrer и закрытый Permissions Policy.
@@ -122,7 +164,7 @@ Worker выставляет `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
 - MDM/native wrapper для устройств, где screenshot block является
   обязательным контролем.
 
-## 8. MVP и последующие этапы
+## 9. MVP и последующие этапы
 
 ### MVP
 

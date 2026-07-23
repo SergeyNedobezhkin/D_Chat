@@ -36,7 +36,14 @@ export interface TypingCommand {
 
 export type SocketAck<T> =
   | { ok: true; data: T }
-  | { ok: false; error: { code: string; message: string } };
+  | {
+      ok: false;
+      error: {
+        code: string;
+        message: string;
+        retryAfterSeconds?: number;
+      };
+    };
 
 export interface ConnectionReadyEvent {
   userId: string;

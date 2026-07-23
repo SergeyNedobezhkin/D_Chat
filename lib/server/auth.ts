@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { users, type User } from "@/db/schema";
+import { tenants, users, type User } from "@/db/schema";
 import { ApiError } from "./http";
 
 const USER_EMAIL_HEADER = "oai-authenticated-user-email";
@@ -55,18 +55,48 @@ export function getRequestIdentity(request: Request): RequestIdentity {
 }
 
 export async function requireViewer(request: Request): Promise<User> {
-  const identity = getRequestIdentity(request);
-  const [viewer] = await getDb()
-    .select()
+  let identity: RequestIdentity;
+  try {
+    identity = getRequestIdentity(request);
+  } catch (error) {
+    const allowFixedDevelopmentIdentity =
+      process.env.NODE_ENV === "development" &&
+      process.env.DCHAT_DEMO_BOOTSTRAP === "enabled";
+    if (
+      !allowFixedDevelopmentIdentity ||
+      !(error instanceof ApiError) ||
+      error.code !== "AUTH_REQUIRED"
+    ) {
+      throw error;
+    }
+    identity = {
+      email: "demo.owner@dchat.local",
+      displayName: "D_Chat Demo Owner",
+    };
+  }
+  const [account] = await getDb()
+    .select({
+      viewer: users,
+      tenantStatus: tenants.status,
+    })
     .from(users)
+    .innerJoin(tenants, eq(tenants.id, users.tenantId))
     .where(eq(users.email, identity.email))
     .limit(1);
 
-  if (!viewer) {
+  if (!account) {
     throw new ApiError(
       403,
       "NOT_PROVISIONED",
       "This workspace user has not been provisioned in D_Chat.",
+    );
+  }
+  const viewer = account.viewer;
+  if (account.tenantStatus !== "active") {
+    throw new ApiError(
+      403,
+      "TENANT_SUSPENDED",
+      "This D_Chat workspace is not active.",
     );
   }
   if (viewer.status !== "active") {
@@ -92,4 +122,3 @@ export function requireTenantRole(
     );
   }
 }
-
