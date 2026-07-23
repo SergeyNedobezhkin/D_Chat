@@ -14,17 +14,21 @@ export type RequestIdentity = {
   displayName: string;
 };
 
-export function getRequestIdentity(request: Request): RequestIdentity {
-  const email = request.headers
-    .get(USER_EMAIL_HEADER)
-    ?.trim()
-    .toLocaleLowerCase("en-US");
+export function normalizeIdentityEmail(
+  value: string | null | undefined,
+): string | null {
+  const email = value?.trim().toLocaleLowerCase("en-US");
+  return email &&
+    email.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ? email
+    : null;
+}
 
-  if (
-    !email ||
-    email.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-  ) {
+export function getRequestIdentity(request: Request): RequestIdentity {
+  const email = normalizeIdentityEmail(request.headers.get(USER_EMAIL_HEADER));
+
+  if (!email) {
     throw new ApiError(
       401,
       "AUTH_REQUIRED",

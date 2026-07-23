@@ -6,9 +6,10 @@ const root = new URL("../", import.meta.url);
 const source = (path) => readFile(new URL(path, root), "utf8");
 
 test("demo provisioning is explicitly gated and keeps production identity mandatory", async () => {
-  const [demo, bootstrap] = await Promise.all([
+  const [demo, bootstrap, demoRoute] = await Promise.all([
     source("lib/server/demo.ts"),
     source("app/api/bootstrap/route.ts"),
+    source("app/api/demo/bootstrap/route.ts"),
   ]);
 
   assert.match(
@@ -22,10 +23,18 @@ test("demo provisioning is explicitly gated and keeps production identity mandat
     /process\.env\.NODE_ENV === "development" && isDemoBootstrapEnabled\(\)/,
   );
   assert.match(demo, /demo\.owner@dchat\.local/);
+  assert.match(demo, /process\.env\.DCHAT_DEMO_OWNER_EMAIL/);
+  assert.match(demo, /identity\.email !== configuredOwnerEmail/);
+  assert.match(demo, /DEMO_OWNER_REQUIRED/);
+  assert.match(demo, /process\.env\.NODE_ENV === "development"/);
+  assert.match(demo, /audit-demo-bootstrap/);
+  assert.match(demo, /demo\.owner\.rebound/);
+  assert.match(demo, /eq\(users\.id, DEMO_OWNER_USER_ID\)/);
   assert.doesNotMatch(demo, /request\.headers\.get\([^)]*demo/i);
-  assert.match(bootstrap, /isDemoBootstrapEnabled\(\)/);
-  assert.match(bootstrap, /await bootstrapDemo\(request\)/);
   assert.match(bootstrap, /await requireViewer\(request\)/);
+  assert.doesNotMatch(bootstrap, /bootstrapDemo/);
+  assert.match(demoRoute, /requireSameOriginMutation\(request\)/);
+  assert.match(demoRoute, /await bootstrapDemo\(request\)/);
 });
 
 test("bootstrap is bounded and unread counts use the complete receipt set", async () => {

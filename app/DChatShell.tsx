@@ -653,12 +653,25 @@ export function DChatShell({
 
     const loadWorkspace = async () => {
       try {
-        const response = await fetch("/api/bootstrap", {
+        let response = await fetch("/api/bootstrap", {
           cache: "no-store",
           credentials: "same-origin",
           headers: { accept: "application/json" },
           signal: controller.signal,
         });
+        if (response.status === 401 || response.status === 403) {
+          response = await fetch("/api/demo/bootstrap", {
+            method: "POST",
+            cache: "no-store",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: "{}",
+            signal: controller.signal,
+          });
+        }
         if (!response.ok) return;
 
         const workspace = (await response.json()) as ApiWorkspace;

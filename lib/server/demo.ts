@@ -1,4 +1,4 @@
-import { count, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   auditLog,
@@ -12,10 +12,15 @@ import {
   users,
   type User,
 } from "@/db/schema";
-import { getRequestIdentity, requireTenantRole } from "./auth";
+import {
+  getRequestIdentity,
+  normalizeIdentityEmail,
+  requireTenantRole,
+} from "./auth";
 import { ApiError } from "./http";
 
 export const DEMO_TENANT_ID = "tenant-dchat-demo";
+const DEMO_OWNER_USER_ID = "usr-current-owner";
 
 export function isDemoBootstrapEnabled(): boolean {
   return process.env.DCHAT_DEMO_BOOTSTRAP === "enabled";
@@ -33,6 +38,14 @@ export async function bootstrapDemo(request: Request): Promise<{
 }> {
   assertDemoBootstrapEnabled();
   const identity = getDemoIdentity(request);
+  const configuredOwnerEmail = getConfiguredDemoOwnerEmail();
+  if (configuredOwnerEmail && identity.email !== configuredOwnerEmail) {
+    throw new ApiError(
+      403,
+      "DEMO_OWNER_REQUIRED",
+      "Only the configured D_Chat demo owner can provision this workspace.",
+    );
+  }
   const db = getDb();
   const [existingViewer] = await db
     .select()
@@ -51,7 +64,21 @@ export async function bootstrapDemo(request: Request): Promise<{
         "This identity already belongs to another D_Chat tenant.",
       );
     }
-    requireTenantRole(viewer, ["owner", "admin"]);
+    if (configuredOwnerEmail) {
+      if (
+        viewer.role !== "owner" ||
+        viewer.accountType !== "internal" ||
+        viewer.status !== "active"
+      ) {
+        throw new ApiError(
+          409,
+          "DEMO_OWNER_STATE_INVALID",
+          "The configured D_Chat demo owner cannot be activated.",
+        );
+      }
+    } else {
+      requireTenantRole(viewer, ["owner", "admin"]);
+    }
     const now = new Date().toISOString();
     viewer = {
       ...viewer,
@@ -65,29 +92,127 @@ export async function bootstrapDemo(request: Request): Promise<{
       .from(users)
       .where(eq(users.tenantId, DEMO_TENANT_ID));
 
-    if (tenantState.total > 0) {
-      throw new ApiError(
-        403,
-        "NOT_PROVISIONED",
-        "Only an existing D_Chat administrator can re-run demo bootstrap.",
-      );
-    }
-
     const now = new Date().toISOString();
-    viewer = {
-      id: "usr-current-owner",
-      tenantId: DEMO_TENANT_ID,
-      email: identity.email,
-      displayName: identity.displayName,
-      avatarUrl: null,
-      role: "owner",
-      accountType: "internal",
-      status: "active",
-      lastSeenAt: now,
-      createdAt: now,
-      updatedAt: now,
-    };
-    seeded = true;
+    if (tenantState.total > 0) {
+      if (!configuredOwnerEmail) {
+        throw new ApiError(
+          403,
+          "NOT_PROVISIONED",
+          "Only an existing D_Chat administrator can re-run demo bootstrap.",
+        );
+      }
+
+      const [[demoTenant], [fixedOwner], [seedSentinel]] = await Promise.all([
+        db
+          .select()
+          .from(tenants)
+          .where(eq(tenants.id, DEMO_TENANT_ID))
+          .limit(1),
+        db
+          .select()
+          .from(users)
+          .where(eq(users.id, DEMO_OWNER_USER_ID))
+          .limit(1),
+        db
+          .select()
+          .from(auditLog)
+          .where(eq(auditLog.id, "audit-demo-bootstrap"))
+          .limit(1),
+      ]);
+      const trustedDemoState =
+        demoTenant?.slug === "dchat-demo" &&
+        demoTenant.status === "active" &&
+        fixedOwner?.tenantId === DEMO_TENANT_ID &&
+        fixedOwner.role === "owner" &&
+        fixedOwner.accountType === "internal" &&
+        fixedOwner.status === "active" &&
+        seedSentinel?.tenantId === DEMO_TENANT_ID &&
+        seedSentinel.action === "demo.bootstrap" &&
+        seedSentinel.entityType === "tenant" &&
+        seedSentinel.entityId === DEMO_TENANT_ID;
+      if (!trustedDemoState) {
+        throw new ApiError(
+          409,
+          "DEMO_STATE_INVALID",
+          "The existing D_Chat demo workspace cannot be recovered safely.",
+        );
+      }
+
+      await db.batch([
+        db
+          .update(users)
+          .set({
+            email: identity.email,
+            displayName: identity.displayName,
+            lastSeenAt: now,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(users.id, DEMO_OWNER_USER_ID),
+              eq(users.tenantId, DEMO_TENANT_ID),
+              eq(users.role, "owner"),
+              eq(users.accountType, "internal"),
+              eq(users.status, "active"),
+            ),
+          ),
+        db
+          .insert(auditLog)
+          .values({
+            id: `audit-demo-owner-rebound-${crypto.randomUUID()}`,
+            tenantId: DEMO_TENANT_ID,
+            actorId: DEMO_OWNER_USER_ID,
+            action: "demo.owner.rebound",
+            entityType: "tenant",
+            entityId: DEMO_TENANT_ID,
+            metadataJson: JSON.stringify({
+              source: "configured-demo-owner",
+              reason: "owner-recovery",
+            }),
+            occurredAt: now,
+          })
+          .onConflictDoNothing(),
+      ]);
+
+      const [reboundOwner] = await db
+        .select()
+        .from(users)
+        .where(
+          and(
+            eq(users.id, DEMO_OWNER_USER_ID),
+            eq(users.tenantId, DEMO_TENANT_ID),
+            eq(users.email, identity.email),
+            eq(users.role, "owner"),
+            eq(users.accountType, "internal"),
+            eq(users.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (!reboundOwner) {
+        throw new ApiError(
+          409,
+          "DEMO_OWNER_REBIND_FAILED",
+          "The configured D_Chat demo owner could not be provisioned.",
+        );
+      }
+      viewer = reboundOwner;
+      seeded = false;
+    } else {
+      viewer = {
+        id: DEMO_OWNER_USER_ID,
+        tenantId: DEMO_TENANT_ID,
+        email: identity.email,
+        displayName: identity.displayName,
+        avatarUrl: null,
+        role: "owner",
+        accountType: "internal",
+        status: "active",
+        lastSeenAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      seeded = true;
+    }
   }
 
   await seedDemoRows(viewer);
@@ -376,6 +501,7 @@ async function seedDemoRows(viewer: User): Promise<void> {
     db
       .update(users)
       .set({
+        email: viewer.email,
         displayName: viewer.displayName,
         lastSeenAt: viewer.lastSeenAt,
         updatedAt: viewer.updatedAt,
@@ -434,6 +560,27 @@ function getDemoIdentity(request: Request): {
       displayName: "D_Chat Demo Owner",
     };
   }
+}
+
+function getConfiguredDemoOwnerEmail(): string | null {
+  const configured = process.env.DCHAT_DEMO_OWNER_EMAIL;
+  if (!configured?.trim()) {
+    if (process.env.NODE_ENV === "development") return null;
+    throw new ApiError(
+      503,
+      "DEMO_OWNER_MISCONFIGURED",
+      "The D_Chat demo owner is not configured correctly.",
+    );
+  }
+  const email = normalizeIdentityEmail(configured);
+  if (!email) {
+    throw new ApiError(
+      503,
+      "DEMO_OWNER_MISCONFIGURED",
+      "The D_Chat demo owner is not configured correctly.",
+    );
+  }
+  return email;
 }
 
 function member(
