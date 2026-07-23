@@ -1,0 +1,270 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum UserStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  SECURITY_ADMIN
+  EMPLOYEE
+  SUPPORT
+  CUSTOMER
+}
+
+enum ChatType {
+  DIRECT
+  GROUP
+  CHANNEL
+  CLIENT
+}
+
+enum ChatScope {
+  INTERNAL
+  EXTERNAL
+}
+
+enum ChatMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+  GUEST
+}
+
+enum MessageKind {
+  TEXT
+  SYSTEM
+  FILE
+  IMAGE
+  VOICE
+}
+
+enum CrmEntityType {
+  LEAD
+  DEAL
+  CONTACT
+  COMPANY
+  CASE
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model Tenant {
+  id               String            @id @default(uuid()) @db.Uuid
+  slug             String            @unique @db.VarChar(64)
+  name             String            @db.VarChar(160)
+  status           TenantStatus      @default(ACTIVE)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  users            User[]
+  chats            Chat[]
+  chatMembers      ChatMember[]
+  messages         Message[]
+  messageReads     MessageRead[]
+  refreshTokens    RefreshToken[]
+  outboxEvents     OutboxEvent[]
+  auditLogs        AuditLog[]
+  webhookEndpoints WebhookEndpoint[]
+}
+
+model User {
+  id              String         @id @default(uuid()) @db.Uuid
+  tenantId        String         @db.Uuid
+  email           String         @db.VarChar(320)
+  displayName     String         @db.VarChar(160)
+  avatarUrl       String?        @db.VarChar(2048)
+  passwordHash    String         @db.VarChar(255)
+  roles           UserRole[]     @default([EMPLOYEE])
+  status          UserStatus     @default(INVITED)
+  tokenVersion    Int            @default(0)
+  lastSeenAt      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  tenant          Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chatMemberships ChatMember[]
+  createdChats    Chat[]         @relation("CreatedChats")
+  sentMessages    Message[]      @relation("SentMessages")
+  messageReads    MessageRead[]
+  refreshTokens   RefreshToken[]
+  auditLogs       AuditLog[]     @relation("AuditActor")
+
+  @@unique([tenantId, email])
+  @@index([tenantId, status])
+}
+
+model Chat {
+  id                    String       @id @default(uuid()) @db.Uuid
+  tenantId              String       @db.Uuid
+  createdById           String       @db.Uuid
+  type                  ChatType
+  scope                 ChatScope    @default(INTERNAL)
+  title                 String?      @db.VarChar(200)
+  avatarUrl             String?      @db.VarChar(2048)
+  crmProvider           String?      @db.VarChar(64)
+  crmEntityType         CrmEntityType?
+  crmExternalId         String?      @db.VarChar(255)
+  crmContentSyncEnabled Boolean      @default(false)
+  historyExportDisabled Boolean      @default(false)
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  tenant                Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy             User         @relation("CreatedChats", fields: [createdById], references: [id], onDelete: Restrict)
+  members               ChatMember[]
+  messages              Message[]
+  messageReads          MessageRead[]
+
+  @@index([tenantId, updatedAt(sort: Desc)])
+  @@index([tenantId, crmProvider, crmEntityType, crmExternalId])
+}
+
+model ChatMember {
+  tenantId    String         @db.Uuid
+  chatId      String         @db.Uuid
+  userId      String         @db.Uuid
+  role        ChatMemberRole @default(MEMBER)
+  mutedUntil  DateTime?
+  lastReadAt  DateTime?
+  joinedAt    DateTime       @default(now())
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chat        Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([chatId, userId])
+  @@index([tenantId, userId])
+}
+
+model Message {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @db.Uuid
+  chatId           String        @db.Uuid
+  senderId         String?       @db.Uuid
+  clientMessageId  String?       @db.Uuid
+  kind             MessageKind   @default(TEXT)
+  text             String?
+  metadata         Json          @default("{}")
+  replyToMessageId String?       @db.Uuid
+  createdAt        DateTime      @default(now())
+  editedAt         DateTime?
+  deletedAt        DateTime?
+  tenant           Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chat             Chat          @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender           User?         @relation("SentMessages", fields: [senderId], references: [id], onDelete: SetNull)
+  replyTo          Message?      @relation("MessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
+  replies          Message[]     @relation("MessageReplies")
+  reads            MessageRead[]
+
+  @@unique([chatId, clientMessageId])
+  @@index([tenantId, chatId, createdAt(sort: Desc)])
+}
+
+model MessageRead {
+  tenantId String   @db.Uuid
+  chatId   String   @db.Uuid
+  messageId String  @db.Uuid
+  userId   String   @db.Uuid
+  readAt   DateTime @default(now())
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chat     Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  message  Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([tenantId, chatId, userId, readAt(sort: Desc)])
+}
+
+model RefreshToken {
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String        @db.Uuid
+  userId       String        @db.Uuid
+  familyId     String        @db.Uuid
+  tokenHash    String        @unique @db.Char(64)
+  deviceName   String?       @db.VarChar(160)
+  expiresAt    DateTime
+  familyExpiresAt DateTime
+  createdAt    DateTime      @default(now())
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  replacedById String?       @unique @db.Uuid
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy   RefreshToken? @relation("TokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces     RefreshToken? @relation("TokenRotation")
+
+  @@index([tenantId, userId, familyId])
+  @@index([expiresAt])
+}
+
+model OutboxEvent {
+  id            String       @id @db.Uuid
+  tenantId      String       @db.Uuid
+  aggregateType String       @db.VarChar(64)
+  aggregateId   String       @db.VarChar(255)
+  eventType     String       @db.VarChar(128)
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now())
+  lockedAt      DateTime?
+  lockedBy      String?      @db.VarChar(128)
+  publishedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime     @default(now())
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt, createdAt])
+  @@index([tenantId, aggregateType, aggregateId])
+}
+
+model WebhookEndpoint {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @db.Uuid
+  name                   String   @db.VarChar(120)
+  url                    String   @db.VarChar(2048)
+  signingSecretEncrypted String
+  subscribedEvents       String[]
+  enabled                Boolean  @default(true)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  tenant                 Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, enabled])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  actorId      String?  @db.Uuid
+  action       String   @db.VarChar(128)
+  resourceType String   @db.VarChar(64)
+  resourceId   String?  @db.VarChar(255)
+  ipAddress    String?  @db.VarChar(64)
+  userAgent    String?  @db.VarChar(1024)
+  metadata     Json     @default("{}")
+  occurredAt   DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actor        User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, occurredAt(sort: Desc)])
+  @@index([tenantId, actorId, occurredAt(sort: Desc)])
+  @@index([tenantId, resourceType, resourceId])
+}

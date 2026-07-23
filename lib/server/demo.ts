@@ -1,0 +1,407 @@
+import { count, eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  auditLog,
+  conversations,
+  crmOutbox,
+  members,
+  messages,
+  receipts,
+  users,
+  type User,
+} from "@/db/schema";
+import { getRequestIdentity, requireTenantRole } from "./auth";
+import { ApiError } from "./http";
+
+export const DEMO_TENANT_ID = "tenant-dchat-demo";
+
+export function assertDemoBootstrapEnabled(): void {
+  const isProduction = process.env.NODE_ENV === "production";
+  const explicitlyEnabled =
+    process.env.DCHAT_DEMO_BOOTSTRAP?.toLowerCase() === "enabled";
+
+  if (isProduction && !explicitlyEnabled) {
+    throw new ApiError(404, "NOT_FOUND", "Route not found.");
+  }
+}
+
+export async function bootstrapDemo(request: Request): Promise<{
+  viewer: User;
+  seeded: boolean;
+}> {
+  const identity = getRequestIdentity(request);
+  const db = getDb();
+  const [existingViewer] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, identity.email))
+    .limit(1);
+
+  let viewer = existingViewer;
+  let seeded = false;
+
+  if (viewer) {
+    if (viewer.tenantId !== DEMO_TENANT_ID) {
+      throw new ApiError(
+        409,
+        "TENANT_CONFLICT",
+        "This identity already belongs to another D_Chat tenant.",
+      );
+    }
+    requireTenantRole(viewer, ["owner", "admin"]);
+  } else {
+    const [tenantState] = await db
+      .select({ total: count() })
+      .from(users)
+      .where(eq(users.tenantId, DEMO_TENANT_ID));
+
+    if (tenantState.total > 0) {
+      throw new ApiError(
+        403,
+        "NOT_PROVISIONED",
+        "Only an existing D_Chat administrator can re-run demo bootstrap.",
+      );
+    }
+
+    const now = new Date().toISOString();
+    viewer = {
+      id: "usr-current-owner",
+      tenantId: DEMO_TENANT_ID,
+      email: identity.email,
+      displayName: identity.displayName,
+      avatarUrl: null,
+      role: "owner",
+      accountType: "internal",
+      status: "active",
+      lastSeenAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    seeded = true;
+  }
+
+  await seedDemoRows(viewer);
+  return { viewer, seeded };
+}
+
+async function seedDemoRows(viewer: User): Promise<void> {
+  const db = getDb();
+  const now = Date.now();
+  const ago = (minutes: number) =>
+    new Date(now - minutes * 60_000).toISOString();
+
+  const demoUsers = [
+    {
+      ...viewer,
+      lastSeenAt: ago(1),
+      updatedAt: ago(1),
+    },
+    {
+      id: "usr-alina",
+      tenantId: DEMO_TENANT_ID,
+      email: "alina.petrova@dchat.demo",
+      displayName: "Алина Петрова",
+      avatarUrl: null,
+      role: "manager" as const,
+      accountType: "internal" as const,
+      status: "active" as const,
+      lastSeenAt: ago(4),
+      createdAt: ago(20_000),
+      updatedAt: ago(4),
+    },
+    {
+      id: "usr-maxim",
+      tenantId: DEMO_TENANT_ID,
+      email: "maxim.orlov@dchat.demo",
+      displayName: "Максим Орлов",
+      avatarUrl: null,
+      role: "member" as const,
+      accountType: "internal" as const,
+      status: "active" as const,
+      lastSeenAt: ago(18),
+      createdAt: ago(18_000),
+      updatedAt: ago(18),
+    },
+    {
+      id: "usr-olga-customer",
+      tenantId: DEMO_TENANT_ID,
+      email: "olga@northstar.demo",
+      displayName: "Ольга Соколова",
+      avatarUrl: null,
+      role: "guest" as const,
+      accountType: "customer" as const,
+      status: "active" as const,
+      lastSeenAt: ago(9),
+      createdAt: ago(12_000),
+      updatedAt: ago(9),
+    },
+  ] satisfies (typeof users.$inferInsert)[];
+
+  const demoConversations = [
+    {
+      id: "conv-product",
+      tenantId: DEMO_TENANT_ID,
+      kind: "group" as const,
+      title: "Продуктовая команда",
+      status: "active" as const,
+      securityLevel: "confidential" as const,
+      createdBy: viewer.id,
+      lastMessageAt: ago(16),
+      lastMessagePreview: "Соберу короткий чек-лист перед релизом.",
+      createdAt: ago(8_000),
+      updatedAt: ago(16),
+    },
+    {
+      id: "conv-direct-alina",
+      tenantId: DEMO_TENANT_ID,
+      kind: "direct" as const,
+      title: "Алина Петрова",
+      status: "active" as const,
+      securityLevel: "standard" as const,
+      createdBy: viewer.id,
+      lastMessageAt: ago(42),
+      lastMessagePreview: "Да, перенесу встречу на 15:30.",
+      createdAt: ago(7_000),
+      updatedAt: ago(42),
+    },
+    {
+      id: "conv-customer-northstar",
+      tenantId: DEMO_TENANT_ID,
+      kind: "customer" as const,
+      title: "Northstar · сделка #1842",
+      status: "active" as const,
+      securityLevel: "confidential" as const,
+      createdBy: viewer.id,
+      crmEntityType: "deal",
+      crmEntityId: "1842",
+      lastMessageAt: ago(7),
+      lastMessagePreview: "Получили файл, вернёмся с комментариями сегодня.",
+      createdAt: ago(6_000),
+      updatedAt: ago(7),
+    },
+    {
+      id: "conv-announcements",
+      tenantId: DEMO_TENANT_ID,
+      kind: "channel" as const,
+      title: "Новости компании",
+      status: "active" as const,
+      securityLevel: "standard" as const,
+      createdBy: viewer.id,
+      lastMessageAt: ago(1_440),
+      lastMessagePreview: "Обновили правила работы с клиентскими чатами.",
+      createdAt: ago(30_000),
+      updatedAt: ago(1_440),
+    },
+  ] satisfies (typeof conversations.$inferInsert)[];
+
+  const demoMembers = [
+    member("conv-product", viewer.id, "owner"),
+    member("conv-product", "usr-alina", "admin"),
+    member("conv-product", "usr-maxim", "member"),
+    member("conv-direct-alina", viewer.id, "member"),
+    member("conv-direct-alina", "usr-alina", "member"),
+    member("conv-customer-northstar", viewer.id, "owner"),
+    member("conv-customer-northstar", "usr-alina", "admin"),
+    member("conv-customer-northstar", "usr-olga-customer", "guest"),
+    member("conv-announcements", viewer.id, "owner"),
+    member("conv-announcements", "usr-alina", "member", false),
+    member("conv-announcements", "usr-maxim", "member", false),
+  ] satisfies (typeof members.$inferInsert)[];
+
+  const demoMessages = [
+    message(
+      "msg-product-1",
+      "conv-product",
+      "usr-maxim",
+      "Коллеги, сборка PWA прошла smoke-тест на iOS и Android.",
+      ago(86),
+    ),
+    message(
+      "msg-product-2",
+      "conv-product",
+      "usr-alina",
+      "Отлично. Проверили сценарий повторного входа после отзыва сессии?",
+      ago(74),
+    ),
+    message(
+      "msg-product-3",
+      "conv-product",
+      viewer.id,
+      "Да, refresh token ротируется, старая цепочка блокируется.",
+      ago(62),
+    ),
+    message(
+      "msg-product-4",
+      "conv-product",
+      "usr-alina",
+      "Тогда оставляю в релизе. Нужен ещё короткий чек-лист для поддержки.",
+      ago(27),
+    ),
+    message(
+      "msg-product-5",
+      "conv-product",
+      "usr-maxim",
+      "Соберу короткий чек-лист перед релизом.",
+      ago(16),
+    ),
+    message(
+      "msg-direct-1",
+      "conv-direct-alina",
+      "usr-alina",
+      "Есть десять минут обсудить гостевой доступ заказчика?",
+      ago(58),
+    ),
+    message(
+      "msg-direct-2",
+      "conv-direct-alina",
+      viewer.id,
+      "Да. Давай после продуктового синка, в 15:30.",
+      ago(50),
+    ),
+    message(
+      "msg-direct-3",
+      "conv-direct-alina",
+      "usr-alina",
+      "Да, перенесу встречу на 15:30.",
+      ago(42),
+    ),
+    message(
+      "msg-customer-1",
+      "conv-customer-northstar",
+      "usr-olga-customer",
+      "Добрый день! Прикрепила финальную таблицу требований к интеграции.",
+      ago(35),
+    ),
+    message(
+      "msg-customer-2",
+      "conv-customer-northstar",
+      "usr-alina",
+      "Спасибо, Ольга. Видим документ и уже передали архитектору.",
+      ago(24),
+    ),
+    message(
+      "msg-customer-3",
+      "conv-customer-northstar",
+      "usr-olga-customer",
+      "Отлично. Особенно важен пункт про статусы сделки в CRM.",
+      ago(12),
+    ),
+    message(
+      "msg-customer-4",
+      "conv-customer-northstar",
+      viewer.id,
+      "Получили файл, вернёмся с комментариями сегодня.",
+      ago(7),
+    ),
+    message(
+      "msg-announcement-1",
+      "conv-announcements",
+      viewer.id,
+      "Обновили правила работы с клиентскими чатами. Все гостевые доступы теперь имеют срок действия и фиксируются в журнале аудита.",
+      ago(1_440),
+    ),
+  ] satisfies (typeof messages.$inferInsert)[];
+
+  const demoReceipts = [
+    receipt("msg-product-1", viewer.id, ago(85)),
+    receipt("msg-product-2", viewer.id, ago(73)),
+    receipt("msg-product-3", viewer.id, ago(62)),
+    receipt("msg-product-4", viewer.id, ago(26)),
+    receipt("msg-direct-1", viewer.id, ago(57)),
+    receipt("msg-direct-2", viewer.id, ago(50)),
+    receipt("msg-direct-3", viewer.id, ago(41)),
+    receipt("msg-customer-1", viewer.id, ago(34)),
+    receipt("msg-customer-2", viewer.id, ago(24)),
+    receipt("msg-announcement-1", viewer.id, ago(1_439)),
+  ] satisfies (typeof receipts.$inferInsert)[];
+
+  const seedAudit = {
+    id: "audit-demo-bootstrap",
+    tenantId: DEMO_TENANT_ID,
+    actorId: viewer.id,
+    action: "demo.bootstrap",
+    entityType: "tenant",
+    entityId: DEMO_TENANT_ID,
+    metadataJson: JSON.stringify({ source: "sites-demo" }),
+    occurredAt: ago(90),
+  } satisfies typeof auditLog.$inferInsert;
+
+  const seedOutbox = {
+    id: "outbox-demo-deal-linked",
+    tenantId: DEMO_TENANT_ID,
+    aggregateType: "conversation",
+    aggregateId: "conv-customer-northstar",
+    eventType: "chat.conversation.linked.v1",
+    payloadJson: JSON.stringify({
+      conversationId: "conv-customer-northstar",
+      crm: { entityType: "deal", entityId: "1842" },
+    }),
+    status: "processed" as const,
+    attempts: 1,
+    availableAt: ago(6_000),
+    processedAt: ago(5_999),
+    createdAt: ago(6_000),
+  } satisfies typeof crmOutbox.$inferInsert;
+
+  await db.batch([
+    db.insert(users).values(demoUsers).onConflictDoNothing(),
+    db
+      .insert(conversations)
+      .values(demoConversations)
+      .onConflictDoNothing(),
+    db.insert(members).values(demoMembers).onConflictDoNothing(),
+    db.insert(messages).values(demoMessages).onConflictDoNothing(),
+    db.insert(receipts).values(demoReceipts).onConflictDoNothing(),
+    db.insert(auditLog).values(seedAudit).onConflictDoNothing(),
+    db.insert(crmOutbox).values(seedOutbox).onConflictDoNothing(),
+  ]);
+}
+
+function member(
+  conversationId: string,
+  userId: string,
+  role: "owner" | "admin" | "member" | "guest",
+  canPost = true,
+): typeof members.$inferInsert {
+  return {
+    tenantId: DEMO_TENANT_ID,
+    conversationId,
+    userId,
+    role,
+    canPost,
+  };
+}
+
+function message(
+  id: string,
+  conversationId: string,
+  senderId: string,
+  body: string,
+  createdAt: string,
+): typeof messages.$inferInsert {
+  return {
+    id,
+    tenantId: DEMO_TENANT_ID,
+    conversationId,
+    senderId,
+    kind: "text",
+    body,
+    status: "visible",
+    createdAt,
+  };
+}
+
+function receipt(
+  messageId: string,
+  userId: string,
+  readAt: string,
+): typeof receipts.$inferInsert {
+  return {
+    tenantId: DEMO_TENANT_ID,
+    messageId,
+    userId,
+    deliveredAt: readAt,
+    readAt,
+  };
+}
+
