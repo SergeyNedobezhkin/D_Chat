@@ -30,6 +30,9 @@ test("demo provisioning is explicitly gated and keeps production identity mandat
   assert.match(demo, /audit-demo-bootstrap/);
   assert.match(demo, /demo\.owner\.rebound/);
   assert.match(demo, /eq\(users\.id, DEMO_OWNER_USER_ID\)/);
+  assert.match(demo, /viewer\.id !== DEMO_OWNER_USER_ID/);
+  assert.match(demo, /hasPreexistingDemoState/);
+  assert.match(demo, /operationRequests\.tenantId/);
   assert.doesNotMatch(demo, /request\.headers\.get\([^)]*demo/i);
   assert.match(bootstrap, /await requireViewer\(request\)/);
   assert.doesNotMatch(bootstrap, /bootstrapDemo/);

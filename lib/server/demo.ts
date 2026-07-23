@@ -7,6 +7,7 @@ import {
   members,
   messageReactions,
   messages,
+  operationRequests,
   receipts,
   tenants,
   users,
@@ -66,6 +67,7 @@ export async function bootstrapDemo(request: Request): Promise<{
     }
     if (configuredOwnerEmail) {
       if (
+        viewer.id !== DEMO_OWNER_USER_ID ||
         viewer.role !== "owner" ||
         viewer.accountType !== "internal" ||
         viewer.status !== "active"
@@ -198,6 +200,73 @@ export async function bootstrapDemo(request: Request): Promise<{
       viewer = reboundOwner;
       seeded = false;
     } else {
+      const [
+        [tenantRows],
+        [conversationRows],
+        [memberRows],
+        [messageRows],
+        [receiptRows],
+        [reactionRows],
+        [operationRows],
+        [auditRows],
+        [outboxRows],
+      ] = await Promise.all([
+        db
+          .select({ total: count() })
+          .from(tenants)
+          .where(eq(tenants.id, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(conversations)
+          .where(eq(conversations.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(members)
+          .where(eq(members.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(messages)
+          .where(eq(messages.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(receipts)
+          .where(eq(receipts.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(messageReactions)
+          .where(eq(messageReactions.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(operationRequests)
+          .where(eq(operationRequests.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(auditLog)
+          .where(eq(auditLog.tenantId, DEMO_TENANT_ID)),
+        db
+          .select({ total: count() })
+          .from(crmOutbox)
+          .where(eq(crmOutbox.tenantId, DEMO_TENANT_ID)),
+      ]);
+      const hasPreexistingDemoState = [
+        tenantRows,
+        conversationRows,
+        memberRows,
+        messageRows,
+        receiptRows,
+        reactionRows,
+        operationRows,
+        auditRows,
+        outboxRows,
+      ].some((row) => row.total > 0);
+      if (hasPreexistingDemoState) {
+        throw new ApiError(
+          409,
+          "DEMO_STATE_INVALID",
+          "The existing D_Chat demo workspace cannot be seeded safely.",
+        );
+      }
+
       viewer = {
         id: DEMO_OWNER_USER_ID,
         tenantId: DEMO_TENANT_ID,
