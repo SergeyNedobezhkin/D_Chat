@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const source = (path) => readFile(new URL(path, root), "utf8");
+
+test("directory search and chat membership remain tenant scoped", async () => {
+  const [directory, conversations, route] = await Promise.all([
+    source("lib/server/directory.ts"),
+    source("lib/server/conversation-mutations.ts"),
+    source("app/api/users/search/route.ts"),
+  ]);
+
+  assert.match(directory, /tenant_id = \?/);
+  assert.match(directory, /status = 'active'/);
+  assert.match(directory, /Customer accounts cannot browse/);
+  assert.match(directory, /LIKE \? ESCAPE/);
+  assert.match(route, /requireViewer\(request\)/);
+  assert.match(route, /ensureD1Schema\(\)/);
+  assert.match(conversations, /input\.memberIds/);
+  assert.match(conversations, /input\.participantIds/);
+  assert.match(conversations, /AMBIGUOUS_MEMBERS/);
+  assert.match(conversations, /findExistingDirectConversation/);
+  assert.match(conversations, /c\.tenant_id = \?/);
+  assert.match(conversations, /requestedIds\.length > 0[\s\S]{0,500}: \[\]/);
+  assert.doesNotMatch(conversations, /const candidates = await db/);
+});
+
+test("invitation tokens are high entropy, stored only as hashes and audited", async () => {
+  const [service, schema, migration, createRoute, acceptRoute] =
+    await Promise.all([
+      source("lib/server/invitations.ts"),
+      source("db/schema.ts"),
+      source("drizzle/0004_curvy_squadron_supreme.sql"),
+      source("app/api/invitations/route.ts"),
+      source("app/api/invitations/accept/route.ts"),
+    ]);
+
+  assert.match(service, /randomToken\(32\)/);
+  assert.match(service, /sha256Base64Url\(`dchat-invite-v1:\$\{token\}`\)/);
+  assert.match(service, /tokenHash/);
+  assert.match(service, /invitation\.issue/);
+  assert.match(service, /invitation\.revoke/);
+  assert.match(service, /invitation\.accept/);
+  assert.match(service, /centrally disabled account cannot be reactivated/);
+  assert.match(service, /existing account does not match the conversation contour/);
+  assert.match(service, /getPublicOrigin\(request\)/);
+  assert.match(service, /inviteUrl\.hash\s*=/);
+  assert.doesNotMatch(service, /inviteUrl\.searchParams\.set\("token"/);
+  assert.match(schema, /tokenHash: text\("token_hash"\)\.notNull\(\)/);
+  assert.doesNotMatch(schema, /token: text\("token"/);
+  assert.match(migration, /CREATE TABLE `invitations`/);
+  assert.doesNotMatch(migration, /`token` text/);
+  for (const route of [createRoute, acceptRoute]) {
+    assert.match(route, /requireSameOriginMutation\(request\)/);
+    assert.match(route, /ensureD1Schema\(\)/);
+  }
+});
+
+test("invite onboarding keeps the bearer secret out of navigation state and creates a revocable session", async () => {
+  const [service, acceptRoute, invitePage, inviteClient, session] =
+    await Promise.all([
+      source("lib/server/invitations.ts"),
+      source("app/api/invitations/accept/route.ts"),
+      source("app/invite/page.tsx"),
+      source("app/invite/InviteOnboarding.tsx"),
+      source("lib/server/session.ts"),
+    ]);
+
+  assert.match(invitePage, /referrer:\s*"no-referrer"/);
+  assert.match(invitePage, /index:\s*false/);
+  assert.match(inviteClient, /window\.location\.hash/);
+  assert.match(inviteClient, /window\.history\.replaceState/);
+  assert.match(inviteClient, /window\.location\.pathname/);
+  assert.match(
+    inviteClient,
+    /fragmentTokenRef\.current === undefined[\s\S]{0,500}fragmentTokenRef\.current/,
+  );
+  assert.doesNotMatch(
+    inviteClient,
+    /return \(\) => \{[\s\S]{0,180}fragmentTokenRef\.current\s*=/,
+  );
+  assert.doesNotMatch(inviteClient, /localStorage|sessionStorage|console\./);
+  assert.doesNotMatch(inviteClient, /searchParams\.get\("token"\)/);
+
+  assert.match(service, /hashPassword\(password\)/);
+  assert.match(service, /provider:\s*"local"/);
+  assert.match(service, /INVITATION_ACCOUNT_EXISTS/);
+  assert.match(service, /authenticatedViewer\.id !== existingUser\.id/);
+  assert.match(service, /mode === "existing"/);
+  assert.doesNotMatch(service, /\.update\(users\)/);
+  assert.match(service, /FK-backed compare-and-set guard/);
+  assert.match(service, /eq\(invitations\.status,\s*"pending"\)/);
+
+  assert.match(acceptRoute, /resolveRequestViewer\(request\)/);
+  assert.match(acceptRoute, /createAppSession\(request, result\.user\.id\)/);
+  assert.match(acceptRoute, /setSessionCookie\(response, request, sessionToken\)/);
+  assert.match(acceptRoute, /toPublicAuthViewer\(result\.user\)/);
+  assert.match(session, /revokeAppSession\(request\)/);
+  assert.match(session, /HttpOnly; SameSite=Lax/);
+});
+
+test("customer contour is enforced for reads and empty chat membership is never guessed", async () => {
+  const [access, conversations] = await Promise.all([
+    source("lib/server/access.ts"),
+    source("lib/server/conversation-mutations.ts"),
+  ]);
+  const contourPosition = access.indexOf('viewer.accountType === "customer"');
+  const postPosition = access.indexOf('if (capability === "post")');
+  assert.ok(contourPosition > 0 && contourPosition < postPosition);
+  assert.match(access, /CONVERSATION_NOT_FOUND/);
+  assert.match(conversations, /requestedIds\.length > 0[\s\S]+:\s*\[\]/);
+  assert.doesNotMatch(conversations, /const candidates = await db/);
+});
+
+test("customer invitations stay guest-only and admin invitation routes require internal admins", async () => {
+  const [service, adminListRoute, adminRevokeRoute, adminConsole] =
+    await Promise.all([
+      source("lib/server/invitations.ts"),
+      source("app/api/admin/invitations/route.ts"),
+      source("app/api/admin/invitations/[invitationId]/route.ts"),
+      source("app/admin/AdminConsole.tsx"),
+    ]);
+
+  assert.match(service, /CONTOUR_ROLE_MISMATCH/);
+  assert.match(
+    service,
+    /accountType === "customer" \? "guest" : requestedTenantRole/,
+  );
+  assert.match(
+    service,
+    /accountType === "customer" \? "guest" : requestedMemberRole/,
+  );
+  assert.match(service, /Customer accounts cannot manage invitations/);
+  assert.doesNotMatch(
+    service,
+    /return\s*\{[\s\S]{0,300}\binvitation:[\s\S]{0,300}\btoken,\s*\}/,
+  );
+
+  for (const route of [adminListRoute, adminRevokeRoute]) {
+    assert.match(route, /requireAdmin\(viewer\)/);
+  }
+
+  assert.match(
+    adminConsole,
+    /accountType === "customer"[\s\S]{0,80}\? \["guest"\]/,
+  );
+  assert.match(
+    adminConsole,
+    /nextAccountType === "customer"[\s\S]{0,100}setRole\("guest"\)/,
+  );
+});
+
+test("invitation acceptance revalidates target governance and channel posting rights", async () => {
+  const service = await source("lib/server/invitations.ts");
+
+  assert.ok(
+    (service.match(/conversation\.kind === "direct"/g) ?? []).length >= 2,
+    "direct conversations must be rejected both when issuing and accepting an invite",
+  );
+  assert.match(
+    service,
+    /row\.accountType === "customer"[\s\S]{0,120}requireFeatureEnabled\(row\.tenantId, "external_guests"\)/,
+  );
+  assert.match(
+    service,
+    /const effectiveMemberRole =[\s\S]{0,100}row\.accountType === "customer" \? "guest" : row\.memberRole/,
+  );
+  assert.match(
+    service,
+    /canPost:\s*!targetIsChannel \|\| effectiveMemberRole === "admin"/,
+  );
+});
+
+test("voice and video media are membership gated, bounded and non-cacheable", async () => {
+  const [media, uploadRoute, downloadRoute, env, caddy] = await Promise.all([
+    source("lib/server/media.ts"),
+    source("app/api/conversations/[conversationId]/media/route.ts"),
+    source("app/api/media/[mediaId]/route.ts"),
+    source("cloudflare-env.d.ts"),
+    source("ops/Caddyfile"),
+  ]);
+
+  assert.match(media, /requireConversationAccess\(viewer, conversationId, "post"\)/);
+  assert.match(media, /requireConversationAccess\(viewer, media\.conversationId, "read"\)/);
+  assert.match(media, /100 \* 1024 \* 1024/);
+  assert.match(media, /MEDIA_TYPE_FORBIDDEN/);
+  assert.match(media, /private, no-store, max-age=0/);
+  assert.match(media, /x-content-type-options/);
+  assert.match(media, /content-security-policy/);
+  assert.match(media, /accept-ranges/);
+  assert.match(media, /content-range/);
+  assert.match(media, /status = 206/);
+  assert.match(media, /sanitizeFileName/);
+  assert.match(media, /httpMetadata:\s*\{\s*contentType:\s*mimeType\s*\}/);
+  assert.match(uploadRoute, /requireSameOriginMutation\(request\)/);
+  assert.match(downloadRoute, /requireViewer\(request\)/);
+  assert.match(env, /MEDIA: R2Bucket/);
+  assert.match(caddy, /request_body\s*\{\s*max_size 101MB\s*\}/);
+});
+
+test("reply, forwarding and media message references are authorized server-side", async () => {
+  const [chat, conversationMutations, features, schema, migration] = await Promise.all([
+    source("lib/server/chat.ts"),
+    source("lib/server/conversation-mutations.ts"),
+    source("lib/server/feature-access.ts"),
+    source("db/schema.ts"),
+    source("drizzle/0004_curvy_squadron_supreme.sql"),
+  ]);
+
+  assert.match(chat, /input\.replyToMessageId/);
+  assert.match(chat, /input\.forwardedMessageId/);
+  assert.match(chat, /FORWARD_SOURCE_NOT_FOUND/);
+  assert.match(chat, /FORWARD_FORBIDDEN/);
+  assert.match(chat, /MEDIA_FORWARD_REQUIRES_COPY/);
+  assert.match(chat, /eq\(mediaObjects\.tenantId, viewer\.tenantId\)/);
+  assert.match(chat, /eq\(mediaObjects\.conversationId, conversationId\)/);
+  assert.match(chat, /isFeatureEnabled\(viewer\.tenantId, "crm_sync"\)/);
+  assert.match(chat, /\.\.\.\(outboxEventId/);
+  assert.match(
+    conversationMutations,
+    /isFeatureEnabled\(viewer\.tenantId, "crm_sync"\)/,
+  );
+  assert.match(conversationMutations, /\.\.\.\(outboxEventId/);
+  assert.match(features, /export async function isFeatureEnabled/);
+  assert.match(schema, /"voice", "video"/);
+  assert.match(schema, /forwardedFromId: text\("forwarded_from_id"\)/);
+  assert.match(schema, /mediaId: text\("media_id"\)/);
+  assert.match(
+    migration,
+    /SELECT "id", "tenant_id", "conversation_id", "sender_id", "kind", "body", "reply_to_id", NULL, NULL,/,
+  );
+});
+
+test("message reporting and admin mutations enforce RBAC, owner safety and audit", async () => {
+  const [moderation, admin, reportRoute, userRoute, chatRoute, flagRoute] =
+    await Promise.all([
+      source("lib/server/moderation.ts"),
+      source("lib/server/admin.ts"),
+      source("app/api/messages/[messageId]/report/route.ts"),
+      source("app/api/admin/users/[userId]/route.ts"),
+      source("app/api/admin/chats/[conversationId]/route.ts"),
+      source("app/api/admin/feature-flags/[key]/route.ts"),
+    ]);
+
+  assert.match(moderation, /requireConversationAccess\(viewer, message\.conversationId/);
+  assert.match(moderation, /SELF_REPORT_FORBIDDEN/);
+  assert.match(moderation, /message\.report/);
+  assert.match(admin, /requireTenantRole\(viewer, \["owner", "admin"\]\)/);
+  assert.match(admin, /SELF_ADMIN_CHANGE_FORBIDDEN/);
+  assert.match(admin, /LAST_OWNER_PROTECTED/);
+  assert.match(admin, /UPDATE users[\s\S]*OR EXISTS \(/);
+  assert.match(admin, /owner_guard\.id <> users\.id/);
+  assert.match(admin, /owner_guard\.role = 'owner'/);
+  assert.match(admin, /owner_guard\.status = 'active'/);
+  assert.match(admin, /Number\(updateResult\.meta\.changes \?\? 0\) !== 1/);
+  assert.doesNotMatch(
+    admin,
+    /SELECT COUNT\(\*\) AS value FROM users WHERE tenant_id = \? AND role = 'owner'/,
+  );
+  assert.match(admin, /authSessions/);
+  assert.match(admin, /admin\.user\.update/);
+  assert.match(admin, /admin\.chat\.status/);
+  assert.match(admin, /admin\.report\.update/);
+  assert.match(admin, /admin\.feature_flag\.update/);
+  for (const route of [reportRoute, userRoute, chatRoute, flagRoute]) {
+    assert.match(route, /requireSameOriginMutation\(request\)/);
+    assert.match(route, /requireViewer\(request\)/);
+    assert.match(route, /ensureD1Schema\(\)/);
+  }
+});

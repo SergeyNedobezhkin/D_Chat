@@ -1,0 +1,164 @@
+# D_Chat в Timeweb Cloud и на обычном VPS
+
+Этот профиль разворачивает готовый демонстрационный контур D_Chat на одной
+Linux VM: Caddy с автоматическим TLS, web/PWA, enterprise API, PostgreSQL,
+Redis и MinIO. Он подходит для пилота, закрытого стенда и продуктовой
+демонстрации. Для high availability web/edge следует оставить в Sites с
+управляемыми D1/R2, а API, PostgreSQL, Redis и S3 масштабировать отдельно.
+
+## 1. Сервер и DNS
+
+Создайте Ubuntu 24.04 VM с NVMe-диском. Для пилота разумный минимум —
+4 vCPU, 8 GB RAM и 80 GB диска. Добавьте DNS `A`/`AAAA` запись домена,
+указывающую на VM, и разрешите входящий трафик только на:
+
+- `22/tcp` — SSH, предпочтительно по ключу и с IP allowlist;
+- `80/tcp` — выпуск сертификата и redirect;
+- `443/tcp` и `443/udp` — HTTPS/HTTP3.
+
+Порты PostgreSQL, Redis, MinIO, web и API в базовом Compose привязаны к
+`127.0.0.1` и не публикуются в интернет.
+
+Официальная документация Timeweb Cloud:
+
+- https://timeweb.cloud/docs/cloud-servers/manage-servers/create-server
+- https://timeweb.cloud/docs/load-balancer/create-balancer
+
+## 2. Конфигурация
+
+Установите Docker Engine и Compose v2, загрузите репозиторий на сервер и
+создайте production env:
+
+```bash
+cp .env.cloud.example .env
+chmod 600 .env
+```
+
+Заполните домен, email ACME и все пустые secrets. Для независимых секретов
+используйте не менее 32 случайных байт:
+
+```bash
+openssl rand -base64 48
+```
+
+Обязательно оставьте:
+
+```dotenv
+DCHAT_SECURE_COOKIES=true
+DCHAT_TRUST_PROXY_HEADERS=enabled
+DCHAT_TRUST_SITES_IDENTITY=disabled
+DCHAT_DEMO_BOOTSTRAP=disabled
+```
+
+`DCHAT_TRUST_PROXY_HEADERS=enabled` безопасен здесь, потому что приложение
+доступно снаружи только через Caddy, который формирует forwarding headers.
+Не публикуйте порт web напрямую на `0.0.0.0`.
+
+## 3. Google OAuth
+
+В Google Cloud создайте OAuth client типа **Web application**. Укажите:
+
+```text
+Authorized JavaScript origin:
+https://chat.example.com
+
+Authorized redirect URI:
+https://chat.example.com/api/auth/oauth/google/callback
+```
+
+Redirect URI должен совпасть полностью, включая `https`, регистр, путь и
+отсутствие завершающего `/`. В `.env` задайте:
+
+```dotenv
+DCHAT_GOOGLE_CLIENT_ID=...
+DCHAT_GOOGLE_CLIENT_SECRET=...
+```
+
+D_Chat запрашивает только `openid email profile`, проверяет подтверждённую
+почту, state, browser-bound HttpOnly cookie и PKCE. Provider token после
+идентификации пользователя не сохраняется.
+
+Официальная настройка Google:
+https://developers.google.com/identity/protocols/oauth2/web-server
+
+## 4. WebRTC и TURN
+
+Аудио- и видеозвонки работают как 1:1 WebRTC-сессии. Signaling проходит
+через авторизованный web API D_Chat, а медиа по возможности передаётся
+напрямую между участниками. Для реального облачного стенда разверните
+coturn либо подключите управляемый TURN и заполните:
+
+```dotenv
+DCHAT_TURN_URLS=turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:443?transport=tcp
+DCHAT_TURN_USERNAME=...
+DCHAT_TURN_CREDENTIAL=...
+```
+
+Откройте для TURN только необходимые UDP/TCP-порты и используйте
+краткоживущие credentials. Без TURN звонок может работать в простой сети,
+но не гарантирован за корпоративным firewall, CGNAT или симметричным NAT.
+
+## 5. Запуск
+
+Сначала проверьте итоговую конфигурацию, затем соберите и запустите:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml config
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml build --pull
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml ps
+```
+
+После прохождения healthchecks откройте `https://chat.example.com`.
+Enterprise API доступен через `/api/v1`, его realtime Socket.IO transport —
+через `/socket.io`. Signaling 1:1-звонков текущего web-контура использует
+авторизованные HTTP endpoints D1, а не публичный WebSocket. Caddy
+автоматически получает и обновляет TLS-сертификат.
+
+Для обновления:
+
+```bash
+git pull --ff-only
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml build --pull
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d
+```
+
+Миграции PostgreSQL выполняет отдельный `api-migrate` job до запуска API.
+D1/R2-совместимое состояние web хранится в volume `dchat-web-state`.
+
+## 6. Резервное копирование и эксплуатация
+
+До подключения реальных пользователей настройте ежедневные snapshots VM и
+отдельные backups:
+
+- `pg_dump` для PostgreSQL;
+- архив read-only snapshot volume `dchat-web-state`;
+- резервирование Redis AOF;
+- S3 versioning/replication либо `mc mirror` для MinIO;
+- off-site хранение с проверкой восстановления.
+
+Никогда не используйте `docker compose down -v` на рабочем стенде: команда
+удаляет все постоянные данные.
+
+Для эксплуатации также нужны централизованные логи, uptime checks, алерты по
+диску/памяти, ротация OAuth/JWT/auth secrets и регулярное обновление base
+images.
+
+## 7. Масштабирование
+
+Single-node cloud profile нельзя масштабировать несколькими web-репликами:
+локальный Workerd state рассчитан на одну реплику. Два рекомендуемых пути:
+
+1. web/edge API — Sites + D1 + R2, enterprise API — Timeweb Cloud;
+2. миграция всех web API на enterprise API/PostgreSQL/S3, после чего API можно
+   масштабировать через Redis Socket.IO adapter и Timeweb Load Balancer.
+
+Для групповых звонков и высокой конкурентности дополнительно нужны
+горизонтальный signaling через Redis, управляемый TURN и отдельный SFU
+(например, LiveKit/mediasoup). Текущий P2P-контур намеренно ограничен
+двумя участниками.
+
+Timeweb Load Balancer умеет завершать TLS и объединять несколько backend VM.
+При его использовании оставьте secure cookies, передавайте только
+перезаписанные proxy headers и ограничьте вход к backend security group
+адресами балансировщика.

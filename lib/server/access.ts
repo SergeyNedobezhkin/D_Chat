@@ -55,6 +55,15 @@ export async function requireConversationAccess(
     throw new ApiError(404, "CONVERSATION_NOT_FOUND", "Conversation not found.");
   }
 
+  if (
+    viewer.accountType === "customer" &&
+    access.conversation.kind !== "customer"
+  ) {
+    // A stale membership must never bridge the external contour into an
+    // internal conversation, even for read-only requests.
+    throw new ApiError(404, "CONVERSATION_NOT_FOUND", "Conversation not found.");
+  }
+
   if (capability === "post") {
     if (viewer.role === "auditor") {
       throw new ApiError(
@@ -77,18 +86,7 @@ export async function requireConversationAccess(
         "This conversation is currently read-only.",
       );
     }
-    if (
-      viewer.accountType === "customer" &&
-      access.conversation.kind !== "customer"
-    ) {
-      throw new ApiError(
-        403,
-        "CONTOUR_FORBIDDEN",
-        "Customer accounts are restricted to customer conversations.",
-      );
-    }
   }
 
   return access;
 }
-

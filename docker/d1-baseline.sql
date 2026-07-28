@@ -1,0 +1,66 @@
+CREATE TABLE IF NOT EXISTS d1_migrations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT UNIQUE,
+  applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0000_dear_black_crow.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversations')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'members')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'receipts')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_log')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'crm_outbox');
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0001_rapid_wendigo.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_reactions')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'operation_requests')
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'messages_tenant_conversation_sender_status_idx'
+  );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0002_black_mastermind.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tenants');
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0003_messy_dark_phoenix.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_accounts')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_sessions')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'oauth_flows')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_rate_limits')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_requests');
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0004_curvy_squadron_supreme.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'feature_flags')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'invitations')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_objects')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_reports')
+  AND EXISTS (SELECT 1 FROM pragma_table_info('messages') WHERE name = 'forwarded_from_id')
+  AND EXISTS (SELECT 1 FROM pragma_table_info('messages') WHERE name = 'media_id');
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0005_huge_marvex.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'calls')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_participants')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_events');
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0006_free_vertigo.sql'
+WHERE EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'calls_active_expiry_idx'
+  )
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'calls_tenant_active_expiry_idx'
+  )
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'call_events_tenant_expiry_idx'
+  );

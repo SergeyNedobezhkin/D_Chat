@@ -1,0 +1,394 @@
+import { and, eq, lt } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  auditLog,
+  authAccounts,
+  authRequests,
+  tenants,
+  users,
+  type User,
+} from "@/db/schema";
+import {
+  hashPassword,
+  keyedFingerprint,
+  verifyPassword,
+} from "./auth-crypto";
+import { normalizeIdentityEmail } from "./auth";
+import { consumeAuthRateLimit } from "./auth-rate-limit";
+import { ApiError, requiredString } from "./http";
+import { isUniqueConstraintError } from "./idempotency";
+
+const AUTH_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1_000;
+const DUMMY_PASSWORD_HASH =
+  "pbkdf2-sha256$600000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+export type PublicAuthViewer = {
+  id: string;
+  tenantId: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  role: User["role"];
+  accountType: User["accountType"];
+};
+
+export async function registerLocalAccount(
+  request: Request,
+  input: Record<string, unknown>,
+  requestId: string,
+): Promise<{ viewer: User; deduplicated: boolean }> {
+  const email = parseEmail(input.email);
+  const displayName = parseDisplayName(input.displayName);
+  const password = parsePassword(input.password);
+  const clientNonce = parseClientNonce(input.clientNonce);
+  await enforceRegistrationLimits(request, email);
+
+  const [nonceHash, requestHash] = await Promise.all([
+    keyedFingerprint(`auth-register-nonce:${clientNonce}`),
+    keyedFingerprint(
+      JSON.stringify(["auth-register-v1", email, displayName, password]),
+    ),
+  ]);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  await db
+    .delete(authRequests)
+    .where(lt(authRequests.expiresAt, now));
+  const [existingRequest] = await db
+    .select()
+    .from(authRequests)
+    .where(
+      and(
+        eq(authRequests.scope, "local.register"),
+        eq(authRequests.nonceHash, nonceHash),
+      ),
+    )
+    .limit(1);
+  if (existingRequest) {
+    if (existingRequest.requestHash !== requestHash) {
+      throw new ApiError(
+        409,
+        "IDEMPOTENCY_KEY_REUSED",
+        "clientNonce was already used with a different registration request.",
+      );
+    }
+    if (!existingRequest.resultUserId) {
+      throw new ApiError(
+        409,
+        "REGISTRATION_IN_PROGRESS",
+        "This registration request has not completed.",
+      );
+    }
+    const viewer = await verifyExistingRegistration(
+      existingRequest.resultUserId,
+      email,
+      password,
+    );
+    return { viewer, deduplicated: true };
+  }
+
+  const [existingUser] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (existingUser) {
+    throw new ApiError(
+      409,
+      "ACCOUNT_EXISTS",
+      "An account with this email already exists.",
+    );
+  }
+
+  const passwordHash = await hashPassword(password);
+  const tenantId = `tenant_${crypto.randomUUID()}`;
+  const userId = `user_${crypto.randomUUID()}`;
+  const accountId = `auth_${crypto.randomUUID()}`;
+  const tenantSlug = `workspace-${crypto.randomUUID()}`;
+  const viewer = {
+    id: userId,
+    tenantId,
+    email,
+    displayName,
+    avatarUrl: null,
+    role: "owner" as const,
+    accountType: "internal" as const,
+    status: "active" as const,
+    lastSeenAt: now,
+    createdAt: now,
+    updatedAt: now,
+  } satisfies typeof users.$inferInsert;
+
+  try {
+    await db.batch([
+      db.insert(tenants).values({
+        id: tenantId,
+        slug: tenantSlug,
+        name: `${displayName} workspace`,
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      }),
+      db.insert(users).values(viewer),
+      db.insert(authAccounts).values({
+        id: accountId,
+        userId,
+        provider: "local",
+        providerSubject: email,
+        passwordHash,
+        createdAt: now,
+        updatedAt: now,
+        lastLoginAt: now,
+      }),
+      db.insert(authRequests).values({
+        scope: "local.register",
+        nonceHash,
+        requestHash,
+        resultUserId: userId,
+        createdAt: now,
+        expiresAt: new Date(
+          Date.parse(now) + AUTH_REQUEST_RETENTION_MS,
+        ).toISOString(),
+      }),
+      db.insert(auditLog).values({
+        id: `audit_${crypto.randomUUID()}`,
+        tenantId,
+        actorId: userId,
+        action: "auth.local.register",
+        entityType: "user",
+        entityId: userId,
+        metadataJson: JSON.stringify({ requestId, method: "local" }),
+        occurredAt: now,
+      }),
+    ]);
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      throw new ApiError(
+        409,
+        "ACCOUNT_EXISTS",
+        "An account with this email already exists.",
+      );
+    }
+    throw error;
+  }
+
+  return { viewer: viewer as User, deduplicated: false };
+}
+
+export async function authenticateLocalAccount(
+  request: Request,
+  input: Record<string, unknown>,
+  requestId: string,
+): Promise<User> {
+  const email = parseEmail(input.email);
+  const password = parsePassword(input.password);
+  await enforceLoginLimits(request, email);
+
+  const [account] = await getDb()
+    .select({
+      account: authAccounts,
+      viewer: users,
+      tenantStatus: tenants.status,
+    })
+    .from(authAccounts)
+    .innerJoin(users, eq(users.id, authAccounts.userId))
+    .innerJoin(tenants, eq(tenants.id, users.tenantId))
+    .where(
+      and(
+        eq(authAccounts.provider, "local"),
+        eq(authAccounts.providerSubject, email),
+      ),
+    )
+    .limit(1);
+
+  const passwordMatches = await verifyPassword(
+    password,
+    account?.account.passwordHash ?? DUMMY_PASSWORD_HASH,
+  );
+  if (!account || !passwordMatches) {
+    throw new ApiError(
+      401,
+      "INVALID_CREDENTIALS",
+      "Email or password is incorrect.",
+    );
+  }
+  if (account.tenantStatus !== "active") {
+    throw new ApiError(
+      403,
+      "TENANT_SUSPENDED",
+      "This D_Chat workspace is not active.",
+    );
+  }
+  if (account.viewer.status !== "active") {
+    throw new ApiError(
+      403,
+      "ACCOUNT_DISABLED",
+      "This D_Chat account is not active.",
+    );
+  }
+
+  const now = new Date().toISOString();
+  await getDb().batch([
+    getDb()
+      .update(authAccounts)
+      .set({ lastLoginAt: now, updatedAt: now })
+      .where(eq(authAccounts.id, account.account.id)),
+    getDb()
+      .update(users)
+      .set({ lastSeenAt: now, updatedAt: now })
+      .where(eq(users.id, account.viewer.id)),
+    getDb().insert(auditLog).values({
+      id: `audit_${crypto.randomUUID()}`,
+      tenantId: account.viewer.tenantId,
+      actorId: account.viewer.id,
+      action: "auth.local.login",
+      entityType: "user",
+      entityId: account.viewer.id,
+      metadataJson: JSON.stringify({ requestId, method: "local" }),
+      occurredAt: now,
+    }),
+  ]);
+
+  return { ...account.viewer, lastSeenAt: now, updatedAt: now };
+}
+
+export function toPublicAuthViewer(viewer: User): PublicAuthViewer {
+  return {
+    id: viewer.id,
+    tenantId: viewer.tenantId,
+    email: viewer.email,
+    displayName: viewer.displayName,
+    avatarUrl: viewer.avatarUrl,
+    role: viewer.role,
+    accountType: viewer.accountType,
+  };
+}
+
+async function verifyExistingRegistration(
+  userId: string,
+  email: string,
+  password: string,
+): Promise<User> {
+  const [account] = await getDb()
+    .select({ viewer: users, account: authAccounts })
+    .from(authAccounts)
+    .innerJoin(users, eq(users.id, authAccounts.userId))
+    .where(
+      and(
+        eq(authAccounts.userId, userId),
+        eq(authAccounts.provider, "local"),
+        eq(authAccounts.providerSubject, email),
+      ),
+    )
+    .limit(1);
+  if (
+    !account ||
+    !account.account.passwordHash ||
+    !(await verifyPassword(password, account.account.passwordHash))
+  ) {
+    throw new ApiError(
+      409,
+      "IDEMPOTENCY_RESULT_UNAVAILABLE",
+      "The completed registration cannot be replayed.",
+    );
+  }
+  return account.viewer;
+}
+
+async function enforceRegistrationLimits(
+  request: Request,
+  email: string,
+): Promise<void> {
+  await Promise.all([
+    consumeAuthRateLimit(request, {
+      action: "register-ip",
+      limit: 8,
+      windowSeconds: 15 * 60,
+    }),
+    consumeAuthRateLimit(request, {
+      action: "register-account",
+      discriminator: email,
+      scopeByAddress: false,
+      limit: 4,
+      windowSeconds: 60 * 60,
+    }),
+  ]);
+}
+
+async function enforceLoginLimits(
+  request: Request,
+  email: string,
+): Promise<void> {
+  await Promise.all([
+    consumeAuthRateLimit(request, {
+      action: "login-ip",
+      limit: 30,
+      windowSeconds: 15 * 60,
+    }),
+    consumeAuthRateLimit(request, {
+      action: "login-account",
+      discriminator: email,
+      scopeByAddress: false,
+      limit: 10,
+      windowSeconds: 15 * 60,
+    }),
+  ]);
+}
+
+function parseEmail(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new ApiError(400, "INVALID_FIELD", "email must be a string.");
+  }
+  const email = normalizeIdentityEmail(value);
+  if (!email) {
+    throw new ApiError(400, "INVALID_EMAIL", "Enter a valid email address.");
+  }
+  return email;
+}
+
+function parseDisplayName(value: unknown): string {
+  const displayName = requiredString(value, "displayName", {
+    min: 2,
+    max: 80,
+  });
+  if (/[\u0000-\u001f\u007f]/u.test(displayName)) {
+    throw new ApiError(
+      400,
+      "INVALID_DISPLAY_NAME",
+      "displayName contains unsupported control characters.",
+    );
+  }
+  return displayName;
+}
+
+function parsePassword(value: unknown): string {
+  const password = requiredString(value, "password", {
+    min: 12,
+    max: 128,
+    trim: false,
+  });
+  if (password.trim().length < 12) {
+    throw new ApiError(
+      400,
+      "WEAK_PASSWORD",
+      "Use at least 12 non-whitespace characters.",
+    );
+  }
+  return password;
+}
+
+function parseClientNonce(value: unknown): string {
+  const nonce = requiredString(value, "clientNonce", {
+    min: 8,
+    max: 100,
+  });
+  if (!/^[A-Za-z0-9._:-]+$/u.test(nonce)) {
+    throw new ApiError(
+      400,
+      "INVALID_FIELD",
+      "clientNonce has an invalid format.",
+    );
+  }
+  return nonce;
+}

@@ -1,5 +1,6 @@
 import { requireViewer } from "@/lib/server/auth";
 import { loadWorkspace } from "@/lib/server/chat";
+import { getEffectiveFeatureFlags } from "@/lib/server/feature-access";
 import {
   apiErrorResponse,
   apiJson,
@@ -14,15 +15,23 @@ export async function GET(request: Request): Promise<Response> {
   try {
     await ensureD1Schema();
     const viewer = await requireViewer(request);
-    const workspace = await loadWorkspace(viewer);
+    const [workspace, featureFlags] = await Promise.all([
+      loadWorkspace(viewer),
+      getEffectiveFeatureFlags(viewer.tenantId),
+    ]);
 
     return apiJson({
       requestId,
       cursor: workspace.cursor,
       conversationPage: workspace.conversationPage,
-      viewer: workspace.viewer,
+      viewer: {
+        ...workspace.viewer,
+        email: viewer.email,
+        isAdmin: viewer.role === "owner" || viewer.role === "admin",
+      },
       conversations: workspace.conversations,
       messagesByConversation: workspace.messagesByConversation,
+      featureFlags,
     });
   } catch (error) {
     return apiErrorResponse(error, requestId);

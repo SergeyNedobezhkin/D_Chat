@@ -1,5 +1,6 @@
 import { getChatGPTUser } from "./chatgpt-auth";
-import { DChatShell } from "./DChatShell";
+import { chatGPTSignOutPath } from "./chatgpt-auth";
+import { DChatExperience } from "./DChatExperience";
 
 export const dynamic = "force-dynamic";
 
@@ -7,11 +8,16 @@ export default async function Home() {
   const authenticatedUser = await getChatGPTUser();
 
   return (
-    <DChatShell
-      currentUser={{
-        name: authenticatedUser?.fullName ?? "Артём Петров",
-        email: authenticatedUser?.email ?? "a.petrov@d-group.ru",
-      }}
+    <DChatExperience
+      platformUser={
+        authenticatedUser
+          ? {
+              displayName: authenticatedUser.displayName,
+              email: authenticatedUser.email,
+            }
+          : null
+      }
+      platformSignOutPath={chatGPTSignOutPath("/")}
     />
   );
 }

@@ -14,7 +14,7 @@ import {
   type User,
 } from "@/db/schema";
 import {
-  getRequestIdentity,
+  getTrustedSitesIdentity,
   normalizeIdentityEmail,
   requireTenantRole,
 } from "./auth";
@@ -609,26 +609,25 @@ function getDemoIdentity(request: Request): {
   email: string;
   displayName: string;
 } {
-  try {
-    return getRequestIdentity(request);
-  } catch (error) {
-    const allowFixedDevelopmentIdentity =
-      process.env.NODE_ENV === "development" && isDemoBootstrapEnabled();
-    if (
-      !allowFixedDevelopmentIdentity ||
-      !(error instanceof ApiError) ||
-      error.code !== "AUTH_REQUIRED"
-    ) {
-      throw error;
-    }
+  const sitesIdentity = getTrustedSitesIdentity(request);
+  if (sitesIdentity) return sitesIdentity;
 
-    // This identity is fixed server-side. No user-controlled development
-    // header, cookie or query parameter is trusted as an authorization source.
-    return {
-      email: "demo.owner@dchat.local",
-      displayName: "D_Chat Demo Owner",
-    };
+  const allowFixedDevelopmentIdentity =
+    process.env.NODE_ENV === "development" && isDemoBootstrapEnabled();
+  if (!allowFixedDevelopmentIdentity) {
+    throw new ApiError(
+      401,
+      "AUTH_REQUIRED",
+      "An authenticated workspace identity is required.",
+    );
   }
+
+  // This identity is fixed server-side. No user-controlled development
+  // header, cookie or query parameter is trusted as an authorization source.
+  return {
+    email: "demo.owner@dchat.local",
+    displayName: "D_Chat Demo Owner",
+  };
 }
 
 function getConfiguredDemoOwnerEmail(): string | null {

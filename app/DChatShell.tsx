@@ -11,25 +11,37 @@ import {
   ChevronRight,
   CirclePlus,
   Clock3,
+  Copy,
+  Flag,
   FileText,
+  Forward,
   Headphones,
   Info,
   Link2,
   LockKeyhole,
+  Mail,
   MessageCircleMore,
   Mic,
   MicOff,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Paperclip,
   Phone,
   PhoneOff,
   Pin,
+  Reply,
   Search,
   Send,
+  Settings2,
   ShieldCheck,
+  Smile,
   SmilePlus,
   Sparkles,
+  Sticker,
   Star,
+  Trash2,
+  UserPlus,
   Users,
   Video,
   VideoOff,
@@ -39,6 +51,8 @@ import {
 import {
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -48,6 +62,16 @@ import {
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "clients";
+type ComposerPickerTab = "emoji" | "stickers";
+type StickerCategory = "recent" | "work" | "emotion" | "status" | "seasonal";
+
+type DChatSticker = {
+  id: string;
+  emoji: string;
+  label: string;
+  category: Exclude<StickerCategory, "recent">;
+  tone: "violet" | "mint" | "rose" | "amber" | "blue";
+};
 
 type Conversation = {
   id: string;
@@ -85,22 +109,66 @@ type Message = {
   };
   reactions?: Array<{ emoji: string; count: number; mine?: boolean }>;
   status?: "pending" | "sent" | "read" | "failed";
+  sticker?: Pick<DChatSticker, "id" | "emoji" | "label" | "tone">;
+  replyTo?: {
+    id: string;
+    author: string;
+    text: string;
+  };
+  forwardedFrom?: {
+    id?: string;
+    author?: string;
+    text?: string;
+  };
+  media?: {
+    id?: string;
+    kind: "voice" | "video";
+    url: string;
+    mimeType?: string;
+    durationMs?: number;
+  };
 };
 
 type ApiUser = {
   id: string;
   displayName: string;
+  email?: string;
+  avatarUrl?: string | null;
+  role?: string;
+  roles?: string[];
+  isAdmin?: boolean;
+  accountType?: string;
+  status?: string;
+  lastSeenAt?: string | null;
 };
 
 type ApiMessage = {
   id: string;
   conversationId: string;
-  kind: "text" | "system" | "file" | "voice";
+  kind: "text" | "system" | "file" | "voice" | "video";
   body: string;
   createdAt: string;
   sender: ApiUser;
   deliveryStatus: "sent" | "delivered" | "read";
   reactions?: Array<{ emoji: string; count: number; mine: boolean }>;
+  replyTo?: {
+    id: string;
+    body: string;
+    sender: ApiUser;
+  } | null;
+  replyToId?: string | null;
+  forwardedFrom?: {
+    id?: string;
+    body?: string;
+    sender?: ApiUser;
+  } | null;
+  forwardedFromId?: string | null;
+  media?: {
+    id: string;
+    url: string;
+    mimeType?: string;
+    durationMs?: number;
+  } | null;
 };
 
 type ApiConversationMember = ApiUser & {
@@ -125,6 +193,7 @@ type ApiWorkspace = {
   viewer: ApiUser;
   conversations: ApiConversation[];
   messagesByConversation: Record<string, ApiMessage[]>;
+  featureFlags?: Record<string, boolean>;
   cursor?: string | null;
   conversationPage?: {
     limit: number;
@@ -134,6 +203,76 @@ type ApiWorkspace = {
     previewedConversationIds: string[];
   };
 };
+
+type ApiCall = {
+  id: string;
+  conversationId: string;
+  mode: "audio" | "video";
+  status: "ringing" | "active" | "ended" | "expired";
+  createdBy: string;
+  createdAt: string;
+  joinedAt: string | null;
+  endedAt: string | null;
+  expiresAt: string;
+};
+
+type ApiCallParticipant = {
+  userId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  state: "invited" | "joined" | "left";
+  joinedAt: string | null;
+  leftAt: string | null;
+};
+
+type ApiCallBundle = {
+  call: ApiCall;
+  participants: ApiCallParticipant[];
+  iceConfig?: RTCConfiguration;
+  cursor?: string | null;
+};
+
+type ApiCallEvent = {
+  id: string;
+  type:
+    | "call.started"
+    | "participant.joined"
+    | "call.ended"
+    | "signal.offer"
+    | "signal.answer"
+    | "signal.ice";
+  fromUserId: string | null;
+  toUserId: string | null;
+  payload: Record<string, unknown>;
+  createdAt: string;
+};
+
+type PendingMedia = {
+  conversationId: string;
+  kind: "voice" | "video";
+  blob: Blob;
+  url: string;
+  durationMs: number;
+  mimeType: string;
+};
+
+type CreatedInvitation = {
+  email: string;
+  inviteUrl: string;
+};
+
+type MessageMenuState = {
+  messageId: string;
+  x: number;
+  y: number;
+};
+
+type ReportReason =
+  | "spam"
+  | "harassment"
+  | "sensitive"
+  | "data_leak"
+  | "other";
 
 const emptyWorkspaceConversation: Conversation = {
   id: "empty-workspace",
@@ -333,6 +472,113 @@ const conversationRoleLabel: Record<
 
 const avatarColors = ["blue", "mint", "rose", "violet", "amber", "slate"];
 
+const LEFT_PANEL_PREFERENCE = "dchat.ui.left-panel";
+const RIGHT_PANEL_PREFERENCE = "dchat.ui.right-panel";
+const RECENT_STICKERS_PREFERENCE = "dchat.stickers.recent";
+const STICKER_MESSAGE_PREFIX = "__DCHAT_STICKER_V1__";
+
+const stickerCategories: Array<{
+  id: StickerCategory;
+  label: string;
+  icon: string;
+}> = [
+  { id: "recent", label: "Недавние", icon: "🕘" },
+  { id: "work", label: "Работа", icon: "💼" },
+  { id: "emotion", label: "Эмоции", icon: "✨" },
+  { id: "status", label: "Статусы", icon: "✅" },
+  { id: "seasonal", label: "События", icon: "🎉" },
+];
+
+const dchatStickers: DChatSticker[] = [
+  { id: "deal", emoji: "🤝", label: "Сделка!", category: "work", tone: "blue" },
+  { id: "focus", emoji: "🎯", label: "В точку", category: "work", tone: "violet" },
+  { id: "launch", emoji: "🚀", label: "Запускаем", category: "work", tone: "mint" },
+  { id: "thinking", emoji: "🧠", label: "Думаю", category: "work", tone: "amber" },
+  { id: "coffee", emoji: "☕", label: "На кофе", category: "work", tone: "rose" },
+  { id: "deadline", emoji: "⏳", label: "Дедлайн", category: "work", tone: "amber" },
+  { id: "wow", emoji: "🤩", label: "Вау!", category: "emotion", tone: "violet" },
+  { id: "laugh", emoji: "😂", label: "Смешно", category: "emotion", tone: "amber" },
+  { id: "love", emoji: "💜", label: "Любовь", category: "emotion", tone: "rose" },
+  { id: "calm", emoji: "😌", label: "Спокойно", category: "emotion", tone: "mint" },
+  { id: "support", emoji: "🫶", label: "Поддерживаю", category: "emotion", tone: "blue" },
+  { id: "oops", emoji: "🙈", label: "Упс", category: "emotion", tone: "rose" },
+  { id: "done", emoji: "✅", label: "Готово", category: "status", tone: "mint" },
+  { id: "approved", emoji: "👍", label: "Согласовано", category: "status", tone: "blue" },
+  { id: "review", emoji: "👀", label: "Смотрю", category: "status", tone: "violet" },
+  { id: "blocked", emoji: "🛑", label: "Есть блокер", category: "status", tone: "rose" },
+  { id: "online", emoji: "⚡", label: "Я на связи", category: "status", tone: "amber" },
+  { id: "secure", emoji: "🛡️", label: "Безопасно", category: "status", tone: "blue" },
+  { id: "party", emoji: "🥳", label: "Празднуем", category: "seasonal", tone: "violet" },
+  { id: "gift", emoji: "🎁", label: "Подарок", category: "seasonal", tone: "rose" },
+  { id: "firework", emoji: "🎆", label: "Большой релиз", category: "seasonal", tone: "blue" },
+  { id: "trophy", emoji: "🏆", label: "Победа", category: "seasonal", tone: "amber" },
+  { id: "weekend", emoji: "🌴", label: "Выходные", category: "seasonal", tone: "mint" },
+  { id: "cake", emoji: "🎂", label: "Поздравляю", category: "seasonal", tone: "rose" },
+];
+
+const emojiGroups = [
+  {
+    id: "recent",
+    label: "Частые",
+    icon: "🕘",
+    emojis: ["👍", "❤️", "🔥", "🎉", "😂", "🙏", "👏", "🤝"],
+  },
+  {
+    id: "people",
+    label: "Эмоции",
+    icon: "😀",
+    emojis: ["😀", "😃", "😄", "😁", "😊", "😍", "🤩", "😎", "🥹", "😅", "😂", "😉", "🤔", "🫡", "🙌", "🫶"],
+  },
+  {
+    id: "work",
+    label: "Работа",
+    icon: "💼",
+    emojis: ["✅", "📌", "📎", "📅", "📊", "💡", "🎯", "🚀", "⚡", "🔒", "🛡️", "🔔", "📝", "💻", "📣", "🏆"],
+  },
+  {
+    id: "objects",
+    label: "Объекты",
+    icon: "✨",
+    emojis: ["☕", "🎁", "🎂", "🌟", "💜", "💚", "💙", "🧡", "🌴", "🎆", "🧩", "🧠", "⏳", "👀", "🤝", "🥳"],
+  },
+] as const;
+
+function serializeSticker(sticker: DChatSticker): string {
+  return `${STICKER_MESSAGE_PREFIX}${encodeURIComponent(
+    JSON.stringify({ id: sticker.id, emoji: sticker.emoji, label: sticker.label }),
+  )}`;
+}
+
+function parseSticker(
+  value: string,
+): Pick<DChatSticker, "id" | "emoji" | "label" | "tone"> | undefined {
+  if (!value.startsWith(STICKER_MESSAGE_PREFIX)) return undefined;
+  try {
+    const parsed = JSON.parse(
+      decodeURIComponent(value.slice(STICKER_MESSAGE_PREFIX.length)),
+    ) as { id?: unknown; emoji?: unknown; label?: unknown };
+    if (
+      typeof parsed.id !== "string" ||
+      typeof parsed.emoji !== "string" ||
+      typeof parsed.label !== "string" ||
+      parsed.id.length > 64 ||
+      parsed.emoji.length > 16 ||
+      parsed.label.length > 80
+    ) {
+      return undefined;
+    }
+    const knownSticker = dchatStickers.find((sticker) => sticker.id === parsed.id);
+    return {
+      id: parsed.id,
+      emoji: parsed.emoji,
+      label: parsed.label,
+      tone: knownSticker?.tone ?? "blue",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 function initialsFor(value: string): string {
   return (
     value
@@ -370,16 +616,68 @@ function formatMessageTime(value: string | null): string {
   }).format(date);
 }
 
+function formatDuration(totalSeconds: number): string {
+  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const seconds = safeSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function preferredRecorderMime(kind: "voice" | "video"): string | undefined {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  const candidates =
+    kind === "video"
+      ? [
+          "video/webm;codecs=vp9,opus",
+          "video/webm;codecs=vp8,opus",
+          "video/webm",
+        ]
+      : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+  return candidates.find((value) => MediaRecorder.isTypeSupported(value));
+}
+
 function mapApiMessage(message: ApiMessage, viewerId: string): Message {
+  const sticker = parseSticker(message.body);
+  const replyTo =
+    message.replyTo?.id && message.replyTo.sender?.displayName
+      ? {
+          id: message.replyTo.id,
+          author: message.replyTo.sender.displayName,
+          text: message.replyTo.body,
+        }
+      : undefined;
+  const forwardedFrom = message.forwardedFrom
+    ? {
+        id: message.forwardedFrom.id ?? message.forwardedFromId ?? undefined,
+        author: message.forwardedFrom.sender?.displayName,
+        text: message.forwardedFrom.body,
+      }
+    : message.forwardedFromId
+      ? { id: message.forwardedFromId }
+      : undefined;
+  const media =
+    message.media?.url && (message.kind === "voice" || message.kind === "video")
+      ? {
+          id: message.media.id,
+          kind: message.kind,
+          url: message.media.url,
+          mimeType: message.media.mimeType,
+          durationMs: message.media.durationMs,
+        }
+      : undefined;
   return {
     id: message.id,
     author: message.sender.displayName,
     initials: initialsFor(message.sender.displayName),
     color: colorFor(message.sender.id),
-    text: message.body,
+    text: sticker?.label ?? message.body,
+    sticker,
     time: formatMessageTime(message.createdAt),
     own: message.sender.id === viewerId,
     system: message.kind === "system",
+    replyTo,
+    forwardedFrom,
+    media,
     status:
       message.sender.id === viewerId
         ? message.deliveryStatus === "read"
@@ -391,12 +689,17 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
 }
 
 function mapApiConversation(conversation: ApiConversation): Conversation {
+  const previewSticker = conversation.lastMessagePreview
+    ? parseSticker(conversation.lastMessagePreview)
+    : undefined;
   return {
     id: conversation.id,
     title: conversation.title,
     initials: initialsFor(conversation.title),
     color: colorFor(conversation.id),
-    preview: conversation.lastMessagePreview ?? "Защищённая переписка",
+    preview: previewSticker
+      ? `Стикер · ${previewSticker.label}`
+      : (conversation.lastMessagePreview ?? "Защищённая переписка"),
     time: formatMessageTime(conversation.lastMessageAt),
     unread: conversation.unreadCount,
     contour: conversation.kind === "customer" ? "external" : "internal",
@@ -416,20 +719,29 @@ function IconButton({
   onClick,
   active = false,
   className = "",
+  ariaControls,
+  ariaExpanded,
+  disabled = false,
 }: {
   label: string;
   children: React.ReactNode;
   onClick?: () => void;
   active?: boolean;
   className?: string;
+  ariaControls?: string;
+  ariaExpanded?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       className={`icon-button ${active ? "is-active" : ""} ${className}`}
       aria-label={label}
+      aria-controls={ariaControls}
+      aria-expanded={ariaExpanded}
       title={label}
       onClick={onClick}
+      disabled={disabled}
     >
       {children}
     </button>
@@ -457,8 +769,12 @@ function Avatar({
 
 export function DChatShell({
   currentUser,
+  authMethod = "sites",
+  onRequestSignOut,
 }: {
   currentUser: { name: string; email: string };
+  authMethod?: "sites" | "session";
+  onRequestSignOut?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState("north");
   const [filter, setFilter] = useState<ChatFilter>("all");
@@ -466,6 +782,17 @@ export function DChatShell({
   const [draft, setDraft] = useState("");
   const [mobileView, setMobileView] = useState<"list" | "chat">("chat");
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  const [panelPreferencesReady, setPanelPreferencesReady] = useState(false);
+  const [composerPickerOpen, setComposerPickerOpen] = useState(false);
+  const [composerPickerTab, setComposerPickerTab] =
+    useState<ComposerPickerTab>("stickers");
+  const [stickerCategory, setStickerCategory] =
+    useState<StickerCategory>("work");
+  const [emojiCategory, setEmojiCategory] = useState("recent");
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [recentStickerIds, setRecentStickerIds] = useState<string[]>([]);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [online, setOnline] = useState(false);
   const [dataMode, setDataMode] = useState<"demo" | "api">("demo");
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
@@ -478,15 +805,64 @@ export function DChatShell({
   const [newChatTitle, setNewChatTitle] = useState("");
   const [newChatContour, setNewChatContour] = useState<Contour>("internal");
   const [creatingChat, setCreatingChat] = useState(false);
+  const [newChatUserQuery, setNewChatUserQuery] = useState("");
+  const [userSearchResults, setUserSearchResults] = useState<ApiUser[]>([]);
+  const [selectedNewChatUsers, setSelectedNewChatUsers] = useState<ApiUser[]>([]);
+  const [userSearchLoading, setUserSearchLoading] = useState(false);
+  const [newChatSearchError, setNewChatSearchError] = useState<string | null>(
+    null,
+  );
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteEmails, setInviteEmails] = useState<string[]>([]);
+  const [createdInvitations, setCreatedInvitations] = useState<
+    CreatedInvitation[]
+  >([]);
   const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(
     null,
   );
+  const [messageMenu, setMessageMenu] = useState<MessageMenuState | null>(null);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [forwardingMessage, setForwardingMessage] = useState<Message | null>(
+    null,
+  );
+  const [reportingMessage, setReportingMessage] = useState<Message | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReason>("spam");
+  const [reportDetails, setReportDetails] = useState("");
+  const [messageActionPending, setMessageActionPending] = useState(false);
+  const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>({
+    calls: true,
+    voice_messages: true,
+    video_messages: true,
+    message_forwarding: true,
+    external_guests: true,
+  });
   const [callMode, setCallMode] = useState<"audio" | "video" | null>(null);
   const [callMuted, setCallMuted] = useState(false);
   const [callCameraOff, setCallCameraOff] = useState(false);
+  const [callStatus, setCallStatus] = useState<
+    "requesting" | "ready" | "error"
+  >("requesting");
+  const [callError, setCallError] = useState("");
+  const [callSeconds, setCallSeconds] = useState(0);
+  const [callSession, setCallSession] = useState<ApiCall | null>(null);
+  const [callParticipants, setCallParticipants] = useState<
+    ApiCallParticipant[]
+  >([]);
+  const [callConnected, setCallConnected] = useState(false);
+  const [incomingCall, setIncomingCall] = useState<ApiCallBundle | null>(null);
   const [archivedIds, setArchivedIds] = useState<string[]>([]);
-  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [recordingKind, setRecordingKind] = useState<
+    "voice" | "video" | null
+  >(null);
+  const [recordingRequestKind, setRecordingRequestKind] = useState<
+    "voice" | "video" | null
+  >(null);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [pendingMedia, setPendingMedia] = useState<PendingMedia | null>(null);
+  const [mediaUploading, setMediaUploading] = useState(false);
+  const [mediaError, setMediaError] = useState("");
   const [apiViewerId, setApiViewerId] = useState<string | null>(null);
+  const [viewerIsAdmin, setViewerIsAdmin] = useState(false);
   const [loadedMessageChatIds, setLoadedMessageChatIds] = useState<string[]>([]);
   const [messageCursorsByChat, setMessageCursorsByChat] = useState<
     Record<string, string | null | undefined>
@@ -504,8 +880,41 @@ export function DChatShell({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messageEndRef = useRef<HTMLDivElement>(null);
   const newChatDialogRef = useRef<HTMLElement>(null);
+  const inviteResultDialogRef = useRef<HTMLElement>(null);
   const callDialogRef = useRef<HTMLElement>(null);
+  const messageActionDialogRef = useRef<HTMLElement>(null);
+  const callVideoRef = useRef<HTMLVideoElement>(null);
+  const callRemoteVideoRef = useRef<HTMLVideoElement>(null);
+  const callRemoteAudioRef = useRef<HTMLAudioElement>(null);
+  const recorderVideoRef = useRef<HTMLVideoElement>(null);
+  const composerPickerRef = useRef<HTMLFormElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+  const messageMenuRef = useRef<HTMLDivElement>(null);
+  const messageMenuTriggerRef = useRef<HTMLElement | null>(null);
   const pendingReactionKeysRef = useRef(new Set<string>());
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaChunksRef = useRef<Blob[]>([]);
+  const discardRecordingRef = useRef(false);
+  const recordingStartedAtRef = useRef(0);
+  const recordingConversationIdRef = useRef<string | null>(null);
+  const mediaCaptureRequestRef = useRef(0);
+  const localMessageBlobUrlsRef = useRef(new Set<string>());
+  const callStreamRef = useRef<MediaStream | null>(null);
+  const callPeerRef = useRef<RTCPeerConnection | null>(null);
+  const callRemoteStreamRef = useRef<MediaStream | null>(null);
+  const callSessionRef = useRef<ApiCall | null>(null);
+  const callParticipantsRef = useRef<ApiCallParticipant[]>([]);
+  const callIceConfigRef = useRef<RTCConfiguration>({
+    iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+  });
+  const callCursorRef = useRef("");
+  const callOfferSentRef = useRef(false);
+  const callEndingRef = useRef(false);
+  const callPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const endCallRef = useRef<() => void>(() => undefined);
 
   const selected =
     conversationItems.find(
@@ -524,6 +933,20 @@ export function DChatShell({
       system: true,
     },
   ];
+  const callRemoteParticipant = callParticipants.find(
+    (participant) => participant.userId !== apiViewerId,
+  );
+  const incomingConversation = incomingCall
+    ? conversationItems.find(
+        (conversation) => conversation.id === incomingCall.call.conversationId,
+      )
+    : null;
+  const canCopyFromSelectedConversation =
+    (selected.securityLevel ?? "standard") === "standard" ||
+    (selected.securityLevel === "confidential" && viewerIsAdmin);
+  const canForwardFromSelectedConversation =
+    (selected.securityLevel ?? "standard") === "standard" &&
+    selected.contour === "internal";
   const unreadTotal = conversationItems.reduce(
     (total, conversation) => total + conversation.unread,
     0,
@@ -538,6 +961,32 @@ export function DChatShell({
           .includes(normalizedMessageQuery),
       )
     : messages;
+  const normalizedPickerQuery = pickerQuery.trim().toLocaleLowerCase("ru");
+  const recentStickers = recentStickerIds
+    .map((id) => dchatStickers.find((sticker) => sticker.id === id))
+    .filter((sticker): sticker is DChatSticker => Boolean(sticker));
+  const visibleStickers = (
+    normalizedPickerQuery
+      ? dchatStickers
+      : stickerCategory === "recent"
+        ? recentStickers
+        : dchatStickers.filter((sticker) => sticker.category === stickerCategory)
+  ).filter(
+    (sticker) =>
+      !normalizedPickerQuery ||
+      `${sticker.label} ${sticker.emoji}`
+        .toLocaleLowerCase("ru")
+        .includes(normalizedPickerQuery),
+  );
+  const activeEmojiGroup =
+    emojiGroups.find((group) => group.id === emojiCategory) ?? emojiGroups[0]!;
+  const visibleEmoji = (
+    normalizedPickerQuery
+      ? Array.from(new Set(emojiGroups.flatMap((group) => group.emojis)))
+      : activeEmojiGroup.emojis
+  ).filter(
+    (emoji) => !normalizedPickerQuery || emoji.includes(normalizedPickerQuery),
+  );
   const selectedMembers =
     selected.members && selected.members.length > 0
       ? selected.members
@@ -583,6 +1032,351 @@ export function DChatShell({
     });
   }, [archivedIds, conversationItems, filter, query]);
 
+  const authMethodLabel =
+    authMethod === "sites" ? "Sites / ChatGPT" : "Учётная запись D_Chat";
+
+  useEffect(() => {
+    let storedLeftPanel: string | null = null;
+    let storedRightPanel: string | null = null;
+    let storedRecentStickerIds: string[] = [];
+    try {
+      storedLeftPanel = window.localStorage.getItem(
+        LEFT_PANEL_PREFERENCE,
+      );
+      storedRightPanel = window.localStorage.getItem(
+        RIGHT_PANEL_PREFERENCE,
+      );
+      const storedRecentStickers = window.localStorage.getItem(
+        RECENT_STICKERS_PREFERENCE,
+      );
+      if (storedRecentStickers) {
+        const parsed = JSON.parse(storedRecentStickers) as unknown;
+        if (Array.isArray(parsed)) {
+          storedRecentStickerIds = parsed
+            .filter((value): value is string => typeof value === "string")
+            .slice(0, 12);
+        }
+      }
+    } catch {
+      // Storage can be unavailable in hardened/private browser contexts.
+    }
+    const preferenceTimer = window.setTimeout(() => {
+      setLeftPanelOpen(
+        storedLeftPanel === null ? true : storedLeftPanel === "1",
+      );
+      setDetailsOpen(
+        window.matchMedia("(min-width: 1440px)").matches &&
+          (storedRightPanel === null || storedRightPanel === "1"),
+      );
+      setRecentStickerIds(storedRecentStickerIds);
+      setPanelPreferencesReady(true);
+    }, 0);
+    return () => window.clearTimeout(preferenceTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!panelPreferencesReady) return;
+    try {
+      window.localStorage.setItem(
+        LEFT_PANEL_PREFERENCE,
+        leftPanelOpen ? "1" : "0",
+      );
+      window.localStorage.setItem(
+        RIGHT_PANEL_PREFERENCE,
+        detailsOpen ? "1" : "0",
+      );
+      window.localStorage.setItem(
+        RECENT_STICKERS_PREFERENCE,
+        JSON.stringify(recentStickerIds.slice(0, 12)),
+      );
+    } catch {
+      // Preferences are a progressive enhancement; the chat remains usable.
+    }
+  }, [
+    detailsOpen,
+    leftPanelOpen,
+    panelPreferencesReady,
+    recentStickerIds,
+  ]);
+
+  useEffect(() => {
+    if (!composerPickerOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !composerPickerRef.current?.contains(event.target)
+      ) {
+        setComposerPickerOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    return () =>
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+  }, [composerPickerOpen]);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const closeProfileOnOutsidePointer = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !profileMenuRef.current?.contains(event.target)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeProfileOnOutsidePointer);
+    return () =>
+      document.removeEventListener(
+        "pointerdown",
+        closeProfileOnOutsidePointer,
+      );
+  }, [profileMenuOpen]);
+
+  useEffect(() => {
+    if (!messageMenu) return;
+    const focusTimer = window.setTimeout(
+      () => messageMenuRef.current?.querySelector<HTMLButtonElement>("button")?.focus(),
+      0,
+    );
+    const closeMessageMenu = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !messageMenuRef.current?.contains(event.target)
+      ) {
+        setMessageMenu(null);
+      }
+    };
+    const closeOnViewportChange = () => setMessageMenu(null);
+    document.addEventListener("pointerdown", closeMessageMenu);
+    window.addEventListener("resize", closeOnViewportChange);
+    window.addEventListener("scroll", closeOnViewportChange, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("pointerdown", closeMessageMenu);
+      window.removeEventListener("resize", closeOnViewportChange);
+      window.removeEventListener("scroll", closeOnViewportChange, true);
+      window.setTimeout(() => messageMenuTriggerRef.current?.focus(), 0);
+    };
+  }, [messageMenu]);
+
+  useEffect(() => {
+    if (!newChatOpen) return;
+    const normalizedQuery = newChatUserQuery.trim();
+    if (normalizedQuery.length < 2) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setUserSearchLoading(true);
+      setNewChatSearchError(null);
+      try {
+        if (dataMode === "demo") {
+          const demoDirectory: ApiUser[] = [
+            {
+              id: "demo-maria",
+              displayName: "Мария Волкова",
+              email: "m.volkova@north.example",
+              role: "customer",
+              accountType: "customer",
+            },
+            {
+              id: "demo-ilya",
+              displayName: "Илья Соколов",
+              email: "i.sokolov@d-group.ru",
+              role: "member",
+              accountType: "internal",
+            },
+            {
+              id: "demo-anna",
+              displayName: "Анна Крылова",
+              email: "a.krylova@d-group.ru",
+              role: "manager",
+              accountType: "internal",
+            },
+          ];
+          const needle = normalizedQuery.toLocaleLowerCase("ru");
+          setUserSearchResults(
+            demoDirectory.filter((user) =>
+              `${user.displayName} ${user.email ?? ""}`
+                .toLocaleLowerCase("ru")
+                .includes(needle),
+            ),
+          );
+          return;
+        }
+
+        const response = await fetch(
+          `/api/users/search?q=${encodeURIComponent(normalizedQuery)}&limit=20`,
+          {
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+            signal: controller.signal,
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Directory API returned ${response.status}`);
+        }
+        const payload = (await response.json()) as { users?: ApiUser[] };
+        setUserSearchResults(
+          (payload.users ?? []).filter(
+            (user) =>
+              user.id &&
+              user.displayName &&
+              user.id !== apiViewerId &&
+              !selectedNewChatUsers.some((selectedUser) => selectedUser.id === user.id),
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          setNewChatSearchError(
+            "Каталог недоступен. Можно добавить участника по email.",
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) setUserSearchLoading(false);
+      }
+    }, 260);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    apiViewerId,
+    dataMode,
+    newChatOpen,
+    newChatUserQuery,
+    selectedNewChatUsers,
+  ]);
+
+  useEffect(() => {
+    if (!recordingKind) return;
+    const updateTimer = () => {
+      const seconds = Math.max(
+        0,
+        (Date.now() - recordingStartedAtRef.current) / 1000,
+      );
+      setRecordingSeconds(seconds);
+      const limit = recordingKind === "video" ? 60 : 180;
+      if (
+        seconds >= limit &&
+        mediaRecorderRef.current?.state === "recording"
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+    };
+    updateTimer();
+    const timer = window.setInterval(updateTimer, 250);
+    return () => window.clearInterval(timer);
+  }, [recordingKind]);
+
+  useEffect(() => {
+    if (!pendingMedia) return;
+    return () => URL.revokeObjectURL(pendingMedia.url);
+  }, [pendingMedia]);
+
+  useEffect(() => {
+    if (!callMode) return;
+    let cancelled = false;
+    const videoElement = callVideoRef.current;
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      const unsupportedTimer = window.setTimeout(() => {
+        setCallStatus("error");
+        setCallError(
+          "Браузер не поддерживает захват медиа. Откройте D_Chat по HTTPS в современном браузере.",
+        );
+      }, 0);
+      return () => window.clearTimeout(unsupportedTimer);
+    }
+
+    void navigator.mediaDevices
+      .getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video:
+          callMode === "video"
+            ? {
+                facingMode: "user",
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              }
+            : false,
+      })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        callStreamRef.current = stream;
+        if (videoElement) {
+          videoElement.srcObject = stream;
+        }
+        setCallMuted(false);
+        setCallCameraOff(callMode !== "video");
+        setCallStatus("ready");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const name =
+          error && typeof error === "object" && "name" in error
+            ? String(error.name)
+            : "";
+        setCallStatus("error");
+        setCallError(
+          name === "NotAllowedError"
+            ? "Доступ к микрофону или камере запрещён. Разрешите его в настройках сайта и повторите."
+            : name === "NotFoundError"
+              ? "Подходящий микрофон или камера не найдены."
+              : "Не удалось открыть устройства. Проверьте, не заняты ли они другим приложением.",
+        );
+      });
+
+    return () => {
+      cancelled = true;
+      callStreamRef.current?.getTracks().forEach((track) => track.stop());
+      callStreamRef.current = null;
+      if (videoElement) videoElement.srcObject = null;
+    };
+  }, [callMode]);
+
+  useEffect(() => {
+    if (!callMode || !callConnected) return;
+    const timer = window.setInterval(
+      () => setCallSeconds((seconds) => seconds + 1),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [callConnected, callMode]);
+
+  useEffect(
+    () => () => {
+      mediaCaptureRequestRef.current += 1;
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      callPeerRef.current?.close();
+      callRemoteStreamRef.current
+        ?.getTracks()
+        .forEach((track) => track.stop());
+      callStreamRef.current?.getTracks().forEach((track) => track.stop());
+      localMessageBlobUrlsRef.current.forEach((url) =>
+        URL.revokeObjectURL(url),
+      );
+      localMessageBlobUrlsRef.current.clear();
+    },
+    [],
+  );
+
   useEffect(() => {
     const handleOnline = () => setOnline(true);
     const handleOffline = () => setOnline(false);
@@ -591,12 +1385,39 @@ export function DChatShell({
         event.preventDefault();
         searchRef.current?.focus();
       }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "b"
+      ) {
+        event.preventDefault();
+        setLeftPanelOpen((value) => !value);
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "i"
+      ) {
+        event.preventDefault();
+        setDetailsOpen((value) => !value);
+      }
+      if (event.altKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        setComposerPickerOpen((value) => !value);
+      }
       if (event.key === "Escape") {
         setNewChatOpen(false);
-        setCallMode(null);
+        setCreatedInvitations([]);
+        endCallRef.current();
+        setForwardingMessage(null);
+        setReportingMessage(null);
+        setMessageMenu(null);
+        setReplyingTo(null);
         setDetailsOpen(false);
         setMessageSearchOpen(false);
         setReactionPickerFor(null);
+        setComposerPickerOpen(false);
+        setProfileMenuOpen(false);
       }
     };
     const initialStateTimer = window.setTimeout(
@@ -615,10 +1436,23 @@ export function DChatShell({
   }, []);
 
   useEffect(() => {
-    if (!newChatOpen && !callMode) return;
+    if (
+      !newChatOpen &&
+      createdInvitations.length === 0 &&
+      !callMode &&
+      !forwardingMessage &&
+      !reportingMessage
+    )
+      return;
 
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const dialog = newChatOpen ? newChatDialogRef.current : callDialogRef.current;
+    const dialog = newChatOpen
+      ? newChatDialogRef.current
+      : createdInvitations.length > 0
+        ? inviteResultDialogRef.current
+      : callMode
+        ? callDialogRef.current
+        : messageActionDialogRef.current;
     const focusableSelector =
       'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     const focusTimer = window.setTimeout(() => {
@@ -646,7 +1480,13 @@ export function DChatShell({
       window.removeEventListener("keydown", trapFocus);
       previouslyFocused?.focus();
     };
-  }, [callMode, newChatOpen]);
+  }, [
+    callMode,
+    createdInvitations.length,
+    forwardingMessage,
+    newChatOpen,
+    reportingMessage,
+  ]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -699,6 +1539,20 @@ export function DChatShell({
         setConversationItems(apiConversations);
         setMessagesByChat(apiMessages);
         setApiViewerId(workspace.viewer.id);
+        setViewerIsAdmin(
+          workspace.viewer.isAdmin === true ||
+            workspace.viewer.role === "admin" ||
+            workspace.viewer.role === "owner" ||
+            workspace.viewer.roles?.some((role) =>
+              ["admin", "owner", "super_admin"].includes(role),
+            ) === true,
+        );
+        if (workspace.featureFlags) {
+          setFeatureFlags((current) => ({
+            ...current,
+            ...workspace.featureFlags,
+          }));
+        }
         setLoadedMessageChatIds([]);
         setMessageCursorsByChat({});
         setSelectedId((current) =>
@@ -733,12 +1587,44 @@ export function DChatShell({
   }, [messages.length, selectedId]);
 
   const chooseConversation = (conversationId: string) => {
+    if (conversationId !== selected.id) {
+      const clearedComposer =
+        Boolean(draft.trim()) ||
+        Boolean(recordingKind) ||
+        Boolean(recordingRequestKind) ||
+        Boolean(pendingMedia);
+      mediaCaptureRequestRef.current += 1;
+      discardRecordingRef.current = true;
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      } else {
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        setRecordingKind(null);
+      }
+      recordingConversationIdRef.current = null;
+      setRecordingRequestKind(null);
+      setPendingMedia(null);
+      setMediaError("");
+      setDraft("");
+      if (clearedComposer) {
+        showToast(
+          "Черновик и запись очищены, чтобы не отправить их в другой чат",
+        );
+      }
+    }
     setSelectedId(conversationId);
     setMobileView("chat");
     setDetailsOpen(false);
     setMessageSearchOpen(false);
     setMessageQuery("");
     setReactionPickerFor(null);
+    setComposerPickerOpen(false);
+    setMessageMenu(null);
+    setReplyingTo(null);
+    setForwardingMessage(null);
+    setReportingMessage(null);
 
     const conversation = conversationItems.find(
       (item) => item.id === conversationId,
@@ -769,6 +1655,1177 @@ export function DChatShell({
   };
 
   const showToast = (message: string) => setToast(message);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
+
+  const openMessageMenu = (message: Message, x: number, y: number) => {
+    const menuWidth = 224;
+    const menuHeight = 220;
+    setReactionPickerFor(null);
+    setMessageMenu({
+      messageId: message.id,
+      x: Math.max(10, Math.min(x, window.innerWidth - menuWidth - 10)),
+      y: Math.max(10, Math.min(y, window.innerHeight - menuHeight - 10)),
+    });
+  };
+
+  const handleMessageContextMenu = (
+    event: ReactMouseEvent<HTMLElement>,
+    message: Message,
+  ) => {
+    event.preventDefault();
+    messageMenuTriggerRef.current = event.currentTarget;
+    openMessageMenu(message, event.clientX, event.clientY);
+  };
+
+  const handleMessageKeyDown = (
+    event: KeyboardEvent<HTMLElement>,
+    message: Message,
+  ) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))
+      return;
+    event.preventDefault();
+    messageMenuTriggerRef.current = event.currentTarget;
+    const rect = event.currentTarget.getBoundingClientRect();
+    openMessageMenu(message, rect.left + rect.width / 2, rect.top + 32);
+  };
+
+  const startMessageLongPress = (
+    event: ReactPointerEvent<HTMLElement>,
+    message: Message,
+  ) => {
+    if (event.pointerType === "mouse" || event.button !== 0) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(
+        'button, a, input, textarea, select, audio, video, [contenteditable="true"]',
+      )
+    ) {
+      return;
+    }
+    messageMenuTriggerRef.current = event.currentTarget;
+    clearLongPress();
+    longPressOriginRef.current = { x: event.clientX, y: event.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      navigator.vibrate?.(18);
+      openMessageMenu(message, event.clientX, event.clientY);
+      longPressTimerRef.current = null;
+    }, 540);
+  };
+
+  const moveMessageLongPress = (event: ReactPointerEvent<HTMLElement>) => {
+    const origin = longPressOriginRef.current;
+    if (
+      origin &&
+      Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 9
+    ) {
+      clearLongPress();
+    }
+  };
+
+  const activeMenuMessage = messageMenu
+    ? messages.find((message) => message.id === messageMenu.messageId) ?? null
+    : null;
+
+  const copyMessage = async (message: Message) => {
+    if (!canCopyFromSelectedConversation) {
+      showToast(
+        selected.securityLevel === "restricted"
+          ? "Копирование запрещено политикой restricted-чата"
+          : "Копирование доступно только администраторам этого контура",
+      );
+      setMessageMenu(null);
+      return;
+    }
+    const text = message.sticker
+      ? `${message.sticker.emoji} ${message.sticker.label}`
+      : message.text;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Сообщение скопировано");
+    } catch {
+      showToast("Не удалось получить доступ к буферу обмена");
+    } finally {
+      setMessageMenu(null);
+    }
+  };
+
+  const chooseReply = (message: Message) => {
+    setReplyingTo(message);
+    setMessageMenu(null);
+    setComposerPickerOpen(false);
+    window.setTimeout(
+      () => composerPickerRef.current?.querySelector("textarea")?.focus(),
+      0,
+    );
+  };
+
+  const beginForward = (message: Message) => {
+    if (featureFlags.message_forwarding === false) {
+      setMessageMenu(null);
+      showToast("Пересылка отключена администратором пространства");
+      return;
+    }
+    if (
+      message.id.startsWith("local-") ||
+      message.status === "pending" ||
+      message.status === "failed"
+    ) {
+      setMessageMenu(null);
+      showToast("Сначала дождитесь успешной отправки исходного сообщения");
+      return;
+    }
+    if (!canForwardFromSelectedConversation) {
+      setMessageMenu(null);
+      showToast(
+        "Пересылка из клиентских и защищённых чатов запрещена DLP-политикой",
+      );
+      return;
+    }
+    setForwardingMessage(message);
+    setMessageMenu(null);
+  };
+
+  const beginReport = (message: Message) => {
+    setReportingMessage(message);
+    setReportReason("spam");
+    setReportDetails("");
+    setMessageMenu(null);
+  };
+
+  const forwardMessageTo = async (conversation: Conversation) => {
+    if (!forwardingMessage || messageActionPending) return;
+    if (
+      conversation.contour !== "internal" ||
+      (conversation.securityLevel ?? "standard") !== "standard"
+    ) {
+      showToast("Этот чат не допускает пересылку по DLP-политике");
+      return;
+    }
+    const sourceMessage = forwardingMessage;
+    const clientNonce = crypto.randomUUID();
+    const localId = `local-forward-${clientNonce}`;
+    const optimistic: Message = {
+      id: localId,
+      author: currentUser.name,
+      initials: initialsFor(currentUser.name),
+      color: "blue",
+      text: sourceMessage.text,
+      sticker: sourceMessage.sticker,
+      forwardedFrom: {
+        id: sourceMessage.id,
+        author: sourceMessage.author,
+        text: sourceMessage.text,
+      },
+      time: formatMessageTime(new Date().toISOString()),
+      own: true,
+      status:
+        dataMode === "api" && conversation.source === "api" ? "pending" : "read",
+    };
+    setMessagesByChat((current) => ({
+      ...current,
+      [conversation.id]: [...(current[conversation.id] ?? []), optimistic],
+    }));
+    setMessageActionPending(true);
+    try {
+      if (
+        dataMode === "api" &&
+        conversation.source === "api" &&
+        !sourceMessage.id.startsWith("local-")
+      ) {
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(conversation.id)}/messages`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              text: sourceMessage.text,
+              forwardedFromId: sourceMessage.id,
+              clientNonce,
+            }),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Forward API returned ${response.status}`);
+        }
+        const payload = (await response.json()) as { message: ApiMessage };
+        updateLocalMessage(conversation.id, localId, () => ({
+          ...mapApiMessage(payload.message, apiViewerId ?? ""),
+          own: true,
+        }));
+      }
+      setConversationItems((current) =>
+        current.map((item) =>
+          item.id === conversation.id
+            ? {
+                ...item,
+                preview: `Переслано · ${sourceMessage.text}`,
+                time: optimistic.time,
+              }
+            : item,
+        ),
+      );
+      setForwardingMessage(null);
+      showToast(`Переслано в «${conversation.title}»`);
+    } catch {
+      updateLocalMessage(conversation.id, localId, (message) => ({
+        ...message,
+        status: "failed",
+      }));
+      showToast("Не удалось переслать сообщение");
+    } finally {
+      setMessageActionPending(false);
+    }
+  };
+
+  const submitReport = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!reportingMessage || messageActionPending) return;
+    setMessageActionPending(true);
+    try {
+      if (
+        dataMode === "api" &&
+        selected.source === "api" &&
+        !reportingMessage.id.startsWith("local-")
+      ) {
+        const response = await fetch(
+          `/api/messages/${encodeURIComponent(reportingMessage.id)}/report`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              reason: reportReason,
+              details: reportDetails.trim() || undefined,
+              clientNonce: crypto.randomUUID(),
+            }),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Report API returned ${response.status}`);
+        }
+      }
+      setReportingMessage(null);
+      setReportDetails("");
+      showToast("Жалоба передана модераторам и записана в аудит");
+    } catch {
+      showToast("Не удалось отправить жалобу");
+    } finally {
+      setMessageActionPending(false);
+    }
+  };
+
+  const addInviteEmail = () => {
+    const email = inviteEmail.trim().toLocaleLowerCase("en");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setNewChatSearchError("Введите корректный email приглашённого.");
+      return;
+    }
+    if (
+      inviteEmails.includes(email) ||
+      selectedNewChatUsers.some((user) => user.email?.toLocaleLowerCase() === email)
+    ) {
+      setNewChatSearchError("Этот участник уже добавлен.");
+      return;
+    }
+    setInviteEmails((current) => [...current, email]);
+    setInviteEmail("");
+    setNewChatSearchError(null);
+  };
+
+  const toggleNewChatUser = (user: ApiUser) => {
+    const alreadySelected = selectedNewChatUsers.some(
+      (selectedUser) => selectedUser.id === user.id,
+    );
+    const isCustomer =
+      user.accountType === "customer" || user.role === "customer";
+    if (!alreadySelected && newChatContour === "internal" && isCustomer) {
+      setNewChatSearchError(
+        "Клиента можно добавить только в изолированный клиентский контур.",
+      );
+      return;
+    }
+    setSelectedNewChatUsers((current) =>
+      current.some((selectedUser) => selectedUser.id === user.id)
+        ? current.filter((selectedUser) => selectedUser.id !== user.id)
+        : [...current, user],
+    );
+    setUserSearchResults((current) =>
+      current.filter((result) => result.id !== user.id),
+    );
+    setNewChatUserQuery("");
+    setNewChatSearchError(null);
+  };
+
+  const closeRecorderStream = () => {
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    if (recorderVideoRef.current) recorderVideoRef.current.srcObject = null;
+  };
+
+  const startMediaRecording = async (kind: "voice" | "video") => {
+    if (recordingKind || recordingRequestKind || mediaUploading) return;
+    if (
+      (kind === "voice" && featureFlags.voice_messages === false) ||
+      (kind === "video" && featureFlags.video_messages === false)
+    ) {
+      setMediaError(
+        kind === "video"
+          ? "Видеосообщения отключены администратором пространства."
+          : "Голосовые сообщения отключены администратором пространства.",
+      );
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setMediaError(
+        "Запись недоступна в этом браузере. Используйте HTTPS и актуальную версию Chrome, Edge или Safari.",
+      );
+      return;
+    }
+    setMediaError("");
+    setPendingMedia(null);
+    discardRecordingRef.current = false;
+    const captureRequestId = mediaCaptureRequestRef.current + 1;
+    mediaCaptureRequestRef.current = captureRequestId;
+    const conversationId = selected.id;
+    recordingConversationIdRef.current = conversationId;
+    setRecordingRequestKind(kind);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video:
+          kind === "video"
+            ? {
+                facingMode: "user",
+                width: { ideal: 720 },
+                height: { ideal: 720 },
+                aspectRatio: { ideal: 1 },
+              }
+             : false,
+      });
+      if (mediaCaptureRequestRef.current !== captureRequestId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+      mediaChunksRef.current = [];
+      const mimeType = preferredRecorderMime(kind);
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType
+          ? {
+              mimeType,
+              ...(kind === "video"
+                ? { videoBitsPerSecond: 1_600_000 }
+                : { audioBitsPerSecond: 96_000 }),
+            }
+          : undefined,
+      );
+      mediaRecorderRef.current = recorder;
+      recordingStartedAtRef.current = Date.now();
+      setRecordingSeconds(0);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) mediaChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        setMediaError("Запись прервана устройством. Попробуйте ещё раз.");
+      };
+      recorder.onstop = () => {
+        const durationMs = Math.max(0, Date.now() - recordingStartedAtRef.current);
+        const chunks = mediaChunksRef.current;
+        mediaRecorderRef.current = null;
+        mediaChunksRef.current = [];
+        closeRecorderStream();
+        setRecordingKind(null);
+        recordingConversationIdRef.current = null;
+        if (discardRecordingRef.current || chunks.length === 0) {
+          discardRecordingRef.current = false;
+          return;
+        }
+        const blob = new Blob(chunks, {
+          type:
+            recorder.mimeType ||
+            mimeType ||
+            (kind === "voice" ? "audio/webm" : "video/webm"),
+        });
+        setPendingMedia({
+          conversationId,
+          kind,
+          blob,
+          url: URL.createObjectURL(blob),
+          durationMs,
+          mimeType: blob.type,
+        });
+      };
+      recorder.start(250);
+      setRecordingKind(kind);
+      setRecordingRequestKind(null);
+      if (kind === "video") {
+        window.setTimeout(() => {
+          if (recorderVideoRef.current) {
+            recorderVideoRef.current.srcObject = stream;
+            void recorderVideoRef.current.play().catch(() => undefined);
+          }
+        }, 0);
+      }
+    } catch (error) {
+      if (mediaCaptureRequestRef.current !== captureRequestId) return;
+      mediaRecorderRef.current = null;
+      closeRecorderStream();
+      recordingConversationIdRef.current = null;
+      setRecordingKind(null);
+      setRecordingRequestKind(null);
+      const name =
+        error && typeof error === "object" && "name" in error
+          ? String(error.name)
+          : "";
+      setMediaError(
+        name === "NotAllowedError"
+          ? "Разрешите D_Chat доступ к микрофону и камере в настройках сайта."
+          : name === "NotFoundError"
+            ? "Микрофон или камера не найдены."
+            : "Не удалось начать запись. Проверьте устройства и повторите.",
+      );
+    }
+  };
+
+  const stopMediaRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  };
+
+  const cancelMediaRecording = () => {
+    discardRecordingRef.current = true;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    } else {
+      mediaCaptureRequestRef.current += 1;
+      closeRecorderStream();
+      setRecordingKind(null);
+      setRecordingRequestKind(null);
+      recordingConversationIdRef.current = null;
+    }
+  };
+
+  const appendMediaMessage = (conversationId: string, message: Message) => {
+    setMessagesByChat((current) => ({
+      ...current,
+      [conversationId]: [...(current[conversationId] ?? []), message],
+    }));
+    setConversationItems((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              preview:
+                message.media?.kind === "video"
+                  ? "Видеосообщение"
+                  : "Голосовое сообщение",
+              time: message.time,
+            }
+          : conversation,
+      ),
+    );
+  };
+
+  const uploadPendingMedia = async () => {
+    if (!pendingMedia || mediaUploading || selected.canPost === false) return;
+    const media = pendingMedia;
+    if (media.conversationId !== selected.id) {
+      setMediaError(
+        "Эта запись относится к другому чату и не может быть отправлена здесь.",
+      );
+      return;
+    }
+    const conversationId = selected.id;
+    const clientNonce = crypto.randomUUID();
+    let uploadedMediaId: string | null = null;
+    setMediaUploading(true);
+    setMediaError("");
+    try {
+      if (dataMode === "api" && selected.source === "api") {
+        const formData = new FormData();
+        const extension = media.mimeType.includes("mp4") ? "mp4" : "webm";
+        formData.append(
+          "file",
+          media.blob,
+          `dchat-${media.kind}-${clientNonce}.${extension}`,
+        );
+        formData.append(
+          "purpose",
+          media.kind === "video" ? "video-message" : "voice",
+        );
+        formData.append("durationMs", String(Math.max(1, media.durationMs)));
+        const uploadResponse = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/media`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+            body: formData,
+          },
+        );
+        if (!uploadResponse.ok) {
+          throw new Error(`Upload API returned ${uploadResponse.status}`);
+        }
+        const uploadPayload = (await uploadResponse.json()) as {
+          upload: {
+            id: string;
+            url: string;
+            mimeType?: string;
+          };
+        };
+        uploadedMediaId = uploadPayload.upload.id;
+        const messageResponse = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              kind: media.kind,
+              mediaId: uploadPayload.upload.id,
+              clientNonce,
+              replyToId:
+                replyingTo && !replyingTo.id.startsWith("local-")
+                  ? replyingTo.id
+                  : undefined,
+            }),
+          },
+        );
+        if (!messageResponse.ok) {
+          throw new Error(`Media message API returned ${messageResponse.status}`);
+        }
+        const payload = (await messageResponse.json()) as { message: ApiMessage };
+        appendMediaMessage(
+          conversationId,
+          mapApiMessage(payload.message, apiViewerId ?? ""),
+        );
+      } else {
+        appendMediaMessage(conversationId, {
+          id: `local-media-${clientNonce}`,
+          author: currentUser.name,
+          initials: initialsFor(currentUser.name),
+          color: "blue",
+          text:
+            media.kind === "video"
+              ? "Видеосообщение"
+              : "Голосовое сообщение",
+          time: formatMessageTime(new Date().toISOString()),
+          own: true,
+          status: "read",
+          replyTo: replyingTo
+            ? {
+                id: replyingTo.id,
+                author: replyingTo.author,
+                text: replyingTo.text,
+              }
+            : undefined,
+          media: {
+            kind: media.kind,
+            url: (() => {
+              const url = URL.createObjectURL(media.blob);
+              localMessageBlobUrlsRef.current.add(url);
+              return url;
+            })(),
+            durationMs: media.durationMs,
+            mimeType: media.mimeType,
+          },
+        });
+      }
+      setPendingMedia(null);
+      setReplyingTo(null);
+      showToast(
+        media.kind === "video"
+          ? "Видеосообщение отправлено"
+          : "Голосовое сообщение отправлено",
+      );
+    } catch {
+      if (uploadedMediaId) {
+        void fetch(`/api/media/${encodeURIComponent(uploadedMediaId)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: { accept: "application/json" },
+          keepalive: true,
+        }).catch(() => undefined);
+      }
+      setMediaError(
+        "Медиа не загрузилось. Запись сохранена в предпросмотре — можно повторить.",
+      );
+    } finally {
+      setMediaUploading(false);
+    }
+  };
+
+  const toggleCallMuted = () => {
+    const nextMuted = !callMuted;
+    callStreamRef.current
+      ?.getAudioTracks()
+      .forEach((track) => (track.enabled = !nextMuted));
+    setCallMuted(nextMuted);
+  };
+
+  const toggleCallCamera = () => {
+    const nextOff = !callCameraOff;
+    callStreamRef.current
+      ?.getVideoTracks()
+      .forEach((track) => (track.enabled = !nextOff));
+    setCallCameraOff(nextOff);
+  };
+
+  const resetCallState = useCallback(() => {
+    callPeerRef.current?.close();
+    callPeerRef.current = null;
+    callRemoteStreamRef.current?.getTracks().forEach((track) => track.stop());
+    callRemoteStreamRef.current = null;
+    callStreamRef.current?.getTracks().forEach((track) => track.stop());
+    callStreamRef.current = null;
+    if (callVideoRef.current) callVideoRef.current.srcObject = null;
+    if (callRemoteVideoRef.current) callRemoteVideoRef.current.srcObject = null;
+    if (callRemoteAudioRef.current) callRemoteAudioRef.current.srcObject = null;
+    callSessionRef.current = null;
+    callParticipantsRef.current = [];
+    callCursorRef.current = "";
+    callOfferSentRef.current = false;
+    callPendingIceRef.current = [];
+    callEndingRef.current = false;
+    setCallSession(null);
+    setCallParticipants([]);
+    setCallConnected(false);
+    setCallSeconds(0);
+    setCallMode(null);
+  }, []);
+
+  const applyCallBundle = useCallback((bundle: ApiCallBundle) => {
+    callSessionRef.current = bundle.call;
+    callParticipantsRef.current = bundle.participants;
+    callCursorRef.current = bundle.cursor ?? "";
+    const nextIceConfig = bundle.iceConfig ?? {
+      iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+    };
+    callIceConfigRef.current = nextIceConfig;
+    setCallSession(bundle.call);
+    setCallParticipants(bundle.participants);
+    setCallMode(bundle.call.mode);
+  }, []);
+
+  const endCall = useCallback(
+    (notifyServer = true) => {
+      const activeCall = callSessionRef.current;
+      if (callEndingRef.current) return;
+      callEndingRef.current = true;
+      if (notifyServer && activeCall && dataMode === "api") {
+        void fetch(
+          `/api/calls/${encodeURIComponent(activeCall.id)}/end`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: "{}",
+            keepalive: true,
+          },
+        ).catch(() => undefined);
+      }
+      resetCallState();
+    },
+    [dataMode, resetCallState],
+  );
+  useEffect(() => {
+    endCallRef.current = () => endCall();
+    return () => {
+      endCallRef.current = () => undefined;
+    };
+  }, [endCall]);
+
+  const beginCall = async (mode: "audio" | "video") => {
+    if (featureFlags.calls === false) {
+      showToast("Звонки отключены администратором пространства");
+      return;
+    }
+    if (callMode) return;
+    if (
+      dataMode === "api" &&
+      (selected.source !== "api" ||
+        selected.members?.filter((member) => member.status !== "disabled")
+          .length !== 2)
+    ) {
+      showToast("В этом релизе защищённые звонки доступны для диалогов 1:1");
+      return;
+    }
+    setCallStatus("requesting");
+    setCallError("");
+    setCallSeconds(0);
+    setCallMuted(false);
+    setCallCameraOff(mode !== "video");
+    setCallConnected(false);
+    setCallMode(mode);
+
+    if (dataMode !== "api" || selected.source !== "api") return;
+    try {
+      const response = await fetch(
+        `/api/conversations/${encodeURIComponent(selected.id)}/calls`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            mode,
+            clientNonce: crypto.randomUUID(),
+          }),
+        },
+      );
+      const payload = (await response.json().catch(() => ({}))) as
+        | ApiCallBundle
+        | { error?: { message?: string } };
+      if (!response.ok || !("call" in payload)) {
+        throw new Error(
+          "error" in payload && payload.error?.message
+            ? payload.error.message
+            : `Call API returned ${response.status}`,
+        );
+      }
+      let bundle = payload;
+      const viewerParticipant = bundle.participants.find(
+        (participant) => participant.userId === apiViewerId,
+      );
+      if (
+        bundle.call.createdBy !== apiViewerId &&
+        viewerParticipant?.state === "invited"
+      ) {
+        const joinResponse = await fetch(
+          `/api/calls/${encodeURIComponent(bundle.call.id)}/join`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: "{}",
+          },
+        );
+        const joinPayload = (await joinResponse.json().catch(() => ({}))) as
+          | ApiCallBundle
+          | { error?: { message?: string } };
+        if (!joinResponse.ok || !("call" in joinPayload)) {
+          throw new Error(
+            "error" in joinPayload && joinPayload.error?.message
+              ? joinPayload.error.message
+              : "Не удалось присоединиться к звонку",
+          );
+        }
+        bundle = joinPayload;
+      }
+      applyCallBundle(bundle);
+      setIncomingCall(null);
+    } catch (error) {
+      setCallStatus("error");
+      setCallError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось запустить защищённый звонок.",
+      );
+    }
+  };
+
+  const acceptIncomingCall = async (bundle: ApiCallBundle) => {
+    if (callMode) return;
+    setSelectedId(bundle.call.conversationId);
+    setMobileView("chat");
+    setCallStatus("requesting");
+    setCallError("");
+    setCallSeconds(0);
+    setCallMuted(false);
+    setCallCameraOff(bundle.call.mode !== "video");
+    setCallConnected(false);
+    setCallMode(bundle.call.mode);
+    try {
+      const response = await fetch(
+        `/api/calls/${encodeURIComponent(bundle.call.id)}/join`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: "{}",
+        },
+      );
+      const payload = (await response.json().catch(() => ({}))) as
+        | ApiCallBundle
+        | { error?: { message?: string } };
+      if (!response.ok || !("call" in payload)) {
+        throw new Error(
+          "error" in payload && payload.error?.message
+            ? payload.error.message
+            : "Не удалось принять звонок",
+        );
+      }
+      applyCallBundle(payload);
+      setIncomingCall(null);
+    } catch (error) {
+      setCallStatus("error");
+      setCallError(
+        error instanceof Error ? error.message : "Не удалось принять звонок.",
+      );
+    }
+  };
+
+  const declineIncomingCall = async (bundle: ApiCallBundle) => {
+    setIncomingCall(null);
+    await fetch(`/api/calls/${encodeURIComponent(bundle.call.id)}/end`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+      },
+      body: "{}",
+    }).catch(() => undefined);
+  };
+
+  const postCallSignal = useCallback(
+    async (
+      type: "offer" | "answer" | "ice",
+      payload: Record<string, unknown>,
+      toUserId: string,
+    ) => {
+      const activeCall = callSessionRef.current;
+      if (!activeCall) return;
+      const response = await fetch(
+        `/api/calls/${encodeURIComponent(activeCall.id)}/signals`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ type, payload, toUserId }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(`Signal API returned ${response.status}`);
+      }
+    },
+    [],
+  );
+
+  const ensurePeerConnection = useCallback((): RTCPeerConnection | null => {
+    if (callPeerRef.current) return callPeerRef.current;
+    const localStream = callStreamRef.current;
+    const activeCall = callSessionRef.current;
+    const remoteParticipant = callParticipantsRef.current.find(
+      (participant) => participant.userId !== apiViewerId,
+    );
+    if (!localStream || !activeCall || !remoteParticipant) return null;
+
+    const peer = new RTCPeerConnection(callIceConfigRef.current);
+    localStream.getTracks().forEach((track) => peer.addTrack(track, localStream));
+    peer.onicecandidate = (event) => {
+      if (!event.candidate) return;
+      const candidate = event.candidate.toJSON();
+      void postCallSignal(
+        "ice",
+        {
+          candidate: candidate.candidate ?? "",
+          sdpMid: candidate.sdpMid ?? null,
+          sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+          usernameFragment: candidate.usernameFragment ?? null,
+        },
+        remoteParticipant.userId,
+      ).catch(() => setCallError("Не удалось передать ICE-кандидат."));
+    };
+    peer.ontrack = (event) => {
+      const stream =
+        event.streams[0] ??
+        callRemoteStreamRef.current ??
+        new MediaStream();
+      if (!event.streams[0]) stream.addTrack(event.track);
+      callRemoteStreamRef.current = stream;
+      if (activeCall.mode === "video" && callRemoteVideoRef.current) {
+        callRemoteVideoRef.current.srcObject = stream;
+        void callRemoteVideoRef.current.play().catch(() => undefined);
+      }
+      if (activeCall.mode === "audio" && callRemoteAudioRef.current) {
+        callRemoteAudioRef.current.srcObject = stream;
+        void callRemoteAudioRef.current.play().catch(() => undefined);
+      }
+    };
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === "connected") {
+        setCallConnected(true);
+        setCallError("");
+      } else if (
+        peer.connectionState === "failed" ||
+        peer.connectionState === "closed"
+      ) {
+        setCallConnected(false);
+        if (peer.connectionState === "failed") {
+          setCallStatus("error");
+          setCallError(
+            "P2P-соединение не установлено. Для этой сети может потребоваться TURN.",
+          );
+        }
+      } else if (peer.connectionState === "disconnected") {
+        setCallConnected(false);
+      }
+    };
+    callPeerRef.current = peer;
+    return peer;
+  }, [apiViewerId, postCallSignal]);
+
+  useEffect(() => {
+    if (
+      dataMode !== "api" ||
+      !apiViewerId ||
+      callMode ||
+      featureFlags.calls === false
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let busy = false;
+    const refreshIncoming = async () => {
+      if (busy || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const response = await fetch("/api/calls/active", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { accept: "application/json" },
+        });
+        if (!response.ok) return;
+        const payload = (await response.json()) as {
+          calls?: ApiCallBundle[];
+        };
+        const nextIncoming =
+          payload.calls?.find(
+            (bundle) =>
+              bundle.call.createdBy !== apiViewerId &&
+              bundle.call.status === "ringing" &&
+              bundle.participants.some(
+                (participant) =>
+                  participant.userId === apiViewerId &&
+                  participant.state === "invited",
+              ),
+          ) ?? null;
+        if (!cancelled) setIncomingCall(nextIncoming);
+      } finally {
+        busy = false;
+      }
+    };
+    void refreshIncoming();
+    const timer = window.setInterval(refreshIncoming, 3_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [apiViewerId, callMode, dataMode, featureFlags.calls]);
+
+  useEffect(() => {
+    if (
+      callStatus !== "ready" ||
+      !callSession ||
+      !apiViewerId ||
+      dataMode !== "api"
+    ) {
+      return;
+    }
+    const remoteParticipant = callParticipants.find(
+      (participant) => participant.userId !== apiViewerId,
+    );
+    if (
+      callSession.createdBy !== apiViewerId ||
+      remoteParticipant?.state !== "joined" ||
+      callOfferSentRef.current
+    ) {
+      return;
+    }
+    callOfferSentRef.current = true;
+    void (async () => {
+      const peer = ensurePeerConnection();
+      if (!peer || !remoteParticipant) return;
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      await postCallSignal(
+        "offer",
+        { sdp: offer.sdp ?? "" },
+        remoteParticipant.userId,
+      );
+    })().catch(() => {
+      callOfferSentRef.current = false;
+      setCallStatus("error");
+      setCallError("Не удалось согласовать параметры WebRTC-звонка.");
+    });
+  }, [
+    apiViewerId,
+    callParticipants,
+    callSession,
+    callStatus,
+    dataMode,
+    ensurePeerConnection,
+    postCallSignal,
+  ]);
+
+  useEffect(() => {
+    if (
+      callStatus !== "ready" ||
+      !callSession ||
+      !apiViewerId ||
+      dataMode !== "api"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let busy = false;
+    const processEvents = async () => {
+      if (busy || cancelled) return;
+      busy = true;
+      try {
+        const cursor = callCursorRef.current;
+        const response = await fetch(
+          `/api/calls/${encodeURIComponent(callSession.id)}/events?limit=50${
+            cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""
+          }`,
+          {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { accept: "application/json" },
+          },
+        );
+        if (!response.ok) {
+          if (response.status === 410 || response.status === 404) {
+            endCall(false);
+          }
+          return;
+        }
+        const payload = (await response.json()) as {
+          events: ApiCallEvent[];
+          cursor: string | null;
+        };
+        for (const event of payload.events) {
+          if (event.type === "participant.joined") {
+            const joinedUserId =
+              typeof event.payload.userId === "string"
+                ? event.payload.userId
+                : event.fromUserId;
+            if (joinedUserId) {
+              const participants = callParticipantsRef.current.map(
+                (participant) =>
+                  participant.userId === joinedUserId
+                    ? {
+                        ...participant,
+                        state: "joined" as const,
+                        joinedAt: event.createdAt,
+                      }
+                    : participant,
+              );
+              callParticipantsRef.current = participants;
+              setCallParticipants(participants);
+            }
+            continue;
+          }
+          if (event.type === "call.ended") {
+            showToast("Звонок завершён другим участником");
+            endCall(false);
+            return;
+          }
+          if (
+            event.fromUserId === apiViewerId ||
+            !event.type.startsWith("signal.")
+          ) {
+            continue;
+          }
+          const peer = ensurePeerConnection();
+          if (!peer || !event.fromUserId) continue;
+          if (event.type === "signal.offer") {
+            const sdp =
+              typeof event.payload.sdp === "string" ? event.payload.sdp : "";
+            if (!sdp) continue;
+            await peer.setRemoteDescription({ type: "offer", sdp });
+            for (const candidate of callPendingIceRef.current.splice(0)) {
+              await peer.addIceCandidate(candidate);
+            }
+            const answer = await peer.createAnswer();
+            await peer.setLocalDescription(answer);
+            await postCallSignal(
+              "answer",
+              { sdp: answer.sdp ?? "" },
+              event.fromUserId,
+            );
+          } else if (event.type === "signal.answer") {
+            const sdp =
+              typeof event.payload.sdp === "string" ? event.payload.sdp : "";
+            if (!sdp) continue;
+            await peer.setRemoteDescription({ type: "answer", sdp });
+            for (const candidate of callPendingIceRef.current.splice(0)) {
+              await peer.addIceCandidate(candidate);
+            }
+          } else if (event.type === "signal.ice") {
+            const candidate = event.payload as RTCIceCandidateInit;
+            if (peer.remoteDescription) {
+              await peer.addIceCandidate(candidate);
+            } else {
+              callPendingIceRef.current.push(candidate);
+            }
+          }
+        }
+        if (payload.cursor) {
+          callCursorRef.current = payload.cursor;
+        }
+      } catch {
+        if (!cancelled) {
+          setCallError("Связь с signaling-контуром временно нестабильна.");
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    void processEvents();
+    const timer = window.setInterval(processEvents, 800);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    apiViewerId,
+    callSession,
+    callStatus,
+    dataMode,
+    endCall,
+    ensurePeerConnection,
+    postCallSignal,
+  ]);
 
   const loadConversationMessagePage = useCallback(
     async (
@@ -966,48 +3023,174 @@ export function DChatShell({
 
   const createConversation = async (event: FormEvent) => {
     event.preventDefault();
-    const title = newChatTitle.trim();
+    if (
+      newChatContour === "external" &&
+      featureFlags.external_guests === false
+    ) {
+      setNewChatSearchError(
+        "Клиентский контур отключён администратором пространства.",
+      );
+      return;
+    }
+    const fallbackTitle =
+      selectedNewChatUsers.length === 1
+        ? selectedNewChatUsers[0]!.displayName
+        : inviteEmails.length === 1
+          ? inviteEmails[0]!.split("@")[0]!
+          : "";
+    const title = newChatTitle.trim() || fallbackTitle;
     if (!title || creatingChat) return;
     setCreatingChat(true);
 
     try {
       if (dataMode === "api") {
-        const response = await fetch("/api/conversations", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            title,
-            kind: newChatContour === "external" ? "customer" : "group",
-            securityLevel:
-              newChatContour === "external" ? "confidential" : "standard",
-            clientNonce: crypto.randomUUID(),
-          }),
-        });
-        if (!response.ok) {
-          throw new Error(`Conversation API returned ${response.status}`);
+        const selectedCustomers = selectedNewChatUsers.filter(
+          (user) =>
+            user.accountType === "customer" || user.role === "customer",
+        );
+        if (
+          newChatContour === "internal" &&
+          selectedCustomers.length > 0
+        ) {
+          setNewChatSearchError(
+            "Клиентов можно добавлять только в изолированный клиентский контур.",
+          );
+          return;
         }
-        const payload = (await response.json()) as {
-          conversation: ApiConversation;
-        };
-        const conversation = mapApiConversation(payload.conversation);
-        setConversationItems((current) => [conversation, ...current]);
-        setMessagesByChat((current) => ({
-          ...current,
-          [conversation.id]: [],
-        }));
-        setSelectedId(conversation.id);
-        setLoadedMessageChatIds((current) => [...current, conversation.id]);
-        setMessageCursorsByChat((current) => ({
-          ...current,
-          [conversation.id]: null,
-        }));
-        setMobileView("chat");
-        showToast("Защищённый чат создан и записан в аудит");
+        if (
+          newChatContour === "external" &&
+          selectedNewChatUsers.length > 0 &&
+          selectedCustomers.length === 0
+        ) {
+          setNewChatSearchError(
+            "Для клиентского чата выберите существующего клиента. Чтобы только пригласить нового, уберите выбранных сотрудников.",
+          );
+          return;
+        }
+
+        let conversation: Conversation | null = null;
+        const canCreateConversation =
+          selectedNewChatUsers.length > 0 &&
+          (newChatContour === "internal" || selectedCustomers.length > 0);
+        if (canCreateConversation) {
+          const kind =
+            newChatContour === "external"
+              ? "customer"
+              : selectedNewChatUsers.length === 1
+                ? "direct"
+                : "group";
+          const response = await fetch("/api/conversations", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              title,
+              kind,
+              securityLevel:
+                newChatContour === "external" ? "confidential" : "standard",
+              memberIds: selectedNewChatUsers.map((user) => user.id),
+              clientNonce: crypto.randomUUID(),
+            }),
+          });
+          if (!response.ok) {
+            throw new Error(`Conversation API returned ${response.status}`);
+          }
+          const payload = (await response.json()) as {
+            conversation: ApiConversation;
+          };
+          conversation = mapApiConversation(payload.conversation);
+          setConversationItems((current) => [
+            conversation!,
+            ...current.filter((item) => item.id !== conversation!.id),
+          ]);
+          setMessagesByChat((current) => ({
+            ...current,
+            [conversation!.id]: current[conversation!.id] ?? [],
+          }));
+          setSelectedId(conversation.id);
+          setLoadedMessageChatIds((current) =>
+            current.includes(conversation!.id)
+              ? current
+              : [...current, conversation!.id],
+          );
+          setMessageCursorsByChat((current) => ({
+            ...current,
+            [conversation!.id]: null,
+          }));
+          setMobileView("chat");
+        }
+
+        const inviteResults = await Promise.allSettled(
+          inviteEmails.map(async (email) => {
+            const inviteResponse = await fetch("/api/invitations", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({
+                  email,
+                  ...(conversation ? { conversationId: conversation.id } : {}),
+                  memberRole:
+                    newChatContour === "external" ? "guest" : "member",
+                  accountType:
+                    newChatContour === "external" ? "customer" : "internal",
+                  expiresInHours: 72,
+                  clientNonce: crypto.randomUUID(),
+                }),
+              });
+            if (!inviteResponse.ok) {
+              throw new Error(
+                `Invitation API returned ${inviteResponse.status}`,
+              );
+            }
+            const payload = (await inviteResponse.json()) as {
+              invitation?: { inviteUrl?: string };
+              inviteUrl?: string;
+            };
+            const inviteUrl =
+              payload.inviteUrl ?? payload.invitation?.inviteUrl;
+            if (!inviteUrl) {
+              throw new Error("Invitation API did not return a one-time URL");
+            }
+            return { email, inviteUrl } satisfies CreatedInvitation;
+          }),
+        );
+        const invitationLinks = inviteResults.flatMap((result) =>
+          result.status === "fulfilled" ? [result.value] : [],
+        );
+        const failedInvitations = inviteResults.filter(
+            (result) => result.status === "rejected",
+        ).length;
+        if (!conversation && invitationLinks.length === 0) {
+          throw new Error("No conversation or invitation was created");
+        }
+        setCreatedInvitations(invitationLinks);
+        showToast(
+          failedInvitations > 0
+            ? `${failedInvitations} приглаш. не созданы — остальные ссылки готовы`
+            : invitationLinks.length > 0
+              ? conversation
+                ? "Чат создан — передайте одноразовые ссылки приглашённым"
+                : "Одноразовые ссылки готовы; чат создайте после входа гостей"
+              : "Защищённый чат создан и записан в аудит",
+        );
       } else {
+        if (selectedNewChatUsers.length === 0) {
+          setCreatedInvitations(
+            inviteEmails.map((email) => ({
+              email,
+              inviteUrl: `${window.location.origin}/invite#demo=${encodeURIComponent(
+                email,
+              )}`,
+            })),
+          );
+          showToast("Демо-ссылки подготовлены для показа workflow");
+        } else {
         const conversationId = `demo-${crypto.randomUUID()}`;
         const conversation: Conversation = {
           id: conversationId,
@@ -1018,12 +3201,22 @@ export function DChatShell({
           time: "сейчас",
           unread: 0,
           contour: newChatContour,
-          kind: "group",
+          kind:
+            newChatContour === "internal" &&
+            selectedNewChatUsers.length === 1
+              ? "direct"
+              : "group",
           source: "demo",
           verified: newChatContour === "external",
           canPost: true,
           securityLevel:
             newChatContour === "external" ? "confidential" : "standard",
+          members: selectedNewChatUsers.map((user) => ({
+            ...user,
+            conversationRole:
+              newChatContour === "external" ? "guest" : "member",
+            canPost: true,
+          })),
         };
         setConversationItems((current) => [conversation, ...current]);
         setMessagesByChat((current) => ({
@@ -1045,11 +3238,22 @@ export function DChatShell({
         }));
         setSelectedId(conversationId);
         setMobileView("chat");
-        showToast("Демо-чат создан");
+        showToast(
+          inviteEmails.length > 0
+            ? "Демо-чат создан, ссылки приглашений подготовлены"
+            : "Демо-чат создан",
+        );
+        }
       }
 
       setNewChatOpen(false);
       setNewChatTitle("");
+      setNewChatUserQuery("");
+      setUserSearchResults([]);
+      setSelectedNewChatUsers([]);
+      setInviteEmail("");
+      setInviteEmails([]);
+      setNewChatSearchError(null);
     } catch {
       showToast("Не удалось создать чат");
     } finally {
@@ -1088,6 +3292,7 @@ export function DChatShell({
     event?.preventDefault();
     const text = (overrideText ?? draft).trim();
     if (!text) return;
+    const sticker = parseSticker(text);
 
     const clientNonce = crypto.randomUUID();
     const localId = `local-${clientNonce}`;
@@ -1103,13 +3308,21 @@ export function DChatShell({
         .join("")
         .toLocaleUpperCase("ru"),
       color: "blue",
-      text,
+      text: sticker?.label ?? text,
+      sticker,
       time: new Intl.DateTimeFormat("ru", {
         hour: "2-digit",
         minute: "2-digit",
       }).format(new Date()),
       own: true,
       status: persistsToApi ? "pending" : "read",
+      replyTo: replyingTo
+        ? {
+            id: replyingTo.id,
+            author: replyingTo.author,
+            text: replyingTo.text,
+          }
+        : undefined,
     };
 
     setMessagesByChat((current) => ({
@@ -1121,7 +3334,7 @@ export function DChatShell({
         conversation.id === conversationId
           ? {
               ...conversation,
-              preview: text,
+              preview: sticker ? `Стикер · ${sticker.label}` : text,
               time: newMessage.time,
               unread: 0,
             }
@@ -1140,10 +3353,15 @@ export function DChatShell({
         : updated;
     });
     setDraft("");
-    setVoiceRecording(false);
+    const replyToMessage = replyingTo;
+    setReplyingTo(null);
 
     if (!persistsToApi) {
-      showToast("Сообщение добавлено в демонстрационный диалог");
+      showToast(
+        sticker
+          ? "Стикер добавлен в демонстрационный диалог"
+          : "Сообщение добавлено в демонстрационный диалог",
+      );
       return;
     }
     if (!online) {
@@ -1162,7 +3380,14 @@ export function DChatShell({
         accept: "application/json",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ text, clientNonce }),
+      body: JSON.stringify({
+        text,
+        clientNonce,
+        replyToId:
+          replyToMessage && !replyToMessage.id.startsWith("local-")
+            ? replyToMessage.id
+            : undefined,
+      }),
     })
       .then(async (response) => {
         if (!response.ok) {
@@ -1170,13 +3395,17 @@ export function DChatShell({
         }
         const payload = (await response.json()) as {
           message: ApiMessage;
-          outboxEventId: string;
+          outboxEventId: string | null;
         };
         updateLocalMessage(conversationId, localId, () => ({
           ...mapApiMessage(payload.message, payload.message.sender.id),
           own: true,
         }));
-        showToast("Сообщение сохранено и поставлено в CRM outbox");
+        showToast(
+          payload.outboxEventId
+            ? "Сообщение сохранено и поставлено в CRM outbox"
+            : "Сообщение сохранено в защищённой истории",
+        );
       })
       .catch(() => {
         updateLocalMessage(conversationId, localId, (message) => ({
@@ -1185,6 +3414,21 @@ export function DChatShell({
         }));
         showToast("Не удалось отправить — повторите после проверки соединения");
       });
+  };
+
+  const sendSticker = (sticker: DChatSticker) => {
+    if (selected.canPost === false) {
+      showToast("Отправка сообщений в этом чате отключена");
+      return;
+    }
+    setRecentStickerIds((current) => [
+      sticker.id,
+      ...current.filter((id) => id !== sticker.id),
+    ].slice(0, 12));
+    setStickerCategory("recent");
+    setComposerPickerOpen(false);
+    setPickerQuery("");
+    sendMessage(undefined, serializeSticker(sticker));
   };
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1202,10 +3446,12 @@ export function DChatShell({
       <section
         className={`messenger-shell view-${mobileView} ${
           detailsOpen ? "details-open" : ""
+        } ${leftPanelOpen ? "" : "sidebar-closed"} ${
+          detailsOpen ? "" : "context-closed"
         }`}
         aria-label="Корпоративный мессенджер D_Chat"
       >
-        <aside className="sidebar">
+        <aside className="sidebar" id="conversation-panel">
           <header className="brand-row">
             <div className="brand-lockup">
               <span className="brand-mark" aria-hidden="true">
@@ -1344,27 +3590,101 @@ export function DChatShell({
                     : "Защищённое соединение · preview"
                   : "Автономный режим"}
             </span>
-            <button
-              type="button"
-              aria-label="Открыть меню профиля"
-              onClick={() => showToast(currentUser.email)}
-            >
-              <Avatar
-                initials={currentUser.name
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((part) => part[0])
-                  .join("")}
-                color="blue"
-                size="small"
-                online
-              />
-            </button>
+            <div className="profile-menu-anchor" ref={profileMenuRef}>
+              {profileMenuOpen && (
+                <section
+                  id="profile-menu"
+                  className="profile-popover"
+                  role="dialog"
+                  aria-label="Профиль пользователя"
+                >
+                  <header>
+                    <Avatar
+                      initials={initialsFor(currentUser.name)}
+                      color="blue"
+                      size="medium"
+                      online={online}
+                    />
+                    <span>
+                      <strong>{currentUser.name}</strong>
+                      <small>{currentUser.email}</small>
+                    </span>
+                  </header>
+                   <div className="profile-auth-method">
+                    <ShieldCheck size={15} />
+                    <span>
+                      <small>Способ входа</small>
+                      <strong>{authMethodLabel}</strong>
+                     </span>
+                   </div>
+                  {viewerIsAdmin && (
+                    <a
+                      className="profile-admin"
+                      href="/admin"
+                      onClick={() => setProfileMenuOpen(false)}
+                    >
+                      <Settings2 size={16} />
+                      Админ-панель
+                      <ChevronRight size={15} />
+                    </a>
+                  )}
+                   <button
+                    type="button"
+                    className="profile-signout"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      if (onRequestSignOut) {
+                        onRequestSignOut();
+                      } else {
+                        showToast("Выход управляется защищённой сессией Sites");
+                      }
+                    }}
+                  >
+                    <ArrowLeft size={16} />
+                    Выйти
+                  </button>
+                </section>
+              )}
+              <button
+                type="button"
+                aria-label={
+                  profileMenuOpen ? "Закрыть меню профиля" : "Открыть меню профиля"
+                }
+                aria-controls="profile-menu"
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="dialog"
+                onClick={() => setProfileMenuOpen((value) => !value)}
+              >
+                <Avatar
+                  initials={initialsFor(currentUser.name)}
+                  color="blue"
+                  size="small"
+                  online
+                />
+              </button>
+            </div>
           </footer>
         </aside>
 
         <section className="chat-stage">
           <header className="chat-header">
+            <IconButton
+              label={
+                leftPanelOpen
+                  ? "Скрыть список чатов (Ctrl+Shift+B)"
+                  : "Показать список чатов (Ctrl+Shift+B)"
+              }
+              className="desktop-panel-toggle"
+              onClick={() => setLeftPanelOpen((value) => !value)}
+              ariaControls="conversation-panel"
+              ariaExpanded={leftPanelOpen}
+            >
+              {leftPanelOpen ? (
+                <PanelLeftClose size={19} />
+              ) : (
+                <PanelLeftOpen size={19} />
+              )}
+            </IconButton>
             <IconButton
               label="Назад к чатам"
               className="mobile-back"
@@ -1408,24 +3728,28 @@ export function DChatShell({
             <div className="header-actions">
               <IconButton
                 label="Начать видеозвонок"
-                onClick={() => {
-                  setCallMode("video");
-                  setCallCameraOff(false);
-                  setCallMuted(false);
-                }}
+                disabled={featureFlags.calls === false}
+                onClick={() => beginCall("video")}
               >
                 <Video size={18} />
               </IconButton>
               <IconButton
                 label="Начать аудиозвонок"
-                onClick={() => {
-                  setCallMode("audio");
-                  setCallCameraOff(true);
-                  setCallMuted(false);
-                }}
+                disabled={featureFlags.calls === false}
+                onClick={() => beginCall("audio")}
               >
                 <Phone size={18} />
               </IconButton>
+              <button
+                type="button"
+                className="mobile-call-launch"
+                aria-label="Начать аудио- или видеозвонок"
+                title="Начать аудио- или видеозвонок"
+                disabled={featureFlags.calls === false}
+                onClick={() => beginCall("video")}
+              >
+                <Video size={18} />
+              </button>
               <IconButton
                 label="Поиск в переписке"
                 active={messageSearchOpen}
@@ -1437,9 +3761,15 @@ export function DChatShell({
                 <Search size={18} />
               </IconButton>
               <IconButton
-                label="Информация о чате"
+                label={
+                  detailsOpen
+                    ? "Скрыть информацию о чате (Ctrl+Shift+I)"
+                    : "Показать информацию о чате (Ctrl+Shift+I)"
+                }
                 active={detailsOpen}
                 onClick={() => setDetailsOpen((value) => !value)}
+                ariaControls="conversation-context-panel"
+                ariaExpanded={detailsOpen}
               >
                 <Info size={18} />
               </IconButton>
@@ -1563,6 +3893,19 @@ export function DChatShell({
                   <article
                     key={message.id}
                     className={`message-row ${message.own ? "own" : ""}`}
+                    data-message-id={message.id}
+                    tabIndex={0}
+                    aria-label={`Сообщение от ${message.author}. Откройте контекстное меню клавишами Shift+F10.`}
+                    onContextMenu={(event) =>
+                      handleMessageContextMenu(event, message)
+                    }
+                    onKeyDown={(event) => handleMessageKeyDown(event, message)}
+                    onPointerDown={(event) =>
+                      startMessageLongPress(event, message)
+                    }
+                    onPointerMove={moveMessageLongPress}
+                    onPointerUp={clearLongPress}
+                    onPointerCancel={clearLongPress}
                   >
                     {!message.own && (
                       <Avatar
@@ -1572,13 +3915,104 @@ export function DChatShell({
                       />
                     )}
                     <div className="message-cluster">
-                      <div className="message-bubble">
+                      <div
+                        className={`message-bubble ${
+                          message.sticker ? "is-sticker" : ""
+                        }`}
+                      >
                         {!message.own && (
                           <strong className={`author author-${message.color}`}>
                             {message.author}
                           </strong>
                         )}
-                        <p>{message.text}</p>
+                        {message.forwardedFrom && (
+                          <span className="forwarded-label">
+                            <Forward size={12} />
+                            Переслано
+                            {message.forwardedFrom.author
+                              ? ` от ${message.forwardedFrom.author}`
+                              : ""}
+                          </span>
+                        )}
+                        {message.replyTo && (
+                          <button
+                            type="button"
+                            className="reply-quote"
+                            onClick={() => {
+                              const target = document.querySelector<HTMLElement>(
+                                `[data-message-id="${CSS.escape(
+                                  message.replyTo!.id,
+                                )}"]`,
+                              );
+                              if (target) {
+                                target.scrollIntoView({
+                                  behavior: "smooth",
+                                  block: "center",
+                                });
+                                target.classList.add("is-highlighted");
+                                window.setTimeout(
+                                  () => target.classList.remove("is-highlighted"),
+                                  1400,
+                                );
+                              } else {
+                                showToast("Исходное сообщение находится выше в истории");
+                              }
+                            }}
+                          >
+                            <strong>{message.replyTo.author}</strong>
+                            <span>{message.replyTo.text}</span>
+                          </button>
+                        )}
+                        {message.sticker ? (
+                          <div
+                            className={`sticker-message sticker-${message.sticker.tone}`}
+                            role="img"
+                            aria-label={`Стикер: ${message.sticker.label}`}
+                          >
+                            <span aria-hidden="true">
+                              {message.sticker.emoji}
+                            </span>
+                            <small>{message.sticker.label}</small>
+                          </div>
+                        ) : !message.media ? (
+                          <p>{message.text}</p>
+                        ) : null}
+
+                        {message.media?.kind === "voice" && (
+                          <div className="voice-message">
+                            <span className="voice-orb" aria-hidden="true">
+                              <Mic size={17} />
+                            </span>
+                            <audio
+                              controls
+                              preload="metadata"
+                              src={message.media.url}
+                              aria-label={`Голосовое сообщение от ${message.author}`}
+                            />
+                            <small>
+                              {formatDuration(
+                                (message.media.durationMs ?? 0) / 1000,
+                              )}
+                            </small>
+                          </div>
+                        )}
+
+                        {message.media?.kind === "video" && (
+                          <div className="video-message">
+                            <video
+                              controls
+                              playsInline
+                              preload="metadata"
+                              src={message.media.url}
+                              aria-label={`Видеосообщение от ${message.author}`}
+                            />
+                            <span>
+                              {formatDuration(
+                                (message.media.durationMs ?? 0) / 1000,
+                              )}
+                            </span>
+                          </div>
+                        )}
 
                         {message.attachment && (
                           <button
@@ -1706,7 +4140,11 @@ export function DChatShell({
             </div>
           </div>
 
-          <form className="composer-wrap" onSubmit={sendMessage}>
+          <form
+            ref={composerPickerRef}
+            className="composer-wrap"
+            onSubmit={sendMessage}
+          >
             <input
               ref={fileInputRef}
               className="visually-hidden"
@@ -1721,6 +4159,385 @@ export function DChatShell({
                 event.target.value = "";
               }}
             />
+            {replyingTo && (
+              <div className="composer-reply">
+                <span className="composer-reply-icon">
+                  <Reply size={17} />
+                </span>
+                <span>
+                  <strong>Ответ {replyingTo.author}</strong>
+                  <small>{replyingTo.text}</small>
+                </span>
+                <IconButton
+                  label="Отменить ответ"
+                  onClick={() => setReplyingTo(null)}
+                >
+                  <X size={17} />
+                </IconButton>
+              </div>
+            )}
+            {(recordingRequestKind || recordingKind || pendingMedia || mediaError) && (
+              <section
+                className={`media-recorder ${
+                  recordingRequestKind === "video" ||
+                  recordingKind === "video" ||
+                  pendingMedia?.kind === "video"
+                    ? "is-video"
+                    : "is-voice"
+                }`}
+                aria-live="polite"
+              >
+                {recordingRequestKind && !recordingKind && (
+                  <div className="recorder-copy">
+                    <strong>
+                      {recordingRequestKind === "video"
+                        ? "Подключаем камеру и микрофон"
+                        : "Подключаем микрофон"}
+                    </strong>
+                    <span>Подтвердите разрешение браузера</span>
+                  </div>
+                )}
+                {recordingKind === "video" && (
+                  <div className="recorder-video-live">
+                    <video
+                      ref={recorderVideoRef}
+                      muted
+                      autoPlay
+                      playsInline
+                      aria-label="Предпросмотр записываемого видеосообщения"
+                    />
+                    <span>REC</span>
+                  </div>
+                )}
+                {recordingKind === "voice" && (
+                  <div className="voice-wave" aria-hidden="true">
+                    {Array.from({ length: 18 }).map((_, index) => (
+                      <i key={index} style={{ animationDelay: `${index * 42}ms` }} />
+                    ))}
+                  </div>
+                )}
+                {recordingKind && (
+                  <div className="recorder-copy">
+                    <strong>
+                      {recordingKind === "video"
+                        ? "Записываем видеосообщение"
+                        : "Записываем голос"}
+                    </strong>
+                    <span>
+                      {formatDuration(recordingSeconds)}
+                      {recordingKind === "video" ? " / 01:00" : " / 03:00"}
+                    </span>
+                  </div>
+                )}
+                {pendingMedia?.kind === "voice" && (
+                  <div className="pending-voice">
+                    <span className="voice-orb">
+                      <Mic size={18} />
+                    </span>
+                    <audio
+                      controls
+                      preload="metadata"
+                      src={pendingMedia.url}
+                      aria-label="Предпросмотр голосового сообщения"
+                    />
+                    <small>
+                      {formatDuration(pendingMedia.durationMs / 1000)}
+                    </small>
+                  </div>
+                )}
+                {pendingMedia?.kind === "video" && (
+                  <div className="pending-video">
+                    <video
+                      controls
+                      playsInline
+                      preload="metadata"
+                      src={pendingMedia.url}
+                      aria-label="Предпросмотр видеосообщения"
+                    />
+                  </div>
+                )}
+                {pendingMedia && (
+                  <div className="recorder-copy">
+                    <strong>Запись готова</strong>
+                    <span>
+                      {mediaUploading
+                        ? "Защищённая загрузка…"
+                        : "Просмотрите перед отправкой"}
+                    </span>
+                  </div>
+                )}
+                {mediaError && (
+                  <div className="media-error">
+                    <strong>Нужен доступ к устройству</strong>
+                    <span>{mediaError}</span>
+                  </div>
+                )}
+                <div className="recorder-actions">
+                  {recordingRequestKind && !recordingKind ? (
+                    <button
+                      type="button"
+                      className="recorder-cancel"
+                      onClick={cancelMediaRecording}
+                    >
+                      <X size={17} />
+                      Отменить запрос
+                    </button>
+                  ) : recordingKind ? (
+                    <>
+                      <button
+                        type="button"
+                        className="recorder-cancel"
+                        onClick={cancelMediaRecording}
+                      >
+                        <Trash2 size={17} />
+                        Отменить
+                      </button>
+                      <button
+                        type="button"
+                        className="recorder-stop"
+                        onClick={stopMediaRecording}
+                      >
+                        <span />
+                        Готово
+                      </button>
+                    </>
+                  ) : pendingMedia ? (
+                    <>
+                      <button
+                        type="button"
+                        className="recorder-cancel"
+                        disabled={mediaUploading}
+                        onClick={() => setPendingMedia(null)}
+                      >
+                        <Trash2 size={17} />
+                        Удалить
+                      </button>
+                      <button
+                        type="button"
+                        className="recorder-send"
+                        disabled={mediaUploading}
+                        onClick={() => void uploadPendingMedia()}
+                      >
+                        <Send size={17} />
+                        {mediaUploading ? "Загрузка…" : "Отправить"}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="recorder-cancel"
+                      onClick={() => setMediaError("")}
+                    >
+                      <X size={17} />
+                      Закрыть
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
+            {composerPickerOpen && (
+              <section
+                id="composer-sticker-picker"
+                className="composer-picker"
+                role="dialog"
+                aria-label="Эмодзи и стикеры"
+              >
+                <header className="picker-header">
+                  <div role="tablist" aria-label="Тип контента">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={composerPickerTab === "emoji"}
+                      className={
+                        composerPickerTab === "emoji" ? "is-active" : ""
+                      }
+                      onClick={() => {
+                        setComposerPickerTab("emoji");
+                        setPickerQuery("");
+                      }}
+                    >
+                      <Smile size={17} />
+                      Эмодзи
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={composerPickerTab === "stickers"}
+                      className={
+                        composerPickerTab === "stickers" ? "is-active" : ""
+                      }
+                      onClick={() => {
+                        setComposerPickerTab("stickers");
+                        setPickerQuery("");
+                      }}
+                    >
+                      <Sticker size={17} />
+                      Стикеры
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="picker-close"
+                    onClick={() => setComposerPickerOpen(false)}
+                    aria-label="Закрыть меню эмодзи и стикеров"
+                  >
+                    <X size={17} />
+                  </button>
+                </header>
+
+                <label className="picker-search">
+                  <Search size={16} aria-hidden="true" />
+                  <input
+                    autoFocus
+                    value={pickerQuery}
+                    onChange={(event) =>
+                      setPickerQuery(event.target.value.slice(0, 80))
+                    }
+                    placeholder={
+                      composerPickerTab === "stickers"
+                        ? "Найти стикер"
+                        : "Вставьте эмодзи для поиска"
+                    }
+                    aria-label={
+                      composerPickerTab === "stickers"
+                        ? "Поиск стикеров"
+                        : "Поиск эмодзи"
+                    }
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerQuery("")}
+                      aria-label="Очистить поиск"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </label>
+
+                {composerPickerTab === "stickers" ? (
+                  <>
+                    <nav
+                      className="picker-categories"
+                      aria-label="Категории стикеров"
+                    >
+                      {stickerCategories.map((category) => (
+                        <button
+                          type="button"
+                          key={category.id}
+                          className={
+                            stickerCategory === category.id ? "is-active" : ""
+                          }
+                          onClick={() => {
+                            setStickerCategory(category.id);
+                            setPickerQuery("");
+                          }}
+                          aria-label={category.label}
+                          title={category.label}
+                        >
+                          <span aria-hidden="true">{category.icon}</span>
+                        </button>
+                      ))}
+                    </nav>
+                    <div
+                      className="sticker-grid"
+                      aria-live="polite"
+                      aria-label="Доступные стикеры"
+                    >
+                      {visibleStickers.length > 0 ? (
+                        visibleStickers.map((sticker) => (
+                          <button
+                            type="button"
+                            key={sticker.id}
+                            className={`sticker-tile sticker-${sticker.tone}`}
+                            onClick={() => sendSticker(sticker)}
+                            aria-label={`Отправить стикер «${sticker.label}»`}
+                            title={sticker.label}
+                          >
+                            <span aria-hidden="true">{sticker.emoji}</span>
+                            <small>{sticker.label}</small>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="picker-empty">
+                          <Sticker size={24} />
+                          <strong>
+                            {stickerCategory === "recent"
+                              ? "Недавних стикеров пока нет"
+                              : "Стикеры не найдены"}
+                          </strong>
+                          <span>
+                            {stickerCategory === "recent"
+                              ? "Отправленные стикеры появятся здесь"
+                              : "Попробуйте другой запрос"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <nav
+                      className="picker-categories"
+                      aria-label="Категории эмодзи"
+                    >
+                      {emojiGroups.map((group) => (
+                        <button
+                          type="button"
+                          key={group.id}
+                          className={
+                            emojiCategory === group.id ? "is-active" : ""
+                          }
+                          onClick={() => {
+                            setEmojiCategory(group.id);
+                            setPickerQuery("");
+                          }}
+                          aria-label={group.label}
+                          title={group.label}
+                        >
+                          <span aria-hidden="true">{group.icon}</span>
+                        </button>
+                      ))}
+                    </nav>
+                    <div className="emoji-grid" aria-label="Доступные эмодзи">
+                      {visibleEmoji.length > 0 ? (
+                        visibleEmoji.map((emoji, index) => (
+                          <button
+                            type="button"
+                            key={`${activeEmojiGroup.id}-${emoji}-${index}`}
+                            onClick={() =>
+                              setDraft((value) =>
+                                `${value}${
+                                  value && !value.endsWith(" ") ? " " : ""
+                                }${emoji}`,
+                              )
+                            }
+                            aria-label={`Добавить эмодзи ${emoji}`}
+                          >
+                            {emoji}
+                          </button>
+                        ))
+                      ) : (
+                        <div className="picker-empty">
+                          <Smile size={24} />
+                          <strong>Эмодзи не найден</strong>
+                          <span>Выберите категорию или очистите поиск</span>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <footer className="picker-footer">
+                  <span>
+                    {composerPickerTab === "stickers"
+                      ? "Стикер отправится сразу и сохранится в истории"
+                      : "Эмодзи добавится в поле сообщения"}
+                  </span>
+                  <kbd>Alt S</kbd>
+                </footer>
+              </section>
+            )}
             <div className="composer">
               <IconButton
                 label="Прикрепить файл"
@@ -1749,11 +4566,33 @@ export function DChatShell({
                 disabled={selected.canPost === false}
               />
               <IconButton
-                label="Добавить эмодзи"
-                onClick={() => setDraft((value) => `${value} 👍`)}
+                label="Открыть эмодзи и стикеры (Alt+S)"
+                active={composerPickerOpen}
+                onClick={() => setComposerPickerOpen((value) => !value)}
+                ariaControls="composer-sticker-picker"
+                ariaExpanded={composerPickerOpen}
               >
-                <SmilePlus size={20} />
+                <Smile size={20} />
               </IconButton>
+              {!draft.trim() && (
+                <IconButton
+                  label="Записать круглое видеосообщение"
+                  active={
+                    recordingKind === "video" ||
+                    recordingRequestKind === "video"
+                  }
+                  disabled={
+                    featureFlags.video_messages === false ||
+                    Boolean(recordingKind || recordingRequestKind)
+                  }
+                  className={
+                    featureFlags.video_messages === false ? "feature-off" : ""
+                  }
+                  onClick={() => void startMediaRecording("video")}
+                >
+                  <Video size={20} />
+                </IconButton>
+              )}
               {draft.trim() ? (
                 <button
                   type="submit"
@@ -1765,30 +4604,32 @@ export function DChatShell({
               ) : (
                 <IconButton
                   label={
-                    voiceRecording
+                    recordingKind === "voice"
                       ? "Завершить и отправить запись"
                       : "Записать голосовое сообщение"
                   }
-                  active={voiceRecording}
+                  active={recordingKind === "voice"}
+                  disabled={Boolean(
+                    featureFlags.voice_messages === false ||
+                      recordingRequestKind ||
+                      (recordingKind && recordingKind !== "voice"),
+                  )}
                   onClick={() => {
-                    if (voiceRecording) {
-                      sendMessage(undefined, "🎙 Голосовое сообщение · 0:08");
+                    if (recordingKind === "voice") {
+                      stopMediaRecording();
                     } else {
-                      setVoiceRecording(true);
-                      showToast("Запись голосового сообщения началась");
+                      void startMediaRecording("voice");
                     }
                   }}
                 >
-                  {voiceRecording ? <MicOff size={20} /> : <Mic size={20} />}
+                  {recordingKind === "voice" ? (
+                    <MicOff size={20} />
+                  ) : (
+                    <Mic size={20} />
+                  )}
                 </IconButton>
               )}
             </div>
-            {voiceRecording && (
-              <span className="recording-status">
-                <i />
-                Запись 00:08 · нажмите ещё раз для отправки
-              </span>
-            )}
             <span className="composer-note">
               <LockKeyhole size={12} />
               TLS 1.3 · данные защищены политикой D Group
@@ -1796,7 +4637,7 @@ export function DChatShell({
           </form>
         </section>
 
-        <aside className="context-panel">
+        <aside className="context-panel" id="conversation-context-panel">
           <header>
             <span>
               <small>Контекст разговора</small>
@@ -2052,8 +4893,11 @@ export function DChatShell({
                     setNewChatTitle(event.target.value.slice(0, 120))
                   }
                   placeholder="Например, Запуск мобильного приложения"
-                  required
                 />
+                <small>
+                  Для одного сотрудника создадим личный диалог и используем его
+                  имя, если название пустое.
+                </small>
               </label>
               <fieldset>
                 <legend>Контур общения</legend>
@@ -2071,6 +4915,7 @@ export function DChatShell({
                 <button
                   type="button"
                   className={newChatContour === "external" ? "selected" : ""}
+                  disabled={featureFlags.external_guests === false}
                   onClick={() => setNewChatContour("external")}
                 >
                   <BriefcaseBusiness size={20} />
@@ -2080,6 +4925,141 @@ export function DChatShell({
                   </span>
                 </button>
               </fieldset>
+              <section className="new-chat-members">
+                <div className="member-search-heading">
+                  <span>
+                    <UserPlus size={16} />
+                    <strong>Участники</strong>
+                  </span>
+                  <small>
+                    {selectedNewChatUsers.length + inviteEmails.length} выбрано
+                  </small>
+                </div>
+                {(selectedNewChatUsers.length > 0 ||
+                  inviteEmails.length > 0) && (
+                  <div className="selected-member-chips">
+                    {selectedNewChatUsers.map((user) => (
+                      <button
+                        type="button"
+                        key={user.id}
+                        onClick={() => toggleNewChatUser(user)}
+                        aria-label={`Удалить ${user.displayName}`}
+                      >
+                        <Avatar
+                          initials={initialsFor(user.displayName)}
+                          color={colorFor(user.id)}
+                          size="small"
+                        />
+                        <span>{user.displayName}</span>
+                        <X size={13} />
+                      </button>
+                    ))}
+                    {inviteEmails.map((email) => (
+                      <button
+                        type="button"
+                        key={email}
+                        onClick={() =>
+                          setInviteEmails((current) =>
+                            current.filter((value) => value !== email),
+                          )
+                        }
+                        aria-label={`Удалить приглашение ${email}`}
+                      >
+                        <Mail size={14} />
+                        <span>{email}</span>
+                        <X size={13} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <label className="directory-search">
+                  Найти сотрудника или клиента
+                  <span>
+                    <Search size={16} />
+                    <input
+                      value={newChatUserQuery}
+                      onChange={(event) => {
+                        const value = event.target.value.slice(0, 120);
+                        setNewChatUserQuery(value);
+                        if (value.trim().length < 2) {
+                          setUserSearchResults([]);
+                          setUserSearchLoading(false);
+                          setNewChatSearchError(null);
+                        }
+                      }}
+                      placeholder="Имя или корпоративный email"
+                      autoComplete="off"
+                    />
+                    {userSearchLoading && (
+                      <i className="search-spinner" aria-label="Поиск" />
+                    )}
+                  </span>
+                </label>
+                {userSearchResults.length > 0 && (
+                  <div
+                    className="directory-results"
+                    role="listbox"
+                    aria-label="Результаты поиска пользователей"
+                  >
+                    {userSearchResults.map((user) => (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected="false"
+                        key={user.id}
+                        onClick={() => toggleNewChatUser(user)}
+                      >
+                        <Avatar
+                          initials={initialsFor(user.displayName)}
+                          color={colorFor(user.id)}
+                          size="small"
+                        />
+                        <span>
+                          <strong>{user.displayName}</strong>
+                          <small>{user.email ?? user.role ?? "Участник"}</small>
+                        </span>
+                        <CirclePlus size={17} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {newChatUserQuery.trim().length >= 2 &&
+                  !userSearchLoading &&
+                  userSearchResults.length === 0 &&
+                  !newChatSearchError && (
+                    <span className="directory-empty">
+                      Пользователь не найден. Отправьте приглашение по email.
+                    </span>
+                  )}
+                <div className="invite-entry">
+                  <Mail size={16} aria-hidden="true" />
+                  <input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(event) => setInviteEmail(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addInviteEmail();
+                      }
+                    }}
+                    placeholder="guest@company.ru"
+                    aria-label="Email для приглашения"
+                  />
+                  <button
+                    type="button"
+                    onClick={addInviteEmail}
+                    disabled={!inviteEmail.trim()}
+                  >
+                    Добавить
+                  </button>
+                </div>
+                {newChatSearchError && (
+                  <span className="new-chat-error" role="alert">
+                    {newChatSearchError}
+                  </span>
+                )}
+              </section>
               <div className="dialog-security">
                 <LockKeyhole size={16} />
                 RBAC, аудит и CRM-события включаются автоматически
@@ -2087,7 +5067,11 @@ export function DChatShell({
               <button
                 type="submit"
                 className="primary-action"
-                disabled={!newChatTitle.trim() || creatingChat}
+                disabled={
+                  (selectedNewChatUsers.length === 0 &&
+                    inviteEmails.length === 0) ||
+                  creatingChat
+                }
               >
                 {creatingChat ? "Создаём…" : "Создать чат"}
               </button>
@@ -2096,41 +5080,431 @@ export function DChatShell({
         </div>
       )}
 
+      {createdInvitations.length > 0 && (
+        <div className="modal-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Закрыть созданные приглашения"
+            onClick={() => setCreatedInvitations([])}
+          />
+          <section
+            ref={inviteResultDialogRef}
+            className="dialog-card invite-result-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="invite-result-title"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <small>Одноразовый доступ</small>
+                <strong id="invite-result-title">Приглашения готовы</strong>
+              </span>
+              <IconButton
+                label="Закрыть"
+                onClick={() => setCreatedInvitations([])}
+              >
+                <X size={18} />
+              </IconButton>
+            </header>
+            <p className="invite-result-lead">
+              D_Chat не имитирует email-доставку: передайте эти ссылки
+              получателям по доверенному каналу. После закрытия они больше не
+              показываются.
+            </p>
+            <div className="invite-result-list">
+              {createdInvitations.map((invitation) => (
+                <label key={invitation.email}>
+                  <span>{invitation.email}</span>
+                  <div>
+                    <input
+                      readOnly
+                      value={invitation.inviteUrl}
+                      aria-label={`Ссылка приглашения для ${invitation.email}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(invitation.inviteUrl)
+                          .then(() =>
+                            showToast(`Ссылка для ${invitation.email} скопирована`),
+                          )
+                          .catch(() =>
+                            showToast("Не удалось скопировать ссылку"),
+                          );
+                      }}
+                    >
+                      <Copy size={15} />
+                      Копировать
+                    </button>
+                  </div>
+                </label>
+              ))}
+            </div>
+            <div className="invite-result-actions">
+              <span>
+                <ShieldCheck size={15} />
+                Ссылки не попадают в список приглашений и журнал аудита
+              </span>
+              <button
+                type="button"
+                className="primary-action"
+                onClick={() => {
+                  const bundle = createdInvitations
+                    .map(
+                      (invitation) =>
+                        `${invitation.email}: ${invitation.inviteUrl}`,
+                    )
+                    .join("\n");
+                  void navigator.clipboard
+                    .writeText(bundle)
+                    .then(() => showToast("Все ссылки скопированы"))
+                    .catch(() => showToast("Не удалось скопировать ссылки"));
+                }}
+              >
+                <Copy size={16} />
+                Копировать все
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {forwardingMessage && (
+        <div className="modal-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Закрыть пересылку сообщения"
+            onClick={() => setForwardingMessage(null)}
+          />
+          <section
+            ref={messageActionDialogRef}
+            className="dialog-card forward-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="forward-dialog-title"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <small>Пересылка</small>
+                <strong id="forward-dialog-title">Выберите чат</strong>
+              </span>
+              <IconButton
+                label="Закрыть"
+                onClick={() => setForwardingMessage(null)}
+              >
+                <X size={18} />
+              </IconButton>
+            </header>
+            <blockquote>
+              <strong>{forwardingMessage.author}</strong>
+              <span>{forwardingMessage.text}</span>
+            </blockquote>
+            <div className="forward-chat-list">
+              {conversationItems
+                .filter(
+                  (conversation) =>
+                    conversation.id !== emptyWorkspaceConversation.id &&
+                    !archivedIds.includes(conversation.id) &&
+                    conversation.canPost !== false &&
+                    conversation.contour === "internal" &&
+                    (conversation.securityLevel ?? "standard") === "standard",
+                )
+                .map((conversation) => (
+                  <button
+                    type="button"
+                    key={conversation.id}
+                    disabled={messageActionPending}
+                    onClick={() => void forwardMessageTo(conversation)}
+                  >
+                    <Avatar
+                      initials={conversation.initials}
+                      color={conversation.color}
+                      size="small"
+                    />
+                    <span>
+                      <strong>{conversation.title}</strong>
+                      <small>
+                        {conversation.contour === "external"
+                          ? "Клиентский контур"
+                          : "Внутренний контур"}
+                      </small>
+                    </span>
+                    <Forward size={17} />
+                  </button>
+                ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {reportingMessage && (
+        <div className="modal-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Закрыть форму жалобы"
+            onClick={() => setReportingMessage(null)}
+          />
+          <section
+            ref={messageActionDialogRef}
+            className="dialog-card report-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="report-dialog-title"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <small>Модерация и DLP</small>
+                <strong id="report-dialog-title">Пожаловаться на сообщение</strong>
+              </span>
+              <IconButton
+                label="Закрыть"
+                onClick={() => setReportingMessage(null)}
+              >
+                <X size={18} />
+              </IconButton>
+            </header>
+            <form onSubmit={submitReport}>
+              <p>
+                Жалобу увидят только администраторы; действие фиксируется в
+                защищённом журнале аудита.
+              </p>
+              <fieldset>
+                <legend>Причина</legend>
+                {(
+                  [
+                    ["spam", "Спам или мошенничество"],
+                    ["harassment", "Оскорбление или давление"],
+                    ["sensitive", "Нежелательный контент"],
+                    ["data_leak", "Риск утечки данных"],
+                    ["other", "Другое"],
+                  ] as Array<[ReportReason, string]>
+                ).map(([value, label]) => (
+                  <label key={value}>
+                    <input
+                      type="radio"
+                      name="report-reason"
+                      value={value}
+                      checked={reportReason === value}
+                      onChange={() => setReportReason(value)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <label>
+                Комментарий
+                <textarea
+                  value={reportDetails}
+                  onChange={(event) =>
+                    setReportDetails(event.target.value.slice(0, 1000))
+                  }
+                  placeholder="Что необходимо проверить модератору?"
+                  rows={3}
+                />
+              </label>
+              <button
+                type="submit"
+                className="report-submit"
+                disabled={messageActionPending}
+              >
+                <Flag size={17} />
+                {messageActionPending ? "Отправляем…" : "Передать модераторам"}
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {incomingCall && !callMode && (
+        <aside
+          className="incoming-call-card"
+          role="dialog"
+          aria-label="Входящий звонок"
+          aria-live="assertive"
+        >
+          <span className="incoming-call-orb">
+            {incomingCall.call.mode === "video" ? (
+              <Video size={20} />
+            ) : (
+              <Phone size={20} />
+            )}
+          </span>
+          <span>
+            <small>
+              Входящий{" "}
+              {incomingCall.call.mode === "video"
+                ? "видеозвонок"
+                : "аудиозвонок"}
+            </small>
+            <strong>
+              {incomingCall.participants.find(
+                (participant) => participant.userId !== apiViewerId,
+              )?.displayName ??
+                incomingConversation?.title ??
+                "Участник D_Chat"}
+            </strong>
+            <em>{incomingConversation?.title ?? "Защищённый диалог"}</em>
+          </span>
+          <div>
+            <button
+              type="button"
+              className="decline"
+              aria-label="Отклонить звонок"
+              onClick={() => void declineIncomingCall(incomingCall)}
+            >
+              <PhoneOff size={18} />
+            </button>
+            <button
+              type="button"
+              className="accept"
+              aria-label="Принять звонок"
+              onClick={() => void acceptIncomingCall(incomingCall)}
+            >
+              {incomingCall.call.mode === "video" ? (
+                <Video size={18} />
+              ) : (
+                <Phone size={18} />
+              )}
+            </button>
+          </div>
+        </aside>
+      )}
+
       {callMode && (
         <div className="modal-layer call-layer">
           <button
             type="button"
             className="modal-scrim"
-            aria-label="Завершить демо-вызов"
-            onClick={() => setCallMode(null)}
+            aria-label="Закрыть медиа-комнату"
+            onClick={() => endCall()}
           />
           <section
             ref={callDialogRef}
             className="call-card"
             role="dialog"
             aria-modal="true"
-            aria-label={`Демонстрация ${
-              callMode === "video" ? "видеозвонка" : "аудиозвонка"
-            }`}
+            aria-label={
+              callMode === "video"
+                ? "Защищённый видеозвонок"
+                : "Защищённый аудиозвонок"
+            }
             tabIndex={-1}
           >
-            <span className="call-demo-label">Защищённый демо-вызов</span>
-            <div className="call-avatar-pulse">
-              <Avatar
-                initials={selected.initials}
-                color={selected.color}
-                size="large"
-              />
-            </div>
-            <strong>{selected.title}</strong>
-            <span className="call-state">
-              Соединение установлено · TLS 1.3 · 00:12
+            <span className="call-demo-label">
+              <ShieldCheck size={13} />
+              {callSession
+                ? "WebRTC 1:1 · authenticated signaling"
+                : "Локальный media preview"}
             </span>
+            {callMode === "video" ? (
+              <div className="call-video-stage">
+                <video
+                  ref={callRemoteVideoRef}
+                  autoPlay
+                  playsInline
+                  className="call-remote-video"
+                  aria-label={`Видео ${
+                    callRemoteParticipant?.displayName ?? selected.title
+                  }`}
+                />
+                {!callConnected && (
+                  <div className="call-remote-pending">
+                    <Avatar
+                      initials={initialsFor(
+                        callRemoteParticipant?.displayName ?? selected.title,
+                      )}
+                      color={selected.color}
+                      size="large"
+                    />
+                    <span>
+                      {callRemoteParticipant?.state === "joined"
+                        ? "Устанавливаем P2P-соединение…"
+                        : "Ожидаем ответа…"}
+                    </span>
+                  </div>
+                )}
+                <div className="call-local-preview">
+                  <video
+                    ref={callVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    aria-label="Ваш локальный видеопредпросмотр"
+                  />
+                  {callCameraOff && (
+                    <span>
+                      <VideoOff size={18} />
+                    </span>
+                  )}
+                  <small>Вы</small>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="call-avatar-pulse">
+                  <Avatar
+                    initials={initialsFor(
+                      callRemoteParticipant?.displayName ?? selected.title,
+                    )}
+                    color={selected.color}
+                    size="large"
+                  />
+                </div>
+                <audio
+                  ref={callRemoteAudioRef}
+                  autoPlay
+                  aria-label={`Аудио ${
+                    callRemoteParticipant?.displayName ?? selected.title
+                  }`}
+                />
+              </>
+            )}
+            <strong>
+              {callRemoteParticipant?.displayName ?? selected.title}
+            </strong>
+            <span className="call-state">
+              {callStatus === "requesting"
+                ? "Запрашиваем доступ к устройствам…"
+                : callStatus === "error"
+                  ? "Звонок не установлен"
+                  : callConnected
+                    ? `${
+                        callMuted ? "Микрофон выключен" : "Защищённое соединение"
+                      } · ${formatDuration(callSeconds)}`
+                    : callSession
+                      ? callRemoteParticipant?.state === "joined"
+                        ? "Согласуем WebRTC-соединение…"
+                        : "Вызываем участника…"
+                      : "Локальные устройства готовы"}
+            </span>
+            {callStatus === "error" && (
+              <div className="call-error" role="alert">
+                <span>{callError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const mode = callMode;
+                    endCall();
+                    window.setTimeout(() => beginCall(mode), 0);
+                  }}
+                >
+                  Проверить снова
+                </button>
+              </div>
+            )}
             <div className="call-controls">
               <button
                 type="button"
                 className={callMuted ? "is-off" : ""}
-                onClick={() => setCallMuted((value) => !value)}
+                onClick={toggleCallMuted}
+                disabled={callStatus !== "ready"}
                 aria-label={callMuted ? "Включить микрофон" : "Выключить микрофон"}
               >
                 {callMuted ? <MicOff size={21} /> : <Mic size={21} />}
@@ -2140,7 +5514,8 @@ export function DChatShell({
                 <button
                   type="button"
                   className={callCameraOff ? "is-off" : ""}
-                  onClick={() => setCallCameraOff((value) => !value)}
+                  onClick={toggleCallCamera}
+                  disabled={callStatus !== "ready"}
                   aria-label={
                     callCameraOff ? "Включить камеру" : "Выключить камеру"
                   }
@@ -2152,7 +5527,7 @@ export function DChatShell({
               <button
                 type="button"
                 className="hangup"
-                onClick={() => setCallMode(null)}
+                onClick={() => endCall()}
                 aria-label="Завершить звонок"
               >
                 <PhoneOff size={22} />
@@ -2160,10 +5535,118 @@ export function DChatShell({
               </button>
             </div>
             <small>
-              Интерфейс демонстрирует звонок; медиасервер WebRTC подключается
-              отдельным production-контуром.
+              {callSession
+                ? "Медиа идёт напрямую по WebRTC, signaling изолирован участниками чата. Для сложных корпоративных сетей задайте TURN; этот релиз поддерживает звонки 1:1."
+                : "Backend недоступен: показан только честный локальный preview без имитации удалённого соединения."}
             </small>
           </section>
+        </div>
+      )}
+
+      {messageMenu && activeMenuMessage && (
+        <div
+          ref={messageMenuRef}
+          className="message-context-menu"
+          role="menu"
+          aria-label="Действия с сообщением"
+          style={{ left: messageMenu.x, top: messageMenu.y }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setMessageMenu(null);
+              return;
+            }
+            if (
+              (event.ctrlKey || event.metaKey) &&
+              event.key.toLocaleLowerCase("en") === "c"
+            ) {
+              event.preventDefault();
+              void copyMessage(activeMenuMessage);
+              return;
+            }
+            if (
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey &&
+              event.key.toLocaleLowerCase("en") === "r"
+            ) {
+              event.preventDefault();
+              chooseReply(activeMenuMessage);
+              return;
+            }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key))
+              return;
+            event.preventDefault();
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+            );
+            if (buttons.length === 0) return;
+            const currentIndex = buttons.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            const nextIndex =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? buttons.length - 1
+                  : event.key === "ArrowDown"
+                    ? (currentIndex + 1) % buttons.length
+                    : (currentIndex - 1 + buttons.length) % buttons.length;
+            buttons[nextIndex]?.focus();
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canCopyFromSelectedConversation}
+            title={
+              canCopyFromSelectedConversation
+                ? undefined
+                : "Копирование запрещено политикой этого чата"
+            }
+            onClick={() => void copyMessage(activeMenuMessage)}
+          >
+            <Copy size={17} />
+            Копировать
+            <kbd>Ctrl C</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => chooseReply(activeMenuMessage)}
+          >
+            <Reply size={17} />
+            Ответить
+            <kbd>R</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={
+              !canForwardFromSelectedConversation ||
+              activeMenuMessage.id.startsWith("local-") ||
+              activeMenuMessage.status === "pending" ||
+              activeMenuMessage.status === "failed"
+            }
+            onClick={() => beginForward(activeMenuMessage)}
+          >
+            <Forward size={17} />
+            Переслать
+          </button>
+          {!activeMenuMessage.own && (
+            <>
+              <span className="menu-divider" />
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                onClick={() => beginReport(activeMenuMessage)}
+              >
+                <Flag size={17} />
+                Пожаловаться
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -2191,11 +5674,8 @@ export function DChatShell({
         </button>
         <button
           type="button"
-          onClick={() => {
-            setCallMode("audio");
-            setCallMuted(false);
-            setCallCameraOff(true);
-          }}
+          disabled={featureFlags.calls === false}
+          onClick={() => beginCall("audio")}
         >
           <Headphones size={20} />
           <span>Звонки</span>

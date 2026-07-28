@@ -12,6 +12,7 @@ import {
   auditLog,
   conversations,
   crmOutbox,
+  mediaObjects,
   members,
   messages,
   receipts,
@@ -22,6 +23,11 @@ import {
 } from "@/db/schema";
 import { requireConversationAccess, validateResourceId } from "./access";
 import { ApiError, optionalString, requiredString } from "./http";
+import { isFeatureEnabled, requireFeatureEnabled } from "./feature-access";
+import {
+  loadPublicMedia,
+  type PublicMedia,
+} from "./media";
 
 export type PublicUser = {
   id: string;
@@ -39,6 +45,8 @@ export type PublicMessage = {
   kind: Message["kind"];
   body: string;
   replyToId: string | null;
+  forwardedFromId: string | null;
+  media: PublicMedia | null;
   status: Message["status"];
   editedAt: string | null;
   createdAt: string;
@@ -109,6 +117,9 @@ export async function loadWorkspace(viewer: User): Promise<{
       and(
         eq(members.tenantId, viewer.tenantId),
         eq(members.userId, viewer.id),
+        viewer.accountType === "customer"
+          ? eq(conversations.kind, "customer")
+          : undefined,
       ),
     )
     .orderBy(desc(conversations.lastMessageAt), desc(conversations.createdAt))
@@ -269,7 +280,7 @@ export async function sendMessage(
   requestId: string,
 ): Promise<{
   message: PublicMessage;
-  outboxEventId: string;
+  outboxEventId: string | null;
   cursor: string;
   deduplicated: boolean;
 }> {
@@ -278,10 +289,93 @@ export async function sendMessage(
     conversationId,
     "post",
   );
-  const body = requiredString(input.text, "text", {
-    min: 1,
-    max: 4_000,
-  });
+  const requestedKind = parseMessageKind(input.kind);
+  const replyToId = parseAliasedId(
+    input.replyToId,
+    input.replyToMessageId,
+    "replyToId",
+  );
+  const forwardedFromId = parseAliasedId(
+    input.forwardedFromId,
+    input.forwardedMessageId,
+    "forwardedFromId",
+  );
+  let forwardedSource: Message | null = null;
+  if (forwardedFromId) {
+    await requireFeatureEnabled(viewer.tenantId, "message_forwarding");
+    [forwardedSource = null] = await getDb()
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, forwardedFromId),
+          eq(messages.tenantId, viewer.tenantId),
+          inArray(messages.status, ["visible", "edited"]),
+        ),
+      )
+      .limit(1);
+    if (!forwardedSource) {
+      throw new ApiError(
+        404,
+        "FORWARD_SOURCE_NOT_FOUND",
+        "Forwarded message is unavailable.",
+      );
+    }
+    const sourceAccess = await requireConversationAccess(
+      viewer,
+      forwardedSource.conversationId,
+      "read",
+    );
+    if (
+      forwardedSource.conversationId !== conversationId &&
+      (sourceAccess.conversation.securityLevel !== "standard" ||
+        conversation.securityLevel !== "standard" ||
+        sourceAccess.conversation.kind === "customer" ||
+        conversation.kind === "customer")
+    ) {
+      throw new ApiError(
+        403,
+        "FORWARD_FORBIDDEN",
+        "Messages from protected or customer conversations cannot be forwarded across chats.",
+      );
+    }
+    if (
+      forwardedSource.mediaId &&
+      forwardedSource.conversationId !== conversationId
+    ) {
+      throw new ApiError(
+        409,
+        "MEDIA_FORWARD_REQUIRES_COPY",
+        "Media must be uploaded to the destination conversation before forwarding.",
+      );
+    }
+  }
+  const kind = requestedKind ?? forwardedSource?.kind ?? "text";
+  if (kind === "system") {
+    throw new ApiError(
+      400,
+      "INVALID_MESSAGE_KIND",
+      "System messages cannot be posted by users.",
+    );
+  }
+  if (kind === "voice") {
+    await requireFeatureEnabled(viewer.tenantId, "voice_messages");
+  } else if (kind === "video") {
+    await requireFeatureEnabled(viewer.tenantId, "video_messages");
+  }
+  const rawText = input.text;
+  let body =
+    rawText === undefined || rawText === null
+      ? (forwardedSource?.body ?? "")
+      : requiredString(rawText, "text", { min: 0, max: 4_000 });
+  if (!body && kind === "text") {
+    throw new ApiError(
+      400,
+      "INVALID_FIELD",
+      "text must contain between 1 and 4000 characters.",
+    );
+  }
+  if (!body) body = mediaFallback(kind);
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(body)) {
     throw new ApiError(
       400,
@@ -293,10 +387,10 @@ export async function sendMessage(
     max: 100,
     pattern: /^[A-Za-z0-9._:-]{8,100}$/,
   });
-  const replyToId = optionalString(input.replyToId, "replyToId", {
-    max: 100,
-    pattern: /^[A-Za-z0-9:_-]{1,100}$/,
-  });
+  const mediaId =
+    parseAliasedId(input.mediaId, undefined, "mediaId") ??
+    forwardedSource?.mediaId ??
+    null;
 
   if (replyToId) {
     validateResourceId(replyToId, "replyToId");
@@ -321,6 +415,42 @@ export async function sendMessage(
     }
   }
 
+  if (kind === "text" && mediaId) {
+    throw new ApiError(
+      400,
+      "INVALID_MEDIA_MESSAGE",
+      "Text messages cannot reference media.",
+    );
+  }
+  if (kind !== "text" && !mediaId) {
+    throw new ApiError(
+      400,
+      "MEDIA_REQUIRED",
+      `${kind} messages require mediaId.`,
+    );
+  }
+  if (mediaId) {
+    const [media] = await getDb()
+      .select()
+      .from(mediaObjects)
+      .where(
+        and(
+          eq(mediaObjects.id, mediaId),
+          eq(mediaObjects.tenantId, viewer.tenantId),
+          eq(mediaObjects.conversationId, conversationId),
+          eq(mediaObjects.status, "available"),
+        ),
+      )
+      .limit(1);
+    if (!media || !mediaMatchesKind(media.purpose, kind)) {
+      throw new ApiError(
+        400,
+        "INVALID_MEDIA",
+        "mediaId is unavailable or does not match the message kind.",
+      );
+    }
+  }
+
   if (clientNonce) {
     const existing = await findMessageByNonce(
       viewer,
@@ -332,18 +462,21 @@ export async function sendMessage(
     }
   }
 
+  const crmSyncEnabled = await isFeatureEnabled(viewer.tenantId, "crm_sync");
   const now = new Date().toISOString();
   const messageId = `msg_${crypto.randomUUID()}`;
-  const outboxEventId = `outbox_${messageId}`;
+  const outboxEventId = crmSyncEnabled ? `outbox_${messageId}` : null;
   const auditId = `audit_${crypto.randomUUID()}`;
   const messageRow = {
     id: messageId,
     tenantId: viewer.tenantId,
     conversationId,
     senderId: viewer.id,
-    kind: "text" as const,
+    kind,
     body,
     replyToId,
+    forwardedFromId,
+    mediaId,
     clientNonce,
     status: "visible" as const,
     createdAt: now,
@@ -360,7 +493,9 @@ export async function sendMessage(
       id: messageId,
       conversationId,
       senderId: viewer.id,
-      kind: "text",
+      kind,
+      mediaId,
+      forwardedFromId,
       ...(includeContent ? { text: body } : {}),
     },
     crm:
@@ -408,21 +543,31 @@ export async function sendMessage(
         entityType: "message",
         entityId: messageId,
         conversationId,
-        metadataJson: JSON.stringify({ requestId, kind: "text" }),
+        metadataJson: JSON.stringify({
+          requestId,
+          kind,
+          replyToId,
+          forwardedFromId,
+          mediaId,
+        }),
         occurredAt: now,
       }),
-      db.insert(crmOutbox).values({
-        id: outboxEventId,
-        tenantId: viewer.tenantId,
-        aggregateType: "conversation",
-        aggregateId: conversationId,
-        eventType: "chat.message.created.v1",
-        payloadJson: JSON.stringify(outboxPayload),
-        status: "pending",
-        attempts: 0,
-        availableAt: now,
-        createdAt: now,
-      }),
+      ...(outboxEventId
+        ? [
+            db.insert(crmOutbox).values({
+              id: outboxEventId,
+              tenantId: viewer.tenantId,
+              aggregateType: "conversation",
+              aggregateId: conversationId,
+              eventType: "chat.message.created.v1",
+              payloadJson: JSON.stringify(outboxPayload),
+              status: "pending",
+              attempts: 0,
+              availableAt: now,
+              createdAt: now,
+            }),
+          ]
+        : []),
     ]);
   } catch (error) {
     if (clientNonce && isUniqueConstraintError(error)) {
@@ -646,9 +791,11 @@ async function loadBoundedWorkspaceMessages(
            conversation_id,
            sender_id,
            kind,
-           body,
-           reply_to_id,
-           client_nonce,
+            body,
+            reply_to_id,
+            forwarded_from_id,
+            media_id,
+            client_nonce,
            status,
            edited_at,
            created_at,
@@ -667,9 +814,11 @@ async function loadBoundedWorkspaceMessages(
          conversation_id AS conversationId,
          sender_id AS senderId,
          kind,
-         body,
-         reply_to_id AS replyToId,
-         client_nonce AS clientNonce,
+          body,
+          reply_to_id AS replyToId,
+          forwarded_from_id AS forwardedFromId,
+          media_id AS mediaId,
+          client_nonce AS clientNonce,
          status,
          edited_at AS editedAt,
          created_at AS createdAt
@@ -831,7 +980,14 @@ async function hydrateMessages(
   const db = getDb();
   const messageIds = rows.map((row) => row.id);
   const senderIds = [...new Set(rows.map((row) => row.senderId))];
-  const [senderRows, receiptStates, reactionRows] = await Promise.all([
+  const mediaIds = [
+    ...new Set(
+      rows
+        .map((row) => row.mediaId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const [senderRows, receiptStates, reactionRows, mediaById] = await Promise.all([
     db
       .select()
       .from(users)
@@ -843,6 +999,7 @@ async function hydrateMessages(
       ),
     loadReceiptStates(viewer, messageIds),
     loadReactionAggregates(viewer, messageIds),
+    loadPublicMedia(viewer, mediaIds),
   ]);
   const senderById = new Map(senderRows.map((row) => [row.id, row]));
   const receiptStateByMessage = new Map(
@@ -883,6 +1040,8 @@ async function hydrateMessages(
           ? "Сообщение скрыто политикой безопасности"
           : row.body,
       replyToId: row.replyToId,
+      forwardedFromId: row.forwardedFromId,
+      media: row.mediaId ? (mediaById.get(row.mediaId) ?? null) : null,
       status: row.status,
       editedAt: row.editedAt,
       createdAt: row.createdAt,
@@ -944,7 +1103,7 @@ async function existingMessageResult(
   row: Message,
 ): Promise<{
   message: PublicMessage;
-  outboxEventId: string;
+  outboxEventId: string | null;
   cursor: string;
   deduplicated: boolean;
 }> {
@@ -952,9 +1111,20 @@ async function existingMessageResult(
   if (!publicMessage) {
     throw new Error("Existing message could not be hydrated.");
   }
+  const outboxEventId = `outbox_${row.id}`;
+  const [outbox] = await getDb()
+    .select({ id: crmOutbox.id })
+    .from(crmOutbox)
+    .where(
+      and(
+        eq(crmOutbox.id, outboxEventId),
+        eq(crmOutbox.tenantId, viewer.tenantId),
+      ),
+    )
+    .limit(1);
   return {
     message: publicMessage,
-    outboxEventId: `outbox_${row.id}`,
+    outboxEventId: outbox?.id ?? null,
     cursor: encodeMessageCursor(row),
     deduplicated: true,
   };
@@ -963,6 +1133,65 @@ async function existingMessageResult(
 function messagePreview(value: string): string {
   const compact = value.replace(/\s+/g, " ").trim();
   return compact.length <= 160 ? compact : `${compact.slice(0, 157)}…`;
+}
+
+function parseMessageKind(
+  value: unknown,
+): Exclude<Message["kind"], "system"> | null {
+  if (value === undefined || value === null || value === "") return null;
+  const kind = requiredString(value, "kind", { max: 20 });
+  if (!["text", "file", "voice", "video"].includes(kind)) {
+    throw new ApiError(
+      400,
+      "INVALID_MESSAGE_KIND",
+      "kind must be text, file, voice or video.",
+    );
+  }
+  return kind as Exclude<Message["kind"], "system">;
+}
+
+function parseAliasedId(
+  canonical: unknown,
+  alias: unknown,
+  field: string,
+): string | null {
+  const parse = (value: unknown) =>
+    optionalString(value, field, {
+      max: 100,
+      pattern: /^[A-Za-z0-9:_-]{1,100}$/,
+    });
+  const canonicalValue = parse(canonical);
+  const aliasValue = parse(alias);
+  if (
+    canonicalValue &&
+    aliasValue &&
+    canonicalValue !== aliasValue
+  ) {
+    throw new ApiError(
+      400,
+      "AMBIGUOUS_FIELD",
+      `${field} aliases must contain the same value.`,
+    );
+  }
+  return canonicalValue ?? aliasValue;
+}
+
+function mediaFallback(kind: Message["kind"]): string {
+  if (kind === "voice") return "Голосовое сообщение";
+  if (kind === "video") return "Видеосообщение";
+  if (kind === "file") return "Вложение";
+  return "";
+}
+
+function mediaMatchesKind(
+  purpose: "voice" | "video-message" | "attachment",
+  kind: Message["kind"],
+): boolean {
+  return (
+    (kind === "voice" && purpose === "voice") ||
+    (kind === "video" && purpose === "video-message") ||
+    (kind === "file" && purpose === "attachment")
+  );
 }
 
 function isUniqueConstraintError(error: unknown): boolean {

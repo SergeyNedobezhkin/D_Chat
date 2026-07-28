@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1.7
+
+FROM node:22.18.0-bookworm-slim AS dependencies
+
+ENV NPM_CONFIG_AUDIT=false \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+
+WORKDIR /workspace
+
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
+
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci
+
+FROM dependencies AS build
+
+COPY . .
+
+RUN npm run build
+
+FROM node:22.18.0-bookworm-slim AS runtime
+
+ENV NODE_ENV=production \
+    PORT=3000 \
+    MINIFLARE_REGISTRY_PATH=/tmp/miniflare-registry \
+    WRANGLER_SEND_METRICS=false \
+    WRANGLER_HOME=/tmp/wrangler-home \
+    WRANGLER_LOG_PATH=/tmp/wrangler.log \
+    XDG_CONFIG_HOME=/tmp/xdg-config
+
+WORKDIR /app
+
+COPY --from=build /workspace/node_modules ./node_modules
+COPY --from=build /workspace/package.json ./package.json
+COPY --from=build /workspace/dist ./dist
+COPY --from=build /workspace/drizzle ./migrations
+COPY docker/web-entrypoint.sh /usr/local/bin/dchat-web
+COPY docker/write-worker-env.mjs /usr/local/lib/dchat/write-worker-env.mjs
+COPY docker/d1-baseline.sql /usr/local/lib/dchat/d1-baseline.sql
+
+RUN mkdir -p \
+      /data/wrangler \
+      /app/.wrangler \
+      /app/dist/server/.wrangler \
+      /app/node_modules/.mf \
+    && chown -R node:node \
+      /data/wrangler \
+      /app/.wrangler \
+      /app/dist/server/.wrangler \
+      /app/node_modules/.mf \
+    && chmod 0555 /usr/local/bin/dchat-web \
+    && chmod 0444 /usr/local/lib/dchat/write-worker-env.mjs \
+    && chmod 0444 /usr/local/lib/dchat/d1-baseline.sql
+
+USER node
+
+EXPOSE 3000
+
+ENTRYPOINT ["/usr/local/bin/dchat-web"]

@@ -138,6 +138,12 @@ npm run api:prisma:migrate
 npm run api:dev
 ```
 
+Для полного контейнерного запуска, включая reviewable `prisma migrate
+deploy` job, healthchecks, persistent volumes и Workerd web runtime, смотрите
+[`../../docs/docker.md`](../../docs/docker.md). API image запускается
+непривилегированным пользователем и не содержит Prisma migration CLI;
+миграции выполняет отдельный одноразовый image до старта API.
+
 ## Required production follow-ups
 
 - Put secrets in Vault/KMS and add key rotation.

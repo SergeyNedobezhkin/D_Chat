@@ -1,13 +1,162 @@
-name: d-chat
+name: ${COMPOSE_PROJECT_NAME:-d-chat}
+
+x-service-security: &service-security
+  init: true
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-api-environment: &api-environment
+  NODE_ENV: production
+  PORT: 3001
+  API_PREFIX: api/v1
+  APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-dchat}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-dchat}?schema=public
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+  SOCKET_IO_ALLOW_POLLING: "false"
+  SOCKET_IO_REDIS_PREFIX: dchat:socket.io
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET to at least 32 random characters in .env}
+  JWT_ISSUER: ${JWT_ISSUER:-d-chat-api}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-d-chat-pwa}
+  JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+  REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+  RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
+  RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+  OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-1000}
+  OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-50}
+  OUTBOX_LOCK_TIMEOUT_SECONDS: ${OUTBOX_LOCK_TIMEOUT_SECONDS:-60}
+  OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
+  OUTBOX_BASE_BACKOFF_MS: ${OUTBOX_BASE_BACKOFF_MS:-1000}
+  OUTBOX_MAX_BACKOFF_MS: ${OUTBOX_MAX_BACKOFF_MS:-300000}
+  OUTBOX_PUBLISH_TIMEOUT_MS: ${OUTBOX_PUBLISH_TIMEOUT_MS:-5000}
+  OUTBOX_MAX_IN_FLIGHT: ${OUTBOX_MAX_IN_FLIGHT:-8}
+  OUTBOX_STREAM_MAX_LENGTH: ${OUTBOX_STREAM_MAX_LENGTH:-1000000}
+  TENANT_LIMIT_CACHE_TTL_MS: ${TENANT_LIMIT_CACHE_TTL_MS:-5000}
+  TENANT_LIMIT_MESSAGE_MAX_CHARACTERS: ${TENANT_LIMIT_MESSAGE_MAX_CHARACTERS:-32000}
+  TENANT_LIMIT_PAGE_MAX_ITEMS: ${TENANT_LIMIT_PAGE_MAX_ITEMS:-100}
+  TENANT_LIMIT_SOCKET_MESSAGES_PER_MINUTE: ${TENANT_LIMIT_SOCKET_MESSAGES_PER_MINUTE:-30}
+  TENANT_LIMIT_SOCKET_READS_PER_MINUTE: ${TENANT_LIMIT_SOCKET_READS_PER_MINUTE:-120}
+  TENANT_LIMIT_SOCKET_ROOM_CHANGES_PER_MINUTE: ${TENANT_LIMIT_SOCKET_ROOM_CHANGES_PER_MINUTE:-30}
+  TENANT_LIMIT_TYPING_EVENTS_PER_TEN_SECONDS: ${TENANT_LIMIT_TYPING_EVENTS_PER_TEN_SECONDS:-60}
+  TENANT_LIMIT_SOCKET_MAX_IN_FLIGHT: ${TENANT_LIMIT_SOCKET_MAX_IN_FLIGHT:-8}
+  TENANT_LIMIT_OUTBOX_MAX_BACKLOG: ${TENANT_LIMIT_OUTBOX_MAX_BACKLOG:-10000}
 
 services:
+  web:
+    <<: *service-security
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      target: runtime
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DCHAT_DEMO_BOOTSTRAP: ${DCHAT_DEMO_BOOTSTRAP:-disabled}
+      DCHAT_DEMO_OWNER_EMAIL: ${DCHAT_DEMO_OWNER_EMAIL:-}
+      DCHAT_AUTH_SECRET: ${DCHAT_AUTH_SECRET:?Set DCHAT_AUTH_SECRET to at least 32 random bytes in .env}
+      DCHAT_PUBLIC_ORIGIN: ${DCHAT_PUBLIC_ORIGIN:-http://localhost:3000}
+      DCHAT_SECURE_COOKIES: ${DCHAT_SECURE_COOKIES:-false}
+      DCHAT_TRUST_PROXY_HEADERS: ${DCHAT_TRUST_PROXY_HEADERS:-disabled}
+      DCHAT_TRUST_SITES_IDENTITY: ${DCHAT_TRUST_SITES_IDENTITY:-disabled}
+      DCHAT_GITHUB_CLIENT_ID: ${DCHAT_GITHUB_CLIENT_ID:-}
+      DCHAT_GITHUB_CLIENT_SECRET: ${DCHAT_GITHUB_CLIENT_SECRET:-}
+      DCHAT_GOOGLE_CLIENT_ID: ${DCHAT_GOOGLE_CLIENT_ID:-}
+      DCHAT_GOOGLE_CLIENT_SECRET: ${DCHAT_GOOGLE_CLIENT_SECRET:-}
+      DCHAT_TURN_URLS: ${DCHAT_TURN_URLS:-}
+      DCHAT_TURN_USERNAME: ${DCHAT_TURN_USERNAME:-}
+      DCHAT_TURN_CREDENTIAL: ${DCHAT_TURN_CREDENTIAL:-}
+      MINIFLARE_REGISTRY_PATH: /tmp/miniflare-registry
+      WRANGLER_SEND_METRICS: "false"
+      WRANGLER_HOME: /tmp/wrangler-home
+      WRANGLER_LOG_PATH: /tmp/wrangler.log
+      XDG_CONFIG_HOME: /tmp/xdg-config
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    volumes:
+      - dchat-web-state:/data/wrangler
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+      - /app/.wrangler:rw,noexec,nosuid,uid=1000,gid=1000,mode=0700,size=32m
+      - /app/dist/server/.wrangler:rw,noexec,nosuid,uid=1000,gid=1000,mode=0700,size=32m
+      - /app/node_modules/.mf:rw,noexec,nosuid,uid=1000,gid=1000,mode=0700,size=16m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/offline.html').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - edge
+
+  api-migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: api-migrate
+    environment:
+      <<: *api-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  api:
+    <<: *service-security
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: api
+    restart: unless-stopped
+    environment:
+      <<: *api-environment
+    depends_on:
+      api-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-3001}:3001"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/v1/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - backend
+
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-dchat}
       POSTGRES_USER: ${POSTGRES_USER:-dchat}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dchat-postgres-local-change-me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -16,22 +165,34 @@ services:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-dchat} -d ${POSTGRES_DB:-dchat}",
+          "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"",
         ]
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 10s
+    shm_size: 256mb
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
 
   redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:-redis:7.4.9-alpine}
     restart: unless-stopped
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     command:
       [
         "redis-server",
         "--appendonly",
         "yes",
+        "--appendfsync",
+        "everysec",
         "--requirepass",
-        "${REDIS_PASSWORD:-dchat-redis-local-change-me}",
+        "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}",
       ]
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -41,26 +202,108 @@ services:
       test:
         [
           "CMD-SHELL",
-          "redis-cli -a '${REDIS_PASSWORD:-dchat-redis-local-change-me}' ping | grep PONG",
+          "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG",
         ]
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 5s
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
 
   minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
     restart: unless-stopped
+    user: "1000:1000"
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-dchat-minio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dchat-minio-local-change-me-123456}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
     ports:
       - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - dchat-minio:/data
+    depends_on:
+      minio-volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "curl",
+          "--fail",
+          "--silent",
+          "http://127.0.0.1:9000/minio/health/live",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+      - backend
+
+  minio-volume-init:
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["chown -R 1000:1000 /data"]
+    volumes:
+      - dchat-minio:/data
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    networks:
+      - backend
+
+  minio-init:
+    image: ${MINIO_MC_IMAGE:-minio/mc:RELEASE.2025-08-13T08-35-41Z}
+    user: "1000:1000"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      MC_CONFIG_DIR: /tmp/mc
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-dchat-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_BUCKET: ${MINIO_BUCKET:-dchat-attachments}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set dchat http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing "dchat/$${MINIO_BUCKET}"
+        mc anonymous set none "dchat/$${MINIO_BUCKET}"
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - backend
+
+networks:
+  edge:
+  backend:
+    internal: true
 
 volumes:
+  dchat-web-state:
   dchat-postgres:
   dchat-redis:
   dchat-minio:

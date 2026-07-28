@@ -1,6 +1,7 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { cleanupExpiredCallState } from "../lib/server/call-maintenance";
 
 interface Env {
   ASSETS: Fetcher;
@@ -17,6 +18,12 @@ interface Env {
 interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
   passThroughOnException(): void;
+}
+
+interface ScheduledController {
+  readonly cron: string;
+  readonly scheduledTime: number;
+  noRetry(): void;
 }
 
 // Image security config. SVG sources with .svg extension auto-skip the
@@ -43,6 +50,15 @@ const worker = {
 
     const response = await handler.fetch(request, env, ctx);
     return withSecurityHeaders(response, request);
+  },
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    ctx.waitUntil(
+      cleanupExpiredCallState(env.DB, { deleteExpiredEvents: true }),
+    );
   },
 };
 
@@ -79,7 +95,7 @@ function withSecurityHeaders(response: Response, request: Request): Response {
   headers.set("cross-origin-resource-policy", "same-origin");
   headers.set(
     "permissions-policy",
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()",
   );
   headers.set("referrer-policy", "no-referrer");
   headers.set("x-content-type-options", "nosniff");

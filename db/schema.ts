@@ -82,6 +82,124 @@ export const users = sqliteTable(
   ],
 );
 
+export const authAccounts = sqliteTable(
+  "auth_accounts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider", {
+      enum: ["local", "github", "google"],
+    }).notNull(),
+    providerSubject: text("provider_subject").notNull(),
+    passwordHash: text("password_hash"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+    lastLoginAt: text("last_login_at"),
+  },
+  (table) => [
+    uniqueIndex("auth_accounts_provider_subject_uidx").on(
+      table.provider,
+      table.providerSubject,
+    ),
+    uniqueIndex("auth_accounts_user_provider_uidx").on(
+      table.userId,
+      table.provider,
+    ),
+    index("auth_accounts_user_idx").on(table.userId),
+    check(
+      "auth_accounts_provider_check",
+      sql`${table.provider} in ('local', 'github', 'google')`,
+    ),
+    check(
+      "auth_accounts_password_check",
+      sql`((${table.provider} = 'local' and ${table.passwordHash} is not null) or (${table.provider} != 'local' and ${table.passwordHash} is null))`,
+    ),
+  ],
+);
+
+export const authSessions = sqliteTable(
+  "auth_sessions",
+  {
+    sessionHash: text("session_hash").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    userAgentHash: text("user_agent_hash"),
+    ipHash: text("ip_hash"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    lastSeenAt: text("last_seen_at").notNull().default(isoNow),
+    expiresAt: text("expires_at").notNull(),
+    revokedAt: text("revoked_at"),
+  },
+  (table) => [
+    index("auth_sessions_user_idx").on(table.userId),
+    index("auth_sessions_expiry_idx").on(table.expiresAt),
+  ],
+);
+
+export const oauthFlows = sqliteTable(
+  "oauth_flows",
+  {
+    stateHash: text("state_hash").primaryKey(),
+    provider: text("provider", {
+      enum: ["github", "google"],
+    }).notNull(),
+    verifierCiphertext: text("verifier_ciphertext").notNull(),
+    returnTo: text("return_to").notNull().default("/"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    expiresAt: text("expires_at").notNull(),
+    usedAt: text("used_at"),
+  },
+  (table) => [
+    index("oauth_flows_expiry_idx").on(table.expiresAt),
+    check(
+      "oauth_flows_provider_check",
+      sql`${table.provider} in ('github', 'google')`,
+    ),
+  ],
+);
+
+export const authRateLimits = sqliteTable(
+  "auth_rate_limits",
+  {
+    bucketHash: text("bucket_hash").notNull(),
+    windowStart: integer("window_start").notNull(),
+    requestCount: integer("request_count").notNull().default(1),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "auth_rate_limits_pk",
+      columns: [table.bucketHash, table.windowStart],
+    }),
+    index("auth_rate_limits_expiry_idx").on(table.expiresAt),
+    check("auth_rate_limits_count_check", sql`${table.requestCount} > 0`),
+  ],
+);
+
+export const authRequests = sqliteTable(
+  "auth_requests",
+  {
+    scope: text("scope").notNull(),
+    nonceHash: text("nonce_hash").notNull(),
+    requestHash: text("request_hash").notNull(),
+    resultUserId: text("result_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: text("created_at").notNull().default(isoNow),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "auth_requests_pk",
+      columns: [table.scope, table.nonceHash],
+    }),
+    index("auth_requests_expiry_idx").on(table.expiresAt),
+  ],
+);
+
 export const conversations = sqliteTable(
   "conversations",
   {
@@ -170,6 +288,281 @@ export const members = sqliteTable(
   ],
 );
 
+export const invitations = sqliteTable(
+  "invitations",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id").references(
+      () => conversations.id,
+      { onDelete: "cascade" },
+    ),
+    email: text("email").notNull(),
+    displayName: text("display_name"),
+    tenantRole: text("tenant_role", {
+      enum: ["admin", "manager", "member", "auditor", "guest"],
+    })
+      .notNull()
+      .default("member"),
+    memberRole: text("member_role", {
+      enum: ["admin", "member", "guest"],
+    })
+      .notNull()
+      .default("member"),
+    accountType: text("account_type", {
+      enum: ["internal", "customer"],
+    })
+      .notNull()
+      .default("internal"),
+    tokenHash: text("token_hash").notNull(),
+    status: text("status", {
+      enum: ["pending", "accepted", "revoked", "expired"],
+    })
+      .notNull()
+      .default("pending"),
+    invitedBy: text("invited_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    acceptedBy: text("accepted_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: text("expires_at").notNull(),
+    acceptedAt: text("accepted_at"),
+    revokedAt: text("revoked_at"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    uniqueIndex("invitations_token_hash_uidx").on(table.tokenHash),
+    index("invitations_tenant_status_created_idx").on(
+      table.tenantId,
+      table.status,
+      table.createdAt,
+    ),
+    index("invitations_tenant_email_idx").on(table.tenantId, table.email),
+    index("invitations_conversation_idx").on(table.conversationId),
+    check(
+      "invitations_tenant_role_check",
+      sql`${table.tenantRole} in ('admin', 'manager', 'member', 'auditor', 'guest')`,
+    ),
+    check(
+      "invitations_member_role_check",
+      sql`${table.memberRole} in ('admin', 'member', 'guest')`,
+    ),
+    check(
+      "invitations_account_type_check",
+      sql`${table.accountType} in ('internal', 'customer')`,
+    ),
+    check(
+      "invitations_status_check",
+      sql`${table.status} in ('pending', 'accepted', 'revoked', 'expired')`,
+    ),
+  ],
+);
+
+export const mediaObjects = sqliteTable(
+  "media_objects",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    uploaderId: text("uploader_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    objectKey: text("object_key").notNull(),
+    fileName: text("file_name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    purpose: text("purpose", {
+      enum: ["voice", "video-message", "attachment"],
+    })
+      .notNull()
+      .default("attachment"),
+    durationMs: integer("duration_ms"),
+    status: text("status", { enum: ["available", "deleted"] })
+      .notNull()
+      .default("available"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    deletedAt: text("deleted_at"),
+  },
+  (table) => [
+    uniqueIndex("media_objects_object_key_uidx").on(table.objectKey),
+    index("media_objects_tenant_conversation_idx").on(
+      table.tenantId,
+      table.conversationId,
+      table.createdAt,
+    ),
+    index("media_objects_uploader_idx").on(
+      table.tenantId,
+      table.uploaderId,
+    ),
+    check("media_objects_size_check", sql`${table.size} > 0`),
+    check(
+      "media_objects_purpose_check",
+      sql`${table.purpose} in ('voice', 'video-message', 'attachment')`,
+    ),
+    check(
+      "media_objects_status_check",
+      sql`${table.status} in ('available', 'deleted')`,
+    ),
+  ],
+);
+
+export const calls = sqliteTable(
+  "calls",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    mode: text("mode", { enum: ["audio", "video"] }).notNull(),
+    status: text("status", {
+      enum: ["ringing", "active", "ended", "expired"],
+    })
+      .notNull()
+      .default("ringing"),
+    activeKey: text("active_key").default("active"),
+    clientNonce: text("client_nonce").notNull(),
+    requestHash: text("request_hash").notNull(),
+    createdAt: text("created_at").notNull().default(isoNow),
+    joinedAt: text("joined_at"),
+    endedAt: text("ended_at"),
+    expiresAt: text("expires_at").notNull(),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    uniqueIndex("calls_conversation_active_uidx").on(
+      table.tenantId,
+      table.conversationId,
+      table.activeKey,
+    ),
+    uniqueIndex("calls_creator_nonce_uidx").on(
+      table.tenantId,
+      table.createdBy,
+      table.clientNonce,
+    ),
+    index("calls_tenant_status_expiry_idx").on(
+      table.tenantId,
+      table.status,
+      table.expiresAt,
+    ),
+    index("calls_active_expiry_idx").on(table.activeKey, table.expiresAt),
+    index("calls_tenant_active_expiry_idx").on(
+      table.tenantId,
+      table.activeKey,
+      table.expiresAt,
+    ),
+    check("calls_mode_check", sql`${table.mode} in ('audio', 'video')`),
+    check(
+      "calls_status_check",
+      sql`${table.status} in ('ringing', 'active', 'ended', 'expired')`,
+    ),
+    check(
+      "calls_active_key_check",
+      sql`((${table.status} in ('ringing', 'active') and ${table.activeKey} = 'active') or (${table.status} in ('ended', 'expired') and ${table.activeKey} is null))`,
+    ),
+  ],
+);
+
+export const callParticipants = sqliteTable(
+  "call_participants",
+  {
+    tenantId: text("tenant_id").notNull(),
+    callId: text("call_id")
+      .notNull()
+      .references(() => calls.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    state: text("state", {
+      enum: ["invited", "joined", "left"],
+    }).notNull(),
+    activeKey: text("active_key").default("active"),
+    joinedAt: text("joined_at"),
+    leftAt: text("left_at"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "call_participants_pk",
+      columns: [table.callId, table.userId],
+    }),
+    uniqueIndex("call_participants_user_active_uidx").on(
+      table.tenantId,
+      table.userId,
+      table.activeKey,
+    ),
+    index("call_participants_call_idx").on(table.tenantId, table.callId),
+    check(
+      "call_participants_state_check",
+      sql`${table.state} in ('invited', 'joined', 'left')`,
+    ),
+    check(
+      "call_participants_active_key_check",
+      sql`((${table.state} in ('invited', 'joined') and ${table.activeKey} = 'active') or (${table.state} = 'left' and ${table.activeKey} is null))`,
+    ),
+  ],
+);
+
+export const callEvents = sqliteTable(
+  "call_events",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    callId: text("call_id")
+      .notNull()
+      .references(() => calls.id, { onDelete: "cascade" }),
+    fromUserId: text("from_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    toUserId: text("to_user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    eventType: text("event_type", {
+      enum: [
+        "call.started",
+        "participant.joined",
+        "call.ended",
+        "signal.offer",
+        "signal.answer",
+        "signal.ice",
+      ],
+    }).notNull(),
+    payloadJson: text("payload_json").notNull().default("{}"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (table) => [
+    index("call_events_tenant_call_cursor_idx").on(
+      table.tenantId,
+      table.callId,
+      table.createdAt,
+      table.id,
+    ),
+    index("call_events_expiry_idx").on(table.expiresAt),
+    index("call_events_tenant_expiry_idx").on(
+      table.tenantId,
+      table.expiresAt,
+    ),
+    index("call_events_recipient_idx").on(
+      table.tenantId,
+      table.toUserId,
+      table.createdAt,
+    ),
+    check(
+      "call_events_type_check",
+      sql`${table.eventType} in ('call.started', 'participant.joined', 'call.ended', 'signal.offer', 'signal.answer', 'signal.ice')`,
+    ),
+  ],
+);
+
 export const messages = sqliteTable(
   "messages",
   {
@@ -182,7 +575,7 @@ export const messages = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
     kind: text("kind", {
-      enum: ["text", "system", "file", "voice"],
+      enum: ["text", "system", "file", "voice", "video"],
     })
       .notNull()
       .default("text"),
@@ -191,6 +584,13 @@ export const messages = sqliteTable(
       (): AnySQLiteColumn => messages.id,
       { onDelete: "set null" },
     ),
+    forwardedFromId: text("forwarded_from_id").references(
+      (): AnySQLiteColumn => messages.id,
+      { onDelete: "set null" },
+    ),
+    mediaId: text("media_id").references(() => mediaObjects.id, {
+      onDelete: "set null",
+    }),
     clientNonce: text("client_nonce"),
     status: text("status", {
       enum: ["visible", "edited", "deleted", "redacted"],
@@ -207,6 +607,8 @@ export const messages = sqliteTable(
       table.createdAt,
     ),
     index("messages_reply_idx").on(table.replyToId),
+    index("messages_forwarded_from_idx").on(table.forwardedFromId),
+    index("messages_media_idx").on(table.mediaId),
     index("messages_tenant_conversation_sender_status_idx").on(
       table.tenantId,
       table.conversationId,
@@ -220,7 +622,7 @@ export const messages = sqliteTable(
     ),
     check(
       "messages_kind_check",
-      sql`${table.kind} in ('text', 'system', 'file', 'voice')`,
+      sql`${table.kind} in ('text', 'system', 'file', 'voice', 'video')`,
     ),
     check(
       "messages_status_check",
@@ -284,6 +686,65 @@ export const messageReactions = sqliteTable(
     check(
       "message_reactions_emoji_check",
       sql`length(${table.emoji}) between 1 and 16`,
+    ),
+  ],
+);
+
+export const messageReports = sqliteTable(
+  "message_reports",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    reporterId: text("reporter_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason", {
+      enum: ["spam", "harassment", "sensitive", "data_leak", "other"],
+    }).notNull(),
+    details: text("details"),
+    status: text("status", {
+      enum: ["open", "reviewing", "resolved", "dismissed"],
+    })
+      .notNull()
+      .default("open"),
+    resolution: text("resolution"),
+    reviewedBy: text("reviewed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    clientNonce: text("client_nonce"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+    resolvedAt: text("resolved_at"),
+  },
+  (table) => [
+    uniqueIndex("message_reports_reporter_message_uidx").on(
+      table.reporterId,
+      table.messageId,
+    ),
+    uniqueIndex("message_reports_nonce_uidx").on(
+      table.tenantId,
+      table.reporterId,
+      table.clientNonce,
+    ),
+    index("message_reports_tenant_status_created_idx").on(
+      table.tenantId,
+      table.status,
+      table.createdAt,
+    ),
+    index("message_reports_conversation_idx").on(table.conversationId),
+    check(
+      "message_reports_reason_check",
+      sql`${table.reason} in ('spam', 'harassment', 'sensitive', 'data_leak', 'other')`,
+    ),
+    check(
+      "message_reports_status_check",
+      sql`${table.status} in ('open', 'reviewing', 'resolved', 'dismissed')`,
     ),
   ],
 );
@@ -359,6 +820,31 @@ export const auditLog = sqliteTable(
   ],
 );
 
+export const featureFlags = sqliteTable(
+  "feature_flags",
+  {
+    tenantId: text("tenant_id").notNull(),
+    key: text("key").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+    description: text("description").notNull().default(""),
+    updatedBy: text("updated_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "feature_flags_pk",
+      columns: [table.tenantId, table.key],
+    }),
+    index("feature_flags_tenant_updated_idx").on(
+      table.tenantId,
+      table.updatedAt,
+    ),
+    check("feature_flags_enabled_check", sql`${table.enabled} in (0, 1)`),
+  ],
+);
+
 export const crmOutbox = sqliteTable(
   "crm_outbox",
   {
@@ -400,9 +886,19 @@ export const crmOutbox = sqliteTable(
 
 export type User = typeof users.$inferSelect;
 export type Tenant = typeof tenants.$inferSelect;
+export type AuthAccount = typeof authAccounts.$inferSelect;
+export type AuthSession = typeof authSessions.$inferSelect;
+export type OAuthFlow = typeof oauthFlows.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Member = typeof members.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type Receipt = typeof receipts.$inferSelect;
 export type MessageReaction = typeof messageReactions.$inferSelect;
+export type Invitation = typeof invitations.$inferSelect;
+export type MediaObject = typeof mediaObjects.$inferSelect;
+export type Call = typeof calls.$inferSelect;
+export type CallParticipant = typeof callParticipants.$inferSelect;
+export type CallEvent = typeof callEvents.$inferSelect;
+export type MessageReport = typeof messageReports.$inferSelect;
+export type FeatureFlag = typeof featureFlags.$inferSelect;
 export type OperationRequest = typeof operationRequests.$inferSelect;

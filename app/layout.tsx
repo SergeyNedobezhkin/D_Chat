@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
+import "./welcome.css";
 import { PwaRegister } from "./pwa-register";
 
 const geistSans = Geist({
@@ -84,8 +85,8 @@ export async function generateMetadata(): Promise<Metadata> {
       images: [
         {
           url: socialImageUrl,
-          width: 1728,
-          height: 906,
+          width: 1730,
+          height: 909,
           alt: "D_Chat — защищённая связь и единый CRM-контекст",
         },
       ],

@@ -1,5 +1,5 @@
-import { and, eq, inArray, ne } from "drizzle-orm";
-import { getDb } from "@/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { getD1Binding, getDb } from "@/db";
 import {
   auditLog,
   conversations,
@@ -12,6 +12,7 @@ import {
 import { validateResourceId } from "./access";
 import { requireTenantRole } from "./auth";
 import type { PublicConversation, PublicUser } from "./chat";
+import { isFeatureEnabled } from "./feature-access";
 import { ApiError, requiredString } from "./http";
 import {
   findOperationRequest,
@@ -98,7 +99,7 @@ export async function createConversation(
     );
   }
 
-  const participantIds = parseParticipantIds(input.participantIds).filter(
+  const participantIds = parseMemberIds(input).filter(
     (id) => id !== viewer.id,
   );
   const crm = parseCrmLink(input.crm);
@@ -138,10 +139,24 @@ export async function createConversation(
     kind,
     participantIds,
   );
+  if (kind === "direct") {
+    const existingDirectId = await findExistingDirectConversation(
+      viewer,
+      participants[0]!.id,
+    );
+    if (existingDirectId) {
+      return {
+        conversation: await loadConversation(viewer, existingDirectId),
+        outboxEventId: null,
+        deduplicated: true,
+      };
+    }
+  }
 
+  const crmSyncEnabled = await isFeatureEnabled(viewer.tenantId, "crm_sync");
   const now = new Date().toISOString();
   const conversationId = `conv_${crypto.randomUUID()}`;
-  const outboxEventId = `outbox_${conversationId}`;
+  const outboxEventId = crmSyncEnabled ? `outbox_${conversationId}` : null;
   const db = getDb();
   const conversationRow = {
     id: conversationId,
@@ -200,33 +215,37 @@ export async function createConversation(
         }),
         occurredAt: now,
       }),
-      db.insert(crmOutbox).values({
-        id: outboxEventId,
-        tenantId: viewer.tenantId,
-        aggregateType: "conversation",
-        aggregateId: conversationId,
-        eventType: "chat.conversation.created.v1",
-        payloadJson: JSON.stringify({
-          version: 1,
-          eventId: outboxEventId,
-          tenantId: viewer.tenantId,
-          occurredAt: now,
-          conversation: {
-            id: conversationId,
-            kind,
-            ...(contentIncluded ? { title } : {}),
-          },
-          crm,
-          security: {
-            level: securityLevel,
-            contentIncluded,
-          },
-        }),
-        status: "pending",
-        attempts: 0,
-        availableAt: now,
-        createdAt: now,
-      }),
+      ...(outboxEventId
+        ? [
+            db.insert(crmOutbox).values({
+              id: outboxEventId,
+              tenantId: viewer.tenantId,
+              aggregateType: "conversation",
+              aggregateId: conversationId,
+              eventType: "chat.conversation.created.v1",
+              payloadJson: JSON.stringify({
+                version: 1,
+                eventId: outboxEventId,
+                tenantId: viewer.tenantId,
+                occurredAt: now,
+                conversation: {
+                  id: conversationId,
+                  kind,
+                  ...(contentIncluded ? { title } : {}),
+                },
+                crm,
+                security: {
+                  level: securityLevel,
+                  contentIncluded,
+                },
+              }),
+              status: "pending",
+              attempts: 0,
+              availableAt: now,
+              createdAt: now,
+            }),
+          ]
+        : []),
       db.insert(operationRequests).values(
         operationRequestRow({
           viewer,
@@ -271,10 +290,9 @@ async function resolveParticipants(
   requestedIds: string[],
 ): Promise<User[]> {
   const db = getDb();
-  let participantRows: User[];
-
-  if (requestedIds.length > 0) {
-    participantRows = await db
+  const participantRows =
+    requestedIds.length > 0
+      ? await db
       .select()
       .from(users)
       .where(
@@ -283,7 +301,9 @@ async function resolveParticipants(
           eq(users.status, "active"),
           inArray(users.id, requestedIds),
         ),
-      );
+      )
+      : [];
+  if (requestedIds.length > 0) {
     if (participantRows.length !== requestedIds.length) {
       throw new ApiError(
         400,
@@ -291,28 +311,6 @@ async function resolveParticipants(
         "One or more participants are unavailable in this tenant.",
       );
     }
-  } else {
-    const candidates = await db
-      .select()
-      .from(users)
-      .where(
-        and(
-          eq(users.tenantId, viewer.tenantId),
-          eq(users.status, "active"),
-          ne(users.id, viewer.id),
-          eq(
-            users.accountType,
-            kind === "customer" ? "customer" : "internal",
-          ),
-        ),
-      )
-      .limit(kind === "direct" ? 1 : 4);
-    participantRows =
-      kind === "customer"
-        ? candidates.filter((user) => user.accountType === "customer").slice(0, 1)
-        : candidates
-            .filter((user) => user.accountType === "internal")
-            .slice(0, kind === "direct" ? 1 : 2);
   }
 
   if (
@@ -444,6 +442,56 @@ function parseParticipantIds(value: unknown): string[] {
     return validateResourceId(item, "participantId");
   }))];
   return result;
+}
+
+function parseMemberIds(input: Record<string, unknown>): string[] {
+  const canonical = parseParticipantIds(input.memberIds);
+  const legacy = parseParticipantIds(input.participantIds);
+  if (input.memberIds !== undefined && input.participantIds !== undefined) {
+    const canonicalKey = [...canonical].sort().join("\u0000");
+    const legacyKey = [...legacy].sort().join("\u0000");
+    if (canonicalKey !== legacyKey) {
+      throw new ApiError(
+        400,
+        "AMBIGUOUS_MEMBERS",
+        "memberIds and participantIds must contain the same users when both are provided.",
+      );
+    }
+  }
+  return input.memberIds !== undefined ? canonical : legacy;
+}
+
+async function findExistingDirectConversation(
+  viewer: User,
+  otherUserId: string,
+): Promise<string | null> {
+  const result = await getD1Binding()
+    .prepare(
+      `SELECT c.id
+       FROM conversations AS c
+       INNER JOIN members AS mine
+         ON mine.tenant_id = c.tenant_id
+        AND mine.conversation_id = c.id
+        AND mine.user_id = ?
+       INNER JOIN members AS theirs
+         ON theirs.tenant_id = c.tenant_id
+        AND theirs.conversation_id = c.id
+        AND theirs.user_id = ?
+       WHERE c.tenant_id = ?
+         AND c.kind = 'direct'
+         AND c.status = 'active'
+         AND (
+           SELECT COUNT(*)
+           FROM members AS all_members
+           WHERE all_members.tenant_id = c.tenant_id
+             AND all_members.conversation_id = c.id
+         ) = 2
+       ORDER BY c.created_at
+       LIMIT 1`,
+    )
+    .bind(viewer.id, otherUserId, viewer.tenantId)
+    .first<{ id: string }>();
+  return result?.id ?? null;
 }
 
 function parseCrmLink(value: unknown): {

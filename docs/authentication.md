@@ -1,0 +1,146 @@
+# D_Chat authentication
+
+Web/PWA поддерживает два контура идентификации:
+
+1. На Sites доверенная SIWC-идентификация из edge headers имеет приоритет.
+2. В self-hosted/Docker режиме приложение использует собственные аккаунты и
+   непрозрачные серверные сессии.
+
+Клиентские JWT для edge API не принимаются. `requireViewer()` сначала
+проверяет доверенную Sites identity, затем app session и после этого применяет
+обычные tenant/status/RBAC проверки.
+
+## Обязательные переменные
+
+```dotenv
+DCHAT_AUTH_SECRET=<не менее 32 случайных байт>
+DCHAT_PUBLIC_ORIGIN=https://chat.example.com
+DCHAT_SECURE_COOKIES=true
+DCHAT_TRUST_PROXY_HEADERS=enabled
+DCHAT_TRUST_SITES_IDENTITY=disabled
+```
+
+`DCHAT_AUTH_SECRET` используется для HMAC privacy/rate-limit fingerprints и
+AES-GCM защиты временного PKCE verifier. Он не должен попадать в Git, image
+layers или frontend bundle. В production храните его в secret manager.
+
+`DCHAT_PUBLIC_ORIGIN` должен быть origin без path. Production принимает только
+HTTPS. HTTP разрешён для `localhost`/`127.0.0.1`. Если TLS завершается на
+reverse proxy, он должен перезаписывать `X-Forwarded-For` и
+`X-Forwarded-Proto`; только после этого включайте
+`DCHAT_TRUST_PROXY_HEADERS=enabled`.
+
+На self-hosted окружениях оставляйте `DCHAT_TRUST_SITES_IDENTITY=disabled`,
+иначе пользователь сможет подделать identity headers при ошибочной настройке
+proxy. В Sites deployment задайте `enabled`: hostname не считается
+доказательством доверия, флаг нужен и для стандартного, и для custom domain.
+
+## HTTP API
+
+### Local account
+
+- `POST /api/auth/register`
+
+  ```json
+  {
+    "email": "owner@example.com",
+    "displayName": "D_Chat Owner",
+    "password": "a long private passphrase",
+    "clientNonce": "signup-5f24740c-2853-4e3e"
+  }
+  ```
+
+  `clientNonce` обеспечивает идемпотентность. Повтор с тем же nonce и другим
+  payload отклоняется. Новый пользователь получает изолированный tenant и
+  роль `owner`.
+
+- `POST /api/auth/login`
+
+  ```json
+  {
+    "email": "owner@example.com",
+    "password": "a long private passphrase"
+  }
+  ```
+
+- `POST /api/auth/logout` — отзывает digest сессии в D1 и очищает cookie.
+- `GET /api/auth/me` — возвращает текущего viewer, метод входа и доступность
+  провайдеров.
+- `GET /api/auth/providers` — публично сообщает, какие кнопки входа можно
+  показывать. Provider с отсутствующими secrets возвращается как `false`.
+
+Все POST routes требуют same-origin browser request. Пароль — 12–128
+символов. PBKDF2-SHA-256 использует уникальную 128-bit salt и 600 000
+итераций. Cookie `dchat_session` имеет `HttpOnly`, `SameSite=Lax`, `Path=/`,
+семидневный TTL и `Secure` в HTTPS/production. В D1 хранится только SHA-256
+digest токена. При новом входе текущая сессия ротируется; на пользователя
+оставляется не более десяти активных сессий.
+
+Login/register защищены атомарными D1 rate-limit buckets одновременно по
+адресу и нормализованному account discriminator. Значения bucket,
+client nonce, IP и user-agent хранятся только как keyed fingerprints.
+
+## GitHub OAuth
+
+Зарегистрируйте OAuth App с callback:
+
+```text
+https://chat.example.com/api/auth/oauth/github/callback
+```
+
+```dotenv
+DCHAT_GITHUB_CLIENT_ID=...
+DCHAT_GITHUB_CLIENT_SECRET=...
+```
+
+Начало входа:
+
+```text
+GET /api/auth/oauth/github/start?returnTo=/
+```
+
+Запрашиваются только `read:user user:email`. D_Chat принимает только
+подтверждённый GitHub email.
+
+## Google OAuth
+
+Создайте OAuth 2.0 Web application и добавьте exact redirect URI:
+
+```text
+https://chat.example.com/api/auth/oauth/google/callback
+```
+
+```dotenv
+DCHAT_GOOGLE_CLIENT_ID=...
+DCHAT_GOOGLE_CLIENT_SECRET=...
+```
+
+Начало входа:
+
+```text
+GET /api/auth/oauth/google/start?returnTo=/
+```
+
+Scopes ограничены `openid email profile`; аккаунт принимается только при
+`email_verified=true`.
+
+## OAuth security properties
+
+- `state` — одноразовый 256-bit random value, в D1 хранится его SHA-256.
+  Provider-scoped HttpOnly + SameSite=Lax cookie на десять минут привязывает
+  тот же state к браузеру, начавшему вход; callback строго сравнивает и всегда
+  очищает cookie. Переданная другому браузеру callback-ссылка вход не выполнит.
+- Оба провайдера используют PKCE S256.
+- PKCE verifier шифруется AES-GCM с привязкой к provider и state digest,
+  живёт не более десяти минут и помечается использованным до token exchange.
+- Callback URI строится только из `DCHAT_PUBLIC_ORIGIN`; callback с другого
+  origin отклоняется.
+- `returnTo` принимает только локальный path, поэтому open redirect
+  невозможен.
+- Provider access token используется только в памяти для загрузки профиля.
+  Access/refresh tokens не пишутся в D1, cookie, URL или browser storage.
+- После callback выполняется `303` redirect на чистый локальный URL, поэтому
+  authorization code не остаётся на странице приложения.
+
+Если provider credentials не заданы, start endpoint возвращает
+`503 OAUTH_PROVIDER_NOT_CONFIGURED`; фиктивного успешного входа нет.

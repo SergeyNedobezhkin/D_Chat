@@ -15,3 +15,12 @@ export function getD1Binding() {
 export function getDb() {
   return drizzle(getD1Binding(), { schema });
 }
+
+export function getMediaBinding(): R2Bucket {
+  if (!env.MEDIA) {
+    throw new Error(
+      "Cloudflare R2 binding `MEDIA` is unavailable. Configure the logical MEDIA binding before using uploads.",
+    );
+  }
+  return env.MEDIA;
+}

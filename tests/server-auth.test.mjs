@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const source = (path) => readFile(new URL(path, root), "utf8");
+
+test("app sessions are opaque, HttpOnly and persisted only as a digest", async () => {
+  const [session, schema, migration] = await Promise.all([
+    source("lib/server/session.ts"),
+    source("db/schema.ts"),
+    source("drizzle/0003_messy_dark_phoenix.sql"),
+  ]);
+
+  assert.match(session, /randomToken\(32\)/);
+  assert.match(session, /sha256Hex\(token\)/);
+  assert.match(session, /HttpOnly; SameSite=Lax/);
+  assert.match(session, /Max-Age=/);
+  assert.match(session, /revokeAppSession/);
+  assert.match(session, /MAX_ACTIVE_SESSIONS = 10/);
+  assert.match(
+    session,
+    /DCHAT_TRUST_PROXY_HEADERS !== "enabled"[\s\S]+return "direct-client"/,
+  );
+  assert.match(schema, /sessionHash: text\("session_hash"\)\.primaryKey\(\)/);
+  assert.doesNotMatch(schema, /sessionToken|session_token/);
+  assert.match(migration, /CREATE TABLE `auth_sessions`/);
+  assert.doesNotMatch(migration, /session_token/);
+});
+
+test("local auth uses hardened PBKDF2, validation, rate limits and idempotency", async () => {
+  const [cryptoSource, localAuth, registerRoute, loginRoute] =
+    await Promise.all([
+      source("lib/server/auth-crypto.ts"),
+      source("lib/server/local-auth.ts"),
+      source("app/api/auth/register/route.ts"),
+      source("app/api/auth/login/route.ts"),
+    ]);
+
+  assert.match(cryptoSource, /PASSWORD_ITERATIONS = 600_000/);
+  assert.match(cryptoSource, /PBKDF2/);
+  assert.match(cryptoSource, /timingSafeEqual/);
+  assert.match(cryptoSource, /AUTH_SECRET_MIN_BYTES = 32/);
+  assert.match(localAuth, /min: 12/);
+  assert.match(localAuth, /DUMMY_PASSWORD_HASH/);
+  assert.match(localAuth, /login-account/);
+  assert.match(localAuth, /register-account/);
+  assert.match(localAuth, /authRequests/);
+  assert.match(localAuth, /IDEMPOTENCY_KEY_REUSED/);
+  for (const route of [registerRoute, loginRoute]) {
+    assert.match(route, /requireSameOriginMutation\(request\)/);
+    assert.match(route, /ensureD1Schema\(\)/);
+    assert.match(route, /createAppSession/);
+    assert.match(route, /setSessionCookie/);
+  }
+});
+
+test("Sites identity remains first priority before the app-owned session", async () => {
+  const auth = await source("lib/server/auth.ts");
+  const sitesPosition = auth.indexOf("getTrustedSitesIdentity(request)");
+  const sessionPosition = auth.indexOf("findAppSessionViewer(request)");
+
+  assert.ok(sitesPosition > 0);
+  assert.ok(sessionPosition > sitesPosition);
+  assert.match(
+    auth,
+    /DCHAT_TRUST_SITES_IDENTITY[\s\S]+configured !== "enabled"/,
+  );
+  assert.match(auth, /method: "sites"/);
+  assert.match(auth, /method: "session"/);
+});
+
+test("OAuth is stateful, PKCE-protected, origin-pinned and token-ephemeral", async () => {
+  const [oauth, migration, startRoute, callbackRoute] = await Promise.all([
+    source("lib/server/oauth.ts"),
+    source("drizzle/0003_messy_dark_phoenix.sql"),
+    source("app/api/auth/oauth/[provider]/start/route.ts"),
+    source("app/api/auth/oauth/[provider]/callback/route.ts"),
+  ]);
+
+  assert.match(oauth, /code_challenge_method: "S256"/);
+  assert.match(oauth, /code_verifier: verifier/);
+  assert.match(oauth, /encryptOAuthVerifier/);
+  assert.match(oauth, /decryptOAuthVerifier/);
+  assert.match(oauth, /HttpOnly; SameSite=Lax/);
+  assert.match(oauth, /requireOAuthStateCookie/);
+  assert.match(oauth, /timingSafeTextEqual/);
+  assert.match(oauth, /OAUTH_FLOW_REPLAYED/);
+  assert.match(oauth, /DCHAT_PUBLIC_ORIGIN/);
+  assert.match(oauth, /OAUTH_CALLBACK_ORIGIN_MISMATCH/);
+  assert.match(oauth, /value\.startsWith\("\/\/"\)/);
+  assert.match(oauth, /email_verified !== true/);
+  assert.match(migration, /CREATE TABLE `oauth_flows`/);
+  assert.doesNotMatch(migration, /access_token|refresh_token/);
+  assert.match(startRoute, /requireSameOriginMutation\(request\)/);
+  assert.match(startRoute, /setOAuthStateCookie/);
+  assert.match(callbackRoute, /status: 303/);
+  assert.match(callbackRoute, /requireOAuthStateCookie/);
+  assert.match(callbackRoute, /clearOAuthStateCookie/);
+  assert.match(callbackRoute, /createAppSession/);
+  assert.doesNotMatch(callbackRoute, /access_token|refresh_token/);
+});
+
+test("logout revokes server state and clears the browser cookie", async () => {
+  const logoutRoute = await source("app/api/auth/logout/route.ts");
+  assert.match(logoutRoute, /requireSameOriginMutation\(request\)/);
+  assert.match(logoutRoute, /revokeAppSession\(request\)/);
+  assert.match(logoutRoute, /clearSessionCookie/);
+});

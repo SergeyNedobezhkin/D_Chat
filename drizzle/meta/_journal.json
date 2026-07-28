@@ -22,6 +22,34 @@
       "when": 1784836549958,
       "tag": "0002_black_mastermind",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1784875567514,
+      "tag": "0003_messy_dark_phoenix",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1785156935986,
+      "tag": "0004_curvy_squadron_supreme",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1785158936305,
+      "tag": "0005_huge_marvex",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1785160140975,
+      "tag": "0006_free_vertigo",
+      "breakpoints": true
     }
   ]
 }

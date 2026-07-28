@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+
+const root = new URL("../", import.meta.url);
+const source = (path) => readFile(new URL(path, root), "utf8");
+const migrationNames = [
+  "0000_dear_black_crow.sql",
+  "0001_rapid_wendigo.sql",
+  "0002_black_mastermind.sql",
+  "0003_messy_dark_phoenix.sql",
+  "0004_curvy_squadron_supreme.sql",
+  "0005_huge_marvex.sql",
+  "0006_free_vertigo.sql",
+];
+
+test("trusted Caddy origin is canonical and client proxy headers are overwritten", async () => {
+  const [http, oauth, caddy] = await Promise.all([
+    source("lib/server/http.ts"),
+    source("lib/server/oauth.ts"),
+    source("ops/Caddyfile"),
+  ]);
+
+  assert.match(http, /getCanonicalPublicOrigin\(request\)/);
+  assert.match(http, /DCHAT_PUBLIC_ORIGIN/);
+  assert.match(http, /DCHAT_TRUST_PROXY_HEADERS !== "enabled"/);
+  assert.match(http, /x-forwarded-proto/);
+  assert.match(http, /x-forwarded-host/);
+  assert.match(
+    oauth,
+    /getObservedRequestOrigin\(request\) !== getPublicOrigin\(request\)/,
+  );
+  assert.doesNotMatch(
+    oauth,
+    /new URL\(request\.url\)\.origin !== getPublicOrigin\(request\)/,
+  );
+
+  for (const header of [
+    "X-Forwarded-For",
+    "X-Real-IP",
+    "CF-Connecting-IP",
+    "X-Forwarded-Proto",
+    "X-Forwarded-Host",
+  ]) {
+    assert.equal(
+      caddy.match(new RegExp(`header_up ${header.replaceAll("-", "\\-")}`, "g"))
+        ?.length,
+      2,
+    );
+  }
+  assert.equal(caddy.match(/header_up -Forwarded/g)?.length, 2);
+});
+
+test("Docker starts only after baseline detection and pending D1 migrations", async () => {
+  const [dockerfile, entrypoint, envWriter, baseline] = await Promise.all([
+    source("Dockerfile.web"),
+    source("docker/web-entrypoint.sh"),
+    source("docker/write-worker-env.mjs"),
+    source("docker/d1-baseline.sql"),
+  ]);
+
+  assert.match(dockerfile, /COPY --from=build \/workspace\/drizzle \.\/migrations/);
+  assert.match(dockerfile, /docker\/d1-baseline\.sql/);
+  assert.match(envWriter, /migrations_dir:\s*"\/app\/migrations"/);
+  for (const variable of [
+    "DCHAT_TURN_URLS",
+    "DCHAT_TURN_USERNAME",
+    "DCHAT_TURN_CREDENTIAL",
+  ]) {
+    assert.match(envWriter, new RegExp(`"${variable}"`));
+  }
+  const baselinePosition = entrypoint.indexOf("d1 execute DB");
+  const migrationsPosition = entrypoint.indexOf("d1 migrations apply DB");
+  const serverPosition = entrypoint.indexOf('node "$WRANGLER" dev');
+  assert.ok(
+    baselinePosition > 0 &&
+      migrationsPosition > baselinePosition &&
+      serverPosition > migrationsPosition,
+  );
+  assert.match(entrypoint, /set -eu/);
+  assert.match(baseline, /CREATE TABLE IF NOT EXISTS d1_migrations/);
+  for (const name of migrationNames) {
+    assert.match(baseline, new RegExp(name.replaceAll(".", "\\.")));
+  }
+});
+
+test("D1 baseline upgrades fresh, pre-product and schema-init databases idempotently", async () => {
+  const baseline = await source("docker/d1-baseline.sql");
+  const migrations = new Map(
+    await Promise.all(
+      migrationNames.map(async (name) => [
+        name,
+        await source(`drizzle/${name}`),
+      ]),
+    ),
+  );
+  const productMigration = migrations.get(
+    "0004_curvy_squadron_supreme.sql",
+  );
+  assert.doesNotMatch(productMigration, /PRAGMA foreign_keys\s*=\s*OFF/i);
+  assert.match(productMigration, /PRAGMA defer_foreign_keys=ON/);
+  assert.match(productMigration, /__dchat_receipts_0004/);
+  assert.match(productMigration, /__dchat_message_reactions_0004/);
+  assert.match(
+    productMigration,
+    /REFERENCES `__new_messages`\(`id`\)/,
+  );
+
+  const fresh = new DatabaseSync(":memory:");
+  try {
+    fresh.exec("PRAGMA foreign_keys = ON");
+    fresh.exec(baseline);
+    assert.deepEqual(appliedNames(fresh), []);
+    applyPending(fresh, migrations);
+    assert.deepEqual(appliedNames(fresh), migrationNames);
+    assertSchemaCurrent(fresh);
+  } finally {
+    fresh.close();
+  }
+
+  const legacy = new DatabaseSync(":memory:");
+  try {
+    legacy.exec("PRAGMA foreign_keys = ON");
+    for (const name of migrationNames.slice(0, 4)) {
+      executeMigration(legacy, migrations.get(name));
+    }
+    seedLegacyMessagingData(legacy);
+    legacy.exec(baseline);
+    assert.deepEqual(appliedNames(legacy), migrationNames.slice(0, 4));
+    applyPending(legacy, migrations);
+    assert.deepEqual(appliedNames(legacy), migrationNames);
+    assertSchemaCurrent(legacy);
+    assertMessagingDataPreserved(legacy);
+  } finally {
+    legacy.close();
+  }
+
+  const schemaInitEquivalent = new DatabaseSync(":memory:");
+  try {
+    schemaInitEquivalent.exec("PRAGMA foreign_keys = ON");
+    for (const name of migrationNames) {
+      executeMigration(schemaInitEquivalent, migrations.get(name));
+    }
+    schemaInitEquivalent.exec(baseline);
+    schemaInitEquivalent.exec(baseline);
+    assert.deepEqual(appliedNames(schemaInitEquivalent), migrationNames);
+    assertSchemaCurrent(schemaInitEquivalent);
+  } finally {
+    schemaInitEquivalent.close();
+  }
+});
+
+test("call expiry cleanup is scheduled, indexed and removed from every signal poll", async () => {
+  const [calls, maintenance, worker, vite, schema, migration] =
+    await Promise.all([
+      source("lib/server/calls.ts"),
+      source("lib/server/call-maintenance.ts"),
+      source("worker/index.ts"),
+      source("vite.config.ts"),
+      source("db/schema.ts"),
+      source("drizzle/0006_free_vertigo.sql"),
+    ]);
+
+  assert.doesNotMatch(calls, /cleanupExpiredCalls/);
+  assert.match(calls, /maybeCleanupExpiredCallState/);
+  assert.match(maintenance, /LAZY_CLEANUP_INTERVAL_MS = 60_000/);
+  assert.match(maintenance, /tenant_id = \? AND active_key = 'active'/);
+  assert.match(worker, /async scheduled\(/);
+  assert.match(worker, /cleanupExpiredCallState\(env\.DB/);
+  assert.match(vite, /crons:\s*\["\*\/5 \* \* \* \*"\]/);
+  for (const index of [
+    "calls_active_expiry_idx",
+    "calls_tenant_active_expiry_idx",
+    "call_events_tenant_expiry_idx",
+  ]) {
+    assert.match(schema, new RegExp(index));
+    assert.match(migration, new RegExp(index));
+  }
+});
+
+function applyPending(database, migrations) {
+  for (const [name, sql] of migrations) {
+    if (appliedNames(database).includes(name)) continue;
+    executeMigration(database, sql);
+    database
+      .prepare("INSERT INTO d1_migrations (name) VALUES (?)")
+      .run(name);
+  }
+}
+
+function executeMigration(database, sql) {
+  assert.equal(typeof sql, "string");
+  database.exec("BEGIN");
+  try {
+    for (const statement of sql.split("--> statement-breakpoint")) {
+      if (statement.trim()) database.exec(statement);
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function appliedNames(database) {
+  return database
+    .prepare("SELECT name FROM d1_migrations ORDER BY id")
+    .all()
+    .map((row) => row.name);
+}
+
+function assertSchemaCurrent(database) {
+  const messageColumns = database
+    .prepare("PRAGMA table_info(messages)")
+    .all()
+    .map((row) => row.name);
+  assert.ok(messageColumns.includes("forwarded_from_id"));
+  assert.ok(messageColumns.includes("media_id"));
+  const messageForeignKeys = database
+    .prepare("PRAGMA foreign_key_list(messages)")
+    .all();
+  for (const column of ["reply_to_id", "forwarded_from_id"]) {
+    assert.equal(
+      messageForeignKeys.find((row) => row.from === column)?.table,
+      "messages",
+    );
+  }
+  for (const table of ["calls", "call_participants", "call_events"]) {
+    assert.ok(
+      database
+        .prepare(
+          "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+        )
+        .get(table),
+    );
+  }
+  for (const index of [
+    "calls_active_expiry_idx",
+    "calls_tenant_active_expiry_idx",
+    "call_events_tenant_expiry_idx",
+  ]) {
+    assert.ok(
+      database
+        .prepare(
+          "SELECT 1 AS present FROM sqlite_master WHERE type = 'index' AND name = ?",
+        )
+        .get(index),
+    );
+  }
+}
+
+function seedLegacyMessagingData(database) {
+  database.exec(`
+    INSERT INTO tenants (id, slug, name)
+    VALUES ('tenant_seed', 'seed', 'Seed tenant');
+    INSERT INTO users (id, tenant_id, email, display_name)
+    VALUES
+      ('user_seed_1', 'tenant_seed', 'one@example.test', 'One'),
+      ('user_seed_2', 'tenant_seed', 'two@example.test', 'Two');
+    INSERT INTO conversations (
+      id, tenant_id, kind, title, created_by
+    ) VALUES (
+      'conversation_seed', 'tenant_seed', 'direct', 'Seed chat', 'user_seed_1'
+    );
+    INSERT INTO members (tenant_id, conversation_id, user_id, role)
+    VALUES
+      ('tenant_seed', 'conversation_seed', 'user_seed_1', 'owner'),
+      ('tenant_seed', 'conversation_seed', 'user_seed_2', 'member');
+    INSERT INTO messages (
+      id, tenant_id, conversation_id, sender_id, kind, body, reply_to_id
+    ) VALUES
+      (
+        'message_seed_1', 'tenant_seed', 'conversation_seed',
+        'user_seed_1', 'text', 'First', NULL
+      ),
+      (
+        'message_seed_2', 'tenant_seed', 'conversation_seed',
+        'user_seed_2', 'text', 'Reply', 'message_seed_1'
+      );
+    INSERT INTO receipts (
+      tenant_id, message_id, user_id, delivered_at, read_at
+    ) VALUES (
+      'tenant_seed', 'message_seed_1', 'user_seed_2',
+      '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z'
+    );
+    INSERT INTO message_reactions (
+      tenant_id, message_id, user_id, emoji
+    ) VALUES (
+      'tenant_seed', 'message_seed_1', 'user_seed_2', '👍'
+    );
+  `);
+}
+
+function assertMessagingDataPreserved(database) {
+  assert.equal(
+    database
+      .prepare("SELECT reply_to_id FROM messages WHERE id = 'message_seed_2'")
+      .get()?.reply_to_id,
+    "message_seed_1",
+  );
+  assert.equal(
+    database.prepare("SELECT COUNT(*) AS value FROM receipts").get()?.value,
+    1,
+  );
+  assert.equal(
+    database
+      .prepare("SELECT COUNT(*) AS value FROM message_reactions")
+      .get()?.value,
+    1,
+  );
+  assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+  database.exec(`
+    INSERT INTO messages (
+      id, tenant_id, conversation_id, sender_id, kind, body
+    ) VALUES (
+      'message_seed_video', 'tenant_seed', 'conversation_seed',
+      'user_seed_1', 'video', ''
+    )
+  `);
+}

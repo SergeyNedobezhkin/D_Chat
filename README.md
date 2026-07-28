@@ -15,6 +15,8 @@ web-срез, edge API для демонстрации и каркас enterpris
 - D1/Drizzle: пользователи, чаты, участники, сообщения, receipts, audit и CRM
   outbox.
 - Tenant/membership/RBAC проверки на сервере.
+- App-owned auth для self-hosted режима: local register/login, непрозрачные
+  серверные сессии и OAuth 2.0 + PKCE через GitHub/Google.
 - NestJS/Fastify enterprise API с PostgreSQL/Prisma, Redis, Socket.IO,
   access JWT и ротацией opaque refresh tokens.
 - Версионированные контракты событий в `@d-chat/contracts`.
@@ -48,6 +50,13 @@ npm run dev
 
 Локальный интерфейс откроется на `http://localhost:3000`.
 
+Для локальной регистрации и входа задайте `DCHAT_AUTH_SECRET` длиной не менее
+32 случайных байт. D_Chat хранит пароль как PBKDF2-SHA-256 hash, а session
+cookie — только в виде SHA-256 digest в D1. На loopback HTTP допустим
+`DCHAT_SECURE_COOKIES=false`; на любом общем стенде включите HTTPS и значение
+`true`. Полная настройка провайдеров и redirect URI описана в
+[`docs/authentication.md`](docs/authentication.md).
+
 Для изолированной локальной демонстрации edge API можно временно задать
 `DCHAT_DEMO_BOOTSTRAP=enabled`. Флаг создаёт ограниченный набор D1-данных при
 первом аутентифицированном входе и не должен включаться в публичной или общей
@@ -55,26 +64,46 @@ npm run dev
 аутентифицированный пользователь сможет создать или восстановить demo-owner.
 Значение по умолчанию в `.env.example` — `disabled`.
 
-## Локальная инфраструктура enterprise API
+## Полный запуск в Docker
 
-Создайте локальные env-файлы, не добавляя их в Git:
+Полный локальный контур поднимает web/PWA, enterprise API, PostgreSQL, Redis
+и MinIO. Все host-порты по умолчанию доступны только через `127.0.0.1`.
 
 ```powershell
-Copy-Item .env.example .env
-Copy-Item apps/api/.env.example apps/api/.env
-docker compose up -d postgres redis minio
-npm run contracts:build
-npm run api:prisma:generate
-npm run api:prisma:migrate
-npm run api:dev
+Copy-Item .env.docker.example .env
+# Замените все локальные credentials в .env
+docker compose build
+docker compose up -d
+docker compose ps
 ```
 
-API использует `http://localhost:3001/api/v1`, Socket.IO namespace `/chat`.
-MinIO зарезервирован под следующий срез вложений; текущий API не принимает
-файлы, пока не добавлены malware scanning и signed URLs.
+PWA откроется на `http://localhost:3000`, API readiness — на
+`http://localhost:3001/api/v1/health/ready`, MinIO console — на
+`http://localhost:9001`.
 
-Значения в `.env.example` предназначены только для loopback-разработки.
-Production secrets должны храниться в Vault/KMS и ротироваться.
+Compose автоматически применяет reviewable Prisma migrations отдельным job
+до запуска API, создаёт приватный MinIO bucket и сохраняет PostgreSQL, Redis,
+MinIO и локальный D1 в named volumes.
+
+Архитектурные ограничения локального Workerd/D1, правила масштабирования API,
+production security baseline и команды эксплуатации описаны в
+[`docs/docker.md`](docs/docker.md).
+
+Для закрытого облачного пилота добавлен TLS-профиль с Caddy:
+
+```powershell
+Copy-Item .env.cloud.example .env
+# Заполните домен и все secrets
+docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d --build
+```
+
+Пошаговая настройка Timeweb Cloud/VPS, Google OAuth, DNS, backups и границы
+single-node масштабирования описаны в
+[`docs/timeweb-cloud.md`](docs/timeweb-cloud.md).
+
+Если нужен только прежний infrastructure-only режим для запуска API с host
+Node.js, используйте `docker compose up -d postgres redis minio`, затем команды
+из `apps/api/README.md`.
 
 ## Проверки
 
@@ -97,6 +126,9 @@ npm test
 - Access JWT короткоживущий. Refresh token хранится в БД только как SHA-256
   digest, ротируется после каждого применения, а повторное использование
   отзывает всю token family.
+- В web/edge-контуре Sites identity имеет приоритет. В self-hosted режиме
+  используются HttpOnly + SameSite=Lax app sessions; заголовки Sites не
+  доверяются без явного `DCHAT_TRUST_SITES_IDENTITY=enabled`.
 - Confidential/restricted сообщения по умолчанию попадают в CRM outbox без
   текста. Передача содержимого требует явной политики интеграции.
 - PWA не может гарантированно запретить скриншоты. D_Chat использует

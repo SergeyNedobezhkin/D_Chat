@@ -17,7 +17,7 @@ test("demo provisioning is explicitly gated and keeps production identity mandat
     /process\.env\.DCHAT_DEMO_BOOTSTRAP === "enabled"/,
   );
   assert.match(demo, /assertDemoBootstrapEnabled\(\);/);
-  assert.match(demo, /getRequestIdentity\(request\)/);
+  assert.match(demo, /getTrustedSitesIdentity\(request\)/);
   assert.match(
     demo,
     /process\.env\.NODE_ENV === "development" && isDemoBootstrapEnabled\(\)/,

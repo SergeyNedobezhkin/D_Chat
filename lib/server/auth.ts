@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { tenants, users, type User } from "@/db/schema";
 import { ApiError } from "./http";
+import { findAppSessionViewer } from "./session";
 
 const USER_EMAIL_HEADER = "oai-authenticated-user-email";
 const USER_FULL_NAME_HEADER = "oai-authenticated-user-full-name";
@@ -12,6 +13,11 @@ const PERCENT_ENCODED_UTF8 = "percent-encoded-utf-8";
 export type RequestIdentity = {
   email: string;
   displayName: string;
+};
+
+export type ResolvedViewer = {
+  viewer: User;
+  method: "sites" | "session" | "development-demo";
 };
 
 export function normalizeIdentityEmail(
@@ -58,26 +64,55 @@ export function getRequestIdentity(request: Request): RequestIdentity {
   };
 }
 
-export async function requireViewer(request: Request): Promise<User> {
-  let identity: RequestIdentity;
-  try {
-    identity = getRequestIdentity(request);
-  } catch (error) {
-    const allowFixedDevelopmentIdentity =
-      process.env.NODE_ENV === "development" &&
-      process.env.DCHAT_DEMO_BOOTSTRAP === "enabled";
-    if (
-      !allowFixedDevelopmentIdentity ||
-      !(error instanceof ApiError) ||
-      error.code !== "AUTH_REQUIRED"
-    ) {
-      throw error;
-    }
-    identity = {
-      email: "demo.owner@dchat.local",
-      displayName: "D_Chat Demo Owner",
+export async function resolveRequestViewer(
+  request: Request,
+): Promise<ResolvedViewer> {
+  const sitesIdentity = getTrustedSitesIdentity(request);
+  if (sitesIdentity) {
+    return {
+      viewer: await loadActiveViewerByEmail(sitesIdentity.email),
+      method: "sites",
     };
   }
+
+  const sessionViewer = await findAppSessionViewer(request);
+  if (sessionViewer) {
+    return { viewer: sessionViewer, method: "session" };
+  }
+
+  const allowFixedDevelopmentIdentity =
+    process.env.NODE_ENV === "development" &&
+    process.env.DCHAT_DEMO_BOOTSTRAP === "enabled";
+  if (allowFixedDevelopmentIdentity) {
+    return {
+      viewer: await loadActiveViewerByEmail("demo.owner@dchat.local"),
+      method: "development-demo",
+    };
+  }
+
+  throw new ApiError(
+    401,
+    "AUTH_REQUIRED",
+    "Sign in to access this D_Chat workspace.",
+  );
+}
+
+export async function requireViewer(request: Request): Promise<User> {
+  return (await resolveRequestViewer(request)).viewer;
+}
+
+export function getTrustedSitesIdentity(
+  request: Request,
+): RequestIdentity | null {
+  const emailHeader = request.headers.get(USER_EMAIL_HEADER);
+  if (!emailHeader) return null;
+
+  const configured = process.env.DCHAT_TRUST_SITES_IDENTITY;
+  if (configured !== "enabled") return null;
+  return getRequestIdentity(request);
+}
+
+async function loadActiveViewerByEmail(email: string): Promise<User> {
   const [account] = await getDb()
     .select({
       viewer: users,
@@ -85,7 +120,7 @@ export async function requireViewer(request: Request): Promise<User> {
     })
     .from(users)
     .innerJoin(tenants, eq(tenants.id, users.tenantId))
-    .where(eq(users.email, identity.email))
+    .where(eq(users.email, email))
     .limit(1);
 
   if (!account) {

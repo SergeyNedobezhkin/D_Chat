@@ -1,0 +1,672 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import Image from "next/image";
+import {
+  ArrowRight,
+  Check,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  LockKeyhole,
+  Mail,
+  ShieldCheck,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
+import { DChatShell } from "./DChatShell";
+
+type ViewerIdentity = {
+  id?: string;
+  displayName: string;
+  email: string;
+};
+
+type AuthMethod = "sites" | "session";
+type AuthState =
+  | { status: "checking"; viewer: null; method: null }
+  | { status: "anonymous"; viewer: null; method: null }
+  | {
+      status: "authenticated";
+      viewer: ViewerIdentity;
+      method: AuthMethod;
+    };
+
+type ProviderAvailability = {
+  local: boolean;
+  github: boolean;
+  google: boolean;
+};
+
+type AuthResponse = {
+  viewer?: {
+    id?: string;
+    displayName?: string;
+    email?: string;
+  };
+  auth?: {
+    method?: AuthMethod;
+  };
+  providers?: Partial<ProviderAvailability>;
+  error?: {
+    code?: string;
+    message?: string;
+  };
+};
+
+const ONBOARDING_STORAGE_KEY = "dchat:onboarding:v2";
+const defaultProviders: ProviderAvailability = {
+  local: false,
+  github: false,
+  google: false,
+};
+
+function isViewer(
+  viewer: AuthResponse["viewer"],
+): viewer is Required<Pick<NonNullable<AuthResponse["viewer"]>, "displayName" | "email">> &
+  NonNullable<AuthResponse["viewer"]> {
+  return Boolean(viewer?.displayName && viewer.email);
+}
+
+function getFriendlyAuthError(payload: AuthResponse, fallback: string): string {
+  switch (payload.error?.code) {
+    case "INVALID_CREDENTIALS":
+    case "AUTH_INVALID_CREDENTIALS":
+      return "Проверьте почту и пароль.";
+    case "EMAIL_ALREADY_EXISTS":
+    case "ACCOUNT_EXISTS":
+    case "ACCOUNT_ALREADY_EXISTS":
+      return "Аккаунт с такой почтой уже существует.";
+    case "WEAK_PASSWORD":
+      return "Используйте не менее 12 непробельных символов.";
+    case "AUTH_RATE_LIMITED":
+    case "RATE_LIMITED":
+      return "Слишком много попыток. Подождите немного и повторите вход.";
+    default:
+      return fallback;
+  }
+}
+
+function getFriendlyOAuthError(code: string): string {
+  switch (code) {
+    case "OAUTH_ACCESS_DENIED":
+      return "Вход через провайдера отменён.";
+    case "OAUTH_FLOW_EXPIRED":
+    case "OAUTH_FLOW_INVALID":
+    case "OAUTH_FLOW_REPLAYED":
+      return "Сессия внешнего входа истекла. Попробуйте ещё раз.";
+    case "OAUTH_VERIFIED_EMAIL_REQUIRED":
+      return "Провайдер не подтвердил рабочую почту аккаунта.";
+    case "OAUTH_ACCOUNT_CONFLICT":
+      return "Этот внешний аккаунт уже связан с другим пользователем.";
+    default:
+      return "Не удалось завершить внешний вход. Попробуйте ещё раз.";
+  }
+}
+
+function hasCompletedOnboarding(): boolean {
+  try {
+    return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === "complete";
+  } catch {
+    return false;
+  }
+}
+
+function rememberCompletedOnboarding(): void {
+  try {
+    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "complete");
+  } catch {
+    // Hardened browsers may disable local storage; onboarding still completes.
+  }
+}
+
+function ProviderGlyph({ provider }: { provider: "github" | "google" }) {
+  if (provider === "github") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M12 .9a11.2 11.2 0 0 0-3.54 21.82c.56.1.77-.24.77-.54v-2.16c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.4-1.22.71-1.5-2.5-.28-5.12-1.25-5.12-5.56 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.62 1.55.23 2.7.12 2.98.72.79 1.16 1.79 1.16 3.02 0 4.32-2.63 5.27-5.13 5.55.4.35.76 1.03.76 2.08v3.09c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .9Z"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285f4"
+        d="M21.56 12.25c0-.71-.06-1.4-.18-2.05H12v3.87h5.36a4.58 4.58 0 0 1-1.99 3v2.51h3.22c1.89-1.74 2.97-4.3 2.97-7.33Z"
+      />
+      <path
+        fill="#34a853"
+        d="M12 22c2.7 0 4.96-.89 6.61-2.42l-3.22-2.51c-.9.6-2.04.95-3.39.95-2.6 0-4.81-1.76-5.6-4.13H3.08v2.59A10 10 0 0 0 12 22Z"
+      />
+      <path
+        fill="#fbbc05"
+        d="M6.4 13.89A6 6 0 0 1 6.09 12c0-.66.11-1.3.31-1.89V7.52H3.08A10 10 0 0 0 2 12c0 1.61.39 3.14 1.08 4.48l3.32-2.59Z"
+      />
+      <path
+        fill="#ea4335"
+        d="M12 5.98c1.47 0 2.79.5 3.83 1.5l2.87-2.87A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.92 5.52l3.32 2.59c.79-2.37 3-4.13 5.6-4.13Z"
+      />
+    </svg>
+  );
+}
+
+export function DChatExperience({
+  platformUser,
+  platformSignOutPath,
+}: {
+  platformUser: ViewerIdentity | null;
+  platformSignOutPath: string;
+}) {
+  const [auth, setAuth] = useState<AuthState>(() =>
+    platformUser
+      ? {
+          status: "authenticated",
+          viewer: platformUser,
+          method: "sites",
+        }
+      : { status: "checking", viewer: null, method: null },
+  );
+  const [providers, setProviders] =
+    useState<ProviderAvailability>(defaultProviders);
+  const [providersReady, setProvidersReady] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(true);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
+  const applyProviders = useCallback(
+    (next: Partial<ProviderAvailability> | undefined) => {
+      if (!next) return;
+      setProviders((current) => ({ ...current, ...next }));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const currentUrl = new URL(window.location.href);
+    const oauthError = currentUrl.searchParams.get("authError");
+    if (!oauthError) return;
+    queueMicrotask(() => setAuthError(getFriendlyOAuthError(oauthError)));
+    currentUrl.searchParams.delete("authError");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+    );
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function resolveSession() {
+      if (platformUser) {
+        if (hasCompletedOnboarding()) {
+          setShowWelcome(false);
+        }
+        return;
+      }
+
+      try {
+        const response = await fetch("/api/auth/me", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const payload = (await response.json().catch(() => ({}))) as AuthResponse;
+        if (cancelled) return;
+        applyProviders(payload.providers);
+        if (payload.providers) setProvidersReady(true);
+
+        if (response.ok && isViewer(payload.viewer)) {
+          setAuth({
+            status: "authenticated",
+            viewer: {
+              id: payload.viewer.id,
+              displayName: payload.viewer.displayName,
+              email: payload.viewer.email,
+            },
+            method: payload.auth?.method === "sites" ? "sites" : "session",
+          });
+          if (hasCompletedOnboarding()) {
+            setShowWelcome(false);
+          }
+        } else {
+          setAuth({ status: "anonymous", viewer: null, method: null });
+        }
+      } catch {
+        if (!cancelled) {
+          setAuth({ status: "anonymous", viewer: null, method: null });
+        }
+      }
+
+      try {
+        const response = await fetch("/api/auth/providers", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const payload = (await response.json().catch(() => ({}))) as AuthResponse;
+        if (!cancelled) {
+          if (response.ok) applyProviders(payload.providers);
+          setProvidersReady(true);
+        }
+      } catch {
+        if (!cancelled) setProvidersReady(true);
+      }
+    }
+
+    void resolveSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyProviders, platformUser]);
+
+  const firstName = useMemo(() => {
+    if (auth.status !== "authenticated") return "";
+    return auth.viewer.displayName.trim().split(/\s+/)[0] || "коллега";
+  }, [auth]);
+
+  function completeWelcome() {
+    rememberCompletedOnboarding();
+    setShowWelcome(false);
+  }
+
+  async function submitCredentials(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+
+    setSubmitting(true);
+    setAuthError(null);
+    const endpoint =
+      authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          email,
+          password,
+          ...(authMode === "register" ? { displayName } : {}),
+          clientNonce: crypto.randomUUID(),
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as AuthResponse;
+
+      if (!response.ok || !isViewer(payload.viewer)) {
+        setAuthError(
+          getFriendlyAuthError(
+            payload,
+            authMode === "register"
+              ? "Не удалось создать аккаунт."
+              : "Не удалось войти в D_Chat.",
+          ),
+        );
+        return;
+      }
+
+      applyProviders(payload.providers);
+      setAuth({
+        status: "authenticated",
+        viewer: {
+          id: payload.viewer.id,
+          displayName: payload.viewer.displayName,
+          email: payload.viewer.email,
+        },
+        method: payload.auth?.method === "sites" ? "sites" : "session",
+      });
+      setPassword("");
+      rememberCompletedOnboarding();
+      setShowWelcome(false);
+    } catch {
+      setAuthError("Сервис входа временно недоступен. Проверьте соединение.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function signOut() {
+    if (auth.status !== "authenticated") return;
+    if (auth.method === "sites") {
+      window.location.assign(platformSignOutPath);
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        throw new Error("logout rejected");
+      }
+      setAuth({ status: "anonymous", viewer: null, method: null });
+      setShowWelcome(true);
+      setAuthMode("login");
+      setPassword("");
+      setAuthError(null);
+    } catch {
+      setSessionNotice(
+        "Не удалось завершить защищённую сессию. Проверьте соединение и повторите выход.",
+      );
+      window.setTimeout(() => setSessionNotice(null), 5_000);
+    }
+  }
+
+  if (auth.status === "authenticated" && !showWelcome) {
+    return (
+      <div className="dchat-experience-shell">
+        <DChatShell
+          currentUser={{
+            name: auth.viewer.displayName,
+            email: auth.viewer.email,
+          }}
+          authMethod={auth.method}
+          onRequestSignOut={() => void signOut()}
+        />
+        {sessionNotice && (
+          <div className="dchat-session-notice" role="alert">
+            <LockKeyhole size={16} />
+            {sessionNotice}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const isChecking = auth.status === "checking";
+  const isAuthenticatedWelcome = auth.status === "authenticated";
+
+  return (
+    <main className="welcome-screen">
+      <div className="welcome-noise" aria-hidden="true" />
+      <div className="welcome-orbit welcome-orbit-one" aria-hidden="true" />
+      <div className="welcome-orbit welcome-orbit-two" aria-hidden="true" />
+
+      <section className="welcome-art" aria-label="Добро пожаловать в D_Chat">
+        <div className="welcome-art-halo" aria-hidden="true" />
+        <picture className="welcome-art-picture">
+          <source
+            media="(max-width: 540px)"
+            srcSet="/welcome-dchat-v2-mobile.webp"
+          />
+          <Image
+            className="welcome-art-image"
+            src="/welcome-dchat-v2.webp"
+            alt=""
+            fill
+            priority
+            unoptimized
+            sizes="(max-width: 540px) 124vw, min(1130px, 100vw)"
+          />
+        </picture>
+        <div className="welcome-art-vignette" aria-hidden="true" />
+        <div className="welcome-portal-pulse" aria-hidden="true" />
+        <div className="welcome-particles" aria-hidden="true">
+          {Array.from({ length: 14 }, (_, index) => (
+            <i key={index} />
+          ))}
+        </div>
+      </section>
+
+      <section
+        className={`welcome-dock ${
+          isAuthenticatedWelcome ? "welcome-dock-compact" : ""
+        }`}
+      >
+        <div className="welcome-brand" aria-label="D_Chat">
+          <span className="welcome-brand-mark">D</span>
+          <span>
+            <strong>D_Chat</strong>
+            <small>SECURE WORKSPACE</small>
+          </span>
+        </div>
+
+        {isChecking ? (
+          <div className="welcome-loading" role="status">
+            <LoaderCircle size={22} className="welcome-spinner" />
+            <span>Проверяем защищённую сессию…</span>
+          </div>
+        ) : isAuthenticatedWelcome ? (
+          <div className="welcome-returning">
+            <span className="welcome-kicker">
+              <ShieldCheck size={15} />
+              Контур подтверждён
+            </span>
+            <h1>Всё готово, {firstName}</h1>
+            <p>
+              Командные и клиентские диалоги собраны в одном защищённом
+              пространстве.
+            </p>
+            <button
+              type="button"
+              className="welcome-primary"
+              onClick={completeWelcome}
+            >
+              Войти в рабочее пространство
+              <ArrowRight size={18} />
+            </button>
+            <span className="welcome-identity">
+              <Check size={14} />
+              {auth.viewer.email}
+            </span>
+          </div>
+        ) : (
+          <div className="welcome-auth">
+            <div className="welcome-auth-copy">
+              <span className="welcome-kicker">
+                <Sparkles size={15} />
+                Новый уровень корпоративной связи
+              </span>
+              <h1>{authMode === "login" ? "С возвращением" : "Создайте пространство"}</h1>
+              <p>
+                Войдите в D_Chat — сообщения, клиенты и CRM-контекст уже рядом.
+              </p>
+            </div>
+
+            <div className="welcome-auth-card">
+              {providers.local && (
+                <div
+                  className="welcome-auth-tabs"
+                  role="group"
+                  aria-label="Режим авторизации"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={authMode === "login"}
+                    className={authMode === "login" ? "is-active" : ""}
+                    onClick={() => {
+                      setAuthMode("login");
+                      setAuthError(null);
+                    }}
+                  >
+                    Войти
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={authMode === "register"}
+                    className={authMode === "register" ? "is-active" : ""}
+                    onClick={() => {
+                      setAuthMode("register");
+                      setAuthError(null);
+                    }}
+                  >
+                    Создать аккаунт
+                  </button>
+                </div>
+              )}
+
+              {authError && (
+                <p className="welcome-form-error" role="alert">
+                  {authError}
+                </p>
+              )}
+
+              {(providers.github || providers.google) && (
+                <>
+                  <div className="welcome-provider-grid">
+                    {providers.google && (
+                      <a
+                        className="welcome-provider"
+                        href="/api/auth/oauth/google/start?returnTo=%2F"
+                      >
+                        <ProviderGlyph provider="google" />
+                        Google
+                      </a>
+                    )}
+                    {providers.github && (
+                      <a
+                        className="welcome-provider"
+                        href="/api/auth/oauth/github/start?returnTo=%2F"
+                      >
+                        <ProviderGlyph provider="github" />
+                        GitHub
+                      </a>
+                    )}
+                  </div>
+                  {providers.local && (
+                    <div className="welcome-divider">
+                      <span>или с рабочей почтой</span>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {providers.local ? (
+                <form className="welcome-form" onSubmit={submitCredentials}>
+                  {authMode === "register" && (
+                    <label className="welcome-field">
+                      <span>Имя и фамилия</span>
+                      <span className="welcome-input-wrap">
+                        <UserRound size={17} />
+                        <input
+                          name="displayName"
+                          value={displayName}
+                          onChange={(event) => setDisplayName(event.target.value)}
+                          autoComplete="name"
+                          minLength={2}
+                          maxLength={80}
+                          placeholder="Алексей Смирнов"
+                          required
+                        />
+                      </span>
+                    </label>
+                  )}
+
+                  <label className="welcome-field">
+                    <span>Рабочая почта</span>
+                    <span className="welcome-input-wrap">
+                      <Mail size={17} />
+                      <input
+                        name="email"
+                        type="email"
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        autoComplete="email"
+                        maxLength={254}
+                        placeholder="name@company.ru"
+                        required
+                      />
+                    </span>
+                  </label>
+
+                  <label className="welcome-field">
+                    <span>Пароль</span>
+                    <span className="welcome-input-wrap">
+                      <LockKeyhole size={17} />
+                      <input
+                        name="password"
+                        type={passwordVisible ? "text" : "password"}
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        autoComplete={
+                          authMode === "register"
+                            ? "new-password"
+                            : "current-password"
+                        }
+                        minLength={authMode === "register" ? 12 : 1}
+                        maxLength={128}
+                        placeholder={
+                          authMode === "register"
+                            ? "Не менее 12 символов"
+                            : "Введите пароль"
+                        }
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="welcome-password-toggle"
+                        aria-label={
+                          passwordVisible ? "Скрыть пароль" : "Показать пароль"
+                        }
+                        onClick={() => setPasswordVisible((value) => !value)}
+                      >
+                        {passwordVisible ? (
+                          <EyeOff size={17} />
+                        ) : (
+                          <Eye size={17} />
+                        )}
+                      </button>
+                    </span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="welcome-primary"
+                    disabled={submitting}
+                  >
+                    {submitting ? (
+                      <>
+                        <LoaderCircle size={18} className="welcome-spinner" />
+                        Проверяем…
+                      </>
+                    ) : (
+                      <>
+                        {authMode === "register"
+                          ? "Создать защищённый аккаунт"
+                          : "Продолжить в D_Chat"}
+                        <ArrowRight size={18} />
+                      </>
+                    )}
+                  </button>
+                </form>
+              ) : !providersReady ? (
+                <div className="welcome-provider-loading" role="status">
+                  <LoaderCircle size={18} className="welcome-spinner" />
+                  Загружаем способы входа…
+                </div>
+              ) : !providers.github && !providers.google ? (
+                <div className="welcome-auth-unavailable" role="status">
+                  <LockKeyhole size={20} />
+                  <span>
+                    <strong>Вход ещё не настроен</strong>
+                    <small>
+                      Администратору нужно задать DCHAT_AUTH_SECRET или OAuth
+                      credentials в окружении.
+                    </small>
+                  </span>
+                </div>
+              ) : null}
+
+              <p className="welcome-security-note">
+                <ShieldCheck size={14} />
+                Сессия защищена HttpOnly cookie, аудитом входов и изоляцией
+                рабочих пространств.
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
