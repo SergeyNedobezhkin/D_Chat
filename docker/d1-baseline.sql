@@ -64,3 +64,22 @@ WHERE EXISTS (
     SELECT 1 FROM sqlite_master
     WHERE type = 'index' AND name = 'call_events_tenant_expiry_idx'
   );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0007_tough_swordsman.sql'
+WHERE EXISTS (
+    SELECT 1 FROM pragma_table_info('users')
+    WHERE name = 'avatar_object_key'
+  )
+  AND EXISTS (
+    SELECT 1 FROM pragma_table_info('users')
+    WHERE name = 'presence_state'
+  )
+  AND EXISTS (
+    SELECT 1 FROM pragma_table_info('users')
+    WHERE name = 'chat_density'
+  )
+  AND EXISTS (
+    SELECT 1 FROM pragma_table_info('users')
+    WHERE name = 'call_hd_video'
+  );

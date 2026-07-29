@@ -441,7 +441,7 @@ export function DChatExperience({
           <div className="welcome-returning">
             <span className="welcome-kicker">
               <ShieldCheck size={15} />
-              Контур подтверждён
+              Доступ подтверждён
             </span>
             <h1>Всё готово, {firstName}</h1>
             <p>
@@ -512,26 +512,58 @@ export function DChatExperience({
                 </p>
               )}
 
-              {(providers.github || providers.google) && (
+              {providersReady && (
                 <>
                   <div className="welcome-provider-grid">
-                    {providers.google && (
+                    {providers.google ? (
                       <a
                         className="welcome-provider"
                         href="/api/auth/oauth/google/start?returnTo=%2F"
                       >
                         <ProviderGlyph provider="google" />
-                        Google
+                        <span>
+                          <strong>Google</strong>
+                          <small>Войти или создать аккаунт</small>
+                        </span>
                       </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="welcome-provider is-unavailable"
+                        disabled
+                        title="Администратор ещё не подключил Google OAuth"
+                      >
+                        <ProviderGlyph provider="google" />
+                        <span>
+                          <strong>Google</strong>
+                          <small>Ожидает настройки OAuth</small>
+                        </span>
+                      </button>
                     )}
-                    {providers.github && (
+                    {providers.github ? (
                       <a
                         className="welcome-provider"
                         href="/api/auth/oauth/github/start?returnTo=%2F"
                       >
                         <ProviderGlyph provider="github" />
-                        GitHub
+                        <span>
+                          <strong>GitHub</strong>
+                          <small>Войти или создать аккаунт</small>
+                        </span>
                       </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="welcome-provider is-unavailable"
+                        disabled
+                        title="Администратор ещё не подключил GitHub OAuth"
+                      >
+                        <ProviderGlyph provider="github" />
+                        <span>
+                          <strong>GitHub</strong>
+                          <small>Ожидает настройки OAuth</small>
+                        </span>
+                      </button>
                     )}
                   </div>
                   {providers.local && (

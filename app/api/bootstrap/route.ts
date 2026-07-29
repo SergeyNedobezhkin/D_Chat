@@ -7,6 +7,7 @@ import {
   requestIdFor,
 } from "@/lib/server/http";
 import { ensureD1Schema } from "@/lib/server/schema-init";
+import { loadViewerProfile } from "@/lib/server/profile";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +16,10 @@ export async function GET(request: Request): Promise<Response> {
   try {
     await ensureD1Schema();
     const viewer = await requireViewer(request);
-    const [workspace, featureFlags] = await Promise.all([
+    const [workspace, featureFlags, profile] = await Promise.all([
       loadWorkspace(viewer),
       getEffectiveFeatureFlags(viewer.tenantId),
+      loadViewerProfile(viewer),
     ]);
 
     return apiJson({
@@ -32,6 +34,7 @@ export async function GET(request: Request): Promise<Response> {
       conversations: workspace.conversations,
       messagesByConversation: workspace.messagesByConversation,
       featureFlags,
+      profile,
     });
   } catch (error) {
     return apiErrorResponse(error, requestId);

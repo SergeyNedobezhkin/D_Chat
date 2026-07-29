@@ -44,6 +44,60 @@ export const users = sqliteTable(
     email: text("email").notNull(),
     displayName: text("display_name").notNull(),
     avatarUrl: text("avatar_url"),
+    avatarObjectKey: text("avatar_object_key"),
+    jobTitle: text("job_title"),
+    bio: text("bio"),
+    presenceState: text("presence_state", {
+      enum: ["available", "focus", "away", "dnd"],
+    })
+      .notNull()
+      .default("available"),
+    statusEmoji: text("status_emoji"),
+    statusText: text("status_text"),
+    statusExpiresAt: text("status_expires_at"),
+    accentColor: text("accent_color", {
+      enum: ["sapphire", "emerald", "amethyst", "coral", "champagne"],
+    })
+      .notNull()
+      .default("sapphire"),
+    profileBadge: text("profile_badge", {
+      enum: ["none", "expert", "leader", "creator", "trusted"],
+    })
+      .notNull()
+      .default("none"),
+    chatDensity: text("chat_density", {
+      enum: ["comfortable", "compact"],
+    })
+      .notNull()
+      .default("comfortable"),
+    chatWallpaper: text("chat_wallpaper", {
+      enum: ["midnight", "graphite", "aurora", "plain"],
+    })
+      .notNull()
+      .default("midnight"),
+    motionEnabled: integer("motion_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    enterToSend: integer("enter_to_send", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    showMessagePreview: integer("show_message_preview", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    callNoiseSuppression: integer("call_noise_suppression", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(true),
+    callAutoGain: integer("call_auto_gain", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    callHdVideo: integer("call_hd_video", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    callMirrorVideo: integer("call_mirror_video", { mode: "boolean" })
+      .notNull()
+      .default(true),
     role: text("role", {
       enum: ["owner", "admin", "manager", "member", "auditor", "guest"],
     })
@@ -78,6 +132,45 @@ export const users = sqliteTable(
     check(
       "users_status_check",
       sql`${table.status} in ('active', 'invited', 'disabled')`,
+    ),
+    check(
+      "users_presence_state_check",
+      sql`${table.presenceState} in ('available', 'focus', 'away', 'dnd')`,
+    ),
+    check(
+      "users_accent_color_check",
+      sql`${table.accentColor} in ('sapphire', 'emerald', 'amethyst', 'coral', 'champagne')`,
+    ),
+    check(
+      "users_profile_badge_check",
+      sql`${table.profileBadge} in ('none', 'expert', 'leader', 'creator', 'trusted')`,
+    ),
+    check(
+      "users_chat_density_check",
+      sql`${table.chatDensity} in ('comfortable', 'compact')`,
+    ),
+    check(
+      "users_chat_wallpaper_check",
+      sql`${table.chatWallpaper} in ('midnight', 'graphite', 'aurora', 'plain')`,
+    ),
+    check("users_motion_enabled_check", sql`${table.motionEnabled} in (0, 1)`),
+    check("users_enter_to_send_check", sql`${table.enterToSend} in (0, 1)`),
+    check(
+      "users_show_message_preview_check",
+      sql`${table.showMessagePreview} in (0, 1)`,
+    ),
+    check(
+      "users_call_noise_suppression_check",
+      sql`${table.callNoiseSuppression} in (0, 1)`,
+    ),
+    check(
+      "users_call_auto_gain_check",
+      sql`${table.callAutoGain} in (0, 1)`,
+    ),
+    check("users_call_hd_video_check", sql`${table.callHdVideo} in (0, 1)`),
+    check(
+      "users_call_mirror_video_check",
+      sql`${table.callMirrorVideo} in (0, 1)`,
     ),
   ],
 );

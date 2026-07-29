@@ -412,11 +412,12 @@
 }
 
 .welcome-provider {
-  min-height: 43px;
+  min-height: 52px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 9px;
+  padding: 7px 11px;
   border: 1px solid rgba(169, 185, 218, 0.15);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.035);
@@ -428,6 +429,41 @@
     transform 160ms ease,
     border-color 160ms ease,
     background 160ms ease;
+}
+
+.welcome-provider > span {
+  min-width: 0;
+}
+
+.welcome-provider strong,
+.welcome-provider small {
+  display: block;
+}
+
+.welcome-provider strong {
+  font-size: 12px;
+}
+
+.welcome-provider small {
+  margin-top: 2px;
+  overflow: hidden;
+  color: #748198;
+  font-size: 8.5px;
+  font-weight: 520;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-provider.is-unavailable {
+  cursor: not-allowed;
+  filter: saturate(0.45);
+  opacity: 0.5;
+}
+
+.welcome-provider.is-unavailable:hover {
+  transform: none;
+  border-color: rgba(169, 185, 218, 0.15);
+  background: rgba(255, 255, 255, 0.035);
 }
 
 .welcome-provider:hover {

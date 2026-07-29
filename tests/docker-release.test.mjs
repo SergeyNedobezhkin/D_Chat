@@ -13,6 +13,7 @@ const migrationNames = [
   "0004_curvy_squadron_supreme.sql",
   "0005_huge_marvex.sql",
   "0006_free_vertigo.sql",
+  "0007_tough_swordsman.sql",
 ];
 
 test("trusted Caddy origin is canonical and client proxy headers are overwritten", async () => {
@@ -211,6 +212,20 @@ function appliedNames(database) {
 }
 
 function assertSchemaCurrent(database) {
+  const userColumns = database
+    .prepare("PRAGMA table_info(users)")
+    .all()
+    .map((row) => row.name);
+  for (const column of [
+    "avatar_object_key",
+    "presence_state",
+    "accent_color",
+    "chat_density",
+    "chat_wallpaper",
+    "call_hd_video",
+  ]) {
+    assert.ok(userColumns.includes(column));
+  }
   const messageColumns = database
     .prepare("PRAGMA table_info(messages)")
     .all()
@@ -293,6 +308,14 @@ function seedLegacyMessagingData(database) {
 }
 
 function assertMessagingDataPreserved(database) {
+  const profileDefaults = database
+    .prepare(
+      "SELECT presence_state, accent_color, chat_density FROM users WHERE id = 'user_seed_1'",
+    )
+    .get();
+  assert.equal(profileDefaults?.presence_state, "available");
+  assert.equal(profileDefaults?.accent_color, "sapphire");
+  assert.equal(profileDefaults?.chat_density, "comfortable");
   assert.equal(
     database
       .prepare("SELECT reply_to_id FROM messages WHERE id = 'message_seed_2'")

@@ -81,6 +81,22 @@ D_Chat запрашивает только `openid email profile`, провер�
 Официальная настройка Google:
 https://developers.google.com/identity/protocols/oauth2/web-server
 
+Для GitHub зарегистрируйте OAuth App с callback:
+
+```text
+https://chat.example.com/api/auth/oauth/github/callback
+```
+
+и задайте:
+
+```dotenv
+DCHAT_GITHUB_CLIENT_ID=...
+DCHAT_GITHUB_CLIENT_SECRET=...
+```
+
+GitHub-вход использует PKCE, принимает только подтверждённый email и не
+сохраняет provider access token.
+
 ## 4. WebRTC и TURN
 
 Аудио- и видеозвонки работают как 1:1 WebRTC-сессии. Signaling проходит

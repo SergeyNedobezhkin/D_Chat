@@ -528,8 +528,6 @@ async function upsertOAuthIdentity(
       db
         .update(users)
         .set({
-          displayName: identity.displayName,
-          avatarUrl: identity.avatarUrl,
           lastSeenAt: now,
           updatedAt: now,
         })
@@ -547,8 +545,6 @@ async function upsertOAuthIdentity(
     ]);
     return {
       ...existingAccount.viewer,
-      displayName: identity.displayName,
-      avatarUrl: identity.avatarUrl,
       lastSeenAt: now,
       updatedAt: now,
     };
@@ -580,8 +576,6 @@ async function upsertOAuthIdentity(
         db
           .update(users)
           .set({
-            displayName: identity.displayName,
-            avatarUrl: identity.avatarUrl,
             lastSeenAt: now,
             updatedAt: now,
           })
@@ -607,8 +601,6 @@ async function upsertOAuthIdentity(
     }
     return {
       ...existingUser.viewer,
-      displayName: identity.displayName,
-      avatarUrl: identity.avatarUrl,
       lastSeenAt: now,
       updatedAt: now,
     };

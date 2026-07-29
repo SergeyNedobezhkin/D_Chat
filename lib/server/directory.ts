@@ -7,6 +7,13 @@ export type DirectoryUser = {
   email: string;
   displayName: string;
   avatarUrl: string | null;
+  jobTitle: string | null;
+  presenceState: User["presenceState"];
+  statusEmoji: string | null;
+  statusText: string | null;
+  statusExpiresAt: string | null;
+  accentColor: User["accentColor"];
+  profileBadge: User["profileBadge"];
   role: User["role"];
   accountType: User["accountType"];
   status: User["status"];
@@ -41,6 +48,13 @@ export async function searchTenantUsers(
          email,
          display_name AS displayName,
          avatar_url AS avatarUrl,
+         job_title AS jobTitle,
+         presence_state AS presenceState,
+         status_emoji AS statusEmoji,
+         status_text AS statusText,
+         status_expires_at AS statusExpiresAt,
+         accent_color AS accentColor,
+         profile_badge AS profileBadge,
          role,
          account_type AS accountType,
          status,

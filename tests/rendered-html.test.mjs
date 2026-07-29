@@ -28,7 +28,7 @@ test("builds the D_Chat workspace instead of the starter", async () => {
   assert.match(shell, /D_Chat/);
   assert.match(shell, /Проект Север/);
   assert.match(shell, /Команда продукта/);
-  assert.match(shell, /Внешний контур/);
+  assert.match(shell, /Клиентский чат/);
   assert.match(shell, /Контекст разговора/);
   assert.doesNotMatch(
     `${page}\n${experience}\n${shell}\n${layout}`,

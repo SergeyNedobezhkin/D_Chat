@@ -33,6 +33,13 @@ export type PublicUser = {
   id: string;
   displayName: string;
   avatarUrl: string | null;
+  jobTitle: string | null;
+  presenceState: User["presenceState"];
+  statusEmoji: string | null;
+  statusText: string | null;
+  statusExpiresAt: string | null;
+  accentColor: User["accentColor"];
+  profileBadge: User["profileBadge"];
   role: User["role"];
   accountType: User["accountType"];
   status: User["status"];
@@ -697,6 +704,13 @@ async function loadBoundedConversationMembers(
       | "id"
       | "displayName"
       | "avatarUrl"
+      | "jobTitle"
+      | "presenceState"
+      | "statusEmoji"
+      | "statusText"
+      | "statusExpiresAt"
+      | "accentColor"
+      | "profileBadge"
       | "role"
       | "accountType"
       | "status"
@@ -735,6 +749,13 @@ async function loadBoundedConversationMembers(
          u.id AS userId,
          u.display_name AS displayName,
          u.avatar_url AS avatarUrl,
+         u.job_title AS jobTitle,
+         u.presence_state AS presenceState,
+         u.status_emoji AS statusEmoji,
+         u.status_text AS statusText,
+         u.status_expires_at AS statusExpiresAt,
+         u.accent_color AS accentColor,
+         u.profile_badge AS profileBadge,
          u.role AS userRole,
          u.account_type AS accountType,
          u.status AS userStatus,
@@ -753,6 +774,13 @@ async function loadBoundedConversationMembers(
       userId: string;
       displayName: string;
       avatarUrl: string | null;
+      jobTitle: string | null;
+      presenceState: User["presenceState"];
+      statusEmoji: string | null;
+      statusText: string | null;
+      statusExpiresAt: string | null;
+      accentColor: User["accentColor"];
+      profileBadge: User["profileBadge"];
       userRole: User["role"];
       accountType: User["accountType"];
       userStatus: User["status"];
@@ -767,6 +795,13 @@ async function loadBoundedConversationMembers(
       id: row.userId,
       displayName: row.displayName,
       avatarUrl: row.avatarUrl,
+      jobTitle: row.jobTitle,
+      presenceState: row.presenceState,
+      statusEmoji: row.statusEmoji,
+      statusText: row.statusText,
+      statusExpiresAt: row.statusExpiresAt,
+      accentColor: row.accentColor,
+      profileBadge: row.profileBadge,
       role: row.userRole,
       accountType: row.accountType,
       status: row.userStatus,
@@ -1061,6 +1096,13 @@ function toPublicUser(
     | "id"
     | "displayName"
     | "avatarUrl"
+    | "jobTitle"
+    | "presenceState"
+    | "statusEmoji"
+    | "statusText"
+    | "statusExpiresAt"
+    | "accentColor"
+    | "profileBadge"
     | "role"
     | "accountType"
     | "status"
@@ -1071,6 +1113,13 @@ function toPublicUser(
     id: user.id,
     displayName: user.displayName,
     avatarUrl: user.avatarUrl,
+    jobTitle: user.jobTitle,
+    presenceState: user.presenceState,
+    statusEmoji: user.statusEmoji,
+    statusText: user.statusText,
+    statusExpiresAt: user.statusExpiresAt,
+    accentColor: user.accentColor,
+    profileBadge: user.profileBadge,
     role: user.role,
     accountType: user.accountType,
     status: user.status,

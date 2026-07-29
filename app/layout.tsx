@@ -43,7 +43,7 @@ export async function generateMetadata(): Promise<Metadata> {
         ? "http"
         : "https";
   const metadataBase = new URL(`${protocol}://${safeHost}`);
-  const socialImageUrl = new URL("/og.png", metadataBase).toString();
+  const socialImageUrl = new URL("/og-release-v2.png", metadataBase).toString();
 
   return {
     metadataBase,
@@ -53,7 +53,7 @@ export async function generateMetadata(): Promise<Metadata> {
       template: "%s · D_Chat",
     },
     description:
-      "Закрытый корпоративный PWA-мессенджер с изолированными клиентскими чатами и CRM-контекстом.",
+      "Корпоративный PWA-мессенджер со звонками, клиентскими чатами, гибкими профилями и CRM-контекстом.",
     manifest: "/manifest.webmanifest",
     appleWebApp: {
       capable: true,
@@ -80,21 +80,21 @@ export async function generateMetadata(): Promise<Metadata> {
       type: "website",
       locale: "ru_RU",
       title: "D_Chat",
-      description: "Защищённая связь. Единый контекст.",
+      description: "Командная связь, звонки и клиентские чаты в одном пространстве.",
       siteName: "D_Chat",
       images: [
         {
           url: socialImageUrl,
           width: 1730,
           height: 909,
-          alt: "D_Chat — защищённая связь и единый CRM-контекст",
+          alt: "D_Chat — корпоративная связь нового поколения",
         },
       ],
     },
     twitter: {
       card: "summary_large_image",
       title: "D_Chat",
-      description: "Защищённая связь. Единый контекст.",
+      description: "Командная связь, звонки и клиентские чаты в одном пространстве.",
       images: [socialImageUrl],
     },
   };

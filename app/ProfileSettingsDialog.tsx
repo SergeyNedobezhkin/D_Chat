@@ -1,0 +1,988 @@
+"use client";
+
+import Image from "next/image";
+import {
+  Bell,
+  Check,
+  ChevronRight,
+  CircleUserRound,
+  GitBranch,
+  Headphones,
+  ImagePlus,
+  KeyRound,
+  LoaderCircle,
+  LogOut,
+  Mic2,
+  Palette,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserRound,
+  Video,
+  X,
+} from "lucide-react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+export type ProfileModel = {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  jobTitle: string | null;
+  bio: string | null;
+  presenceState: "available" | "focus" | "away" | "dnd";
+  statusEmoji: string | null;
+  statusText: string | null;
+  statusExpiresAt: string | null;
+  accentColor: "sapphire" | "emerald" | "amethyst" | "coral" | "champagne";
+  profileBadge: "none" | "expert" | "leader" | "creator" | "trusted";
+  role: string;
+  accountType: string;
+  settings: {
+    chatDensity: "comfortable" | "compact";
+    chatWallpaper: "midnight" | "graphite" | "aurora" | "plain";
+    motionEnabled: boolean;
+    enterToSend: boolean;
+    showMessagePreview: boolean;
+    callNoiseSuppression: boolean;
+    callAutoGain: boolean;
+    callHdVideo: boolean;
+    callMirrorVideo: boolean;
+  };
+  updatedAt: string;
+};
+
+type SettingsTab = "profile" | "appearance" | "calls" | "access";
+type ProviderAvailability = {
+  local: boolean;
+  github: boolean;
+  google: boolean;
+};
+
+const statusPresets = [
+  {
+    value: "available",
+    emoji: "●",
+    title: "На связи",
+    description: "Можно писать и звонить",
+  },
+  {
+    value: "focus",
+    emoji: "◐",
+    title: "Фокус",
+    description: "Только важные уведомления",
+  },
+  {
+    value: "away",
+    emoji: "◌",
+    title: "Отошёл",
+    description: "Ответ может занять время",
+  },
+  {
+    value: "dnd",
+    emoji: "—",
+    title: "Не беспокоить",
+    description: "Звонки и звук приглушены",
+  },
+] as const;
+
+const tabs: Array<{
+  id: SettingsTab;
+  label: string;
+  icon: typeof UserRound;
+}> = [
+  { id: "profile", label: "Профиль", icon: UserRound },
+  { id: "appearance", label: "Интерфейс", icon: Palette },
+  { id: "calls", label: "Звонки", icon: Headphones },
+  { id: "access", label: "Доступ", icon: KeyRound },
+];
+
+export function ProfileSettingsDialog({
+  open,
+  profile,
+  authMethod,
+  onClose,
+  onSaved,
+  onSignOut,
+}: {
+  open: boolean;
+  profile: ProfileModel | null;
+  authMethod: "sites" | "session";
+  onClose: () => void;
+  onSaved: (profile: ProfileModel) => void;
+  onSignOut?: () => void;
+}) {
+  const [tab, setTab] = useState<SettingsTab>("profile");
+  const [draft, setDraft] = useState<ProfileModel | null>(profile);
+  const [providers, setProviders] = useState<ProviderAvailability>({
+    local: false,
+    github: false,
+    google: false,
+  });
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const dialogRef = useRef<HTMLElement>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const load = async () => {
+      setSaved(false);
+      setError("");
+      setLoading(true);
+      try {
+        const [profileResponse, providerResponse] = await Promise.all([
+          fetch("/api/profile", {
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          }),
+          fetch("/api/auth/providers", {
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          }),
+        ]);
+        if (profileResponse.ok) {
+          const payload = (await profileResponse.json()) as {
+            profile?: ProfileModel;
+          };
+          if (payload.profile) {
+            setDraft(payload.profile);
+            onSaved(payload.profile);
+          }
+        }
+        if (providerResponse.ok) {
+          const payload = (await providerResponse.json()) as {
+            providers?: ProviderAvailability;
+          };
+          if (payload.providers) setProviders(payload.providers);
+        }
+      } catch (loadError) {
+        if (
+          !(loadError instanceof DOMException && loadError.name === "AbortError")
+        ) {
+          setError("Не удалось загрузить настройки профиля.");
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [onSaved, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const timer = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
+  }, [onClose, open]);
+
+  const initials = useMemo(
+    () =>
+      (draft?.displayName ?? "D Chat")
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0])
+        .join("")
+        .toLocaleUpperCase("ru"),
+    [draft?.displayName],
+  );
+
+  if (!open) return null;
+
+  const update = <K extends keyof ProfileModel>(
+    key: K,
+    value: ProfileModel[K],
+  ) => setDraft((current) => (current ? { ...current, [key]: value } : current));
+  const updateSetting = <K extends keyof ProfileModel["settings"]>(
+    key: K,
+    value: ProfileModel["settings"][K],
+  ) =>
+    setDraft((current) =>
+      current
+        ? { ...current, settings: { ...current.settings, [key]: value } }
+        : current,
+    );
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    if (!draft || saving) return;
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const response = await fetch("/api/profile", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          displayName: draft.displayName,
+          jobTitle: draft.jobTitle,
+          bio: draft.bio,
+          presenceState: draft.presenceState,
+          statusEmoji: draft.statusEmoji,
+          statusText: draft.statusText,
+          statusExpiresAt: draft.statusExpiresAt,
+          accentColor: draft.accentColor,
+          profileBadge: draft.profileBadge,
+          ...draft.settings,
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        profile?: ProfileModel;
+        error?: { message?: string };
+      };
+      if (!response.ok || !payload.profile) {
+        throw new Error(payload.error?.message ?? "Настройки не сохранены.");
+      }
+      setDraft(payload.profile);
+      onSaved(payload.profile);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2200);
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Настройки не сохранены.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function uploadAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || avatarBusy) return;
+    setAvatarBusy(true);
+    setError("");
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      const response = await fetch("/api/profile/avatar", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+        body: form,
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        profile?: ProfileModel;
+        error?: { message?: string };
+      };
+      if (!response.ok || !payload.profile) {
+        throw new Error(
+          payload.error?.message ?? "Не удалось загрузить аватар.",
+        );
+      }
+      setDraft(payload.profile);
+      onSaved(payload.profile);
+    } catch (avatarError) {
+      setError(
+        avatarError instanceof Error
+          ? avatarError.message
+          : "Не удалось загрузить аватар.",
+      );
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function deleteAvatar() {
+    if (avatarBusy || !draft?.avatarUrl) return;
+    setAvatarBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/profile/avatar", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        profile?: ProfileModel;
+        error?: { message?: string };
+      };
+      if (!response.ok || !payload.profile) {
+        throw new Error(payload.error?.message ?? "Не удалось удалить аватар.");
+      }
+      setDraft(payload.profile);
+      onSaved(payload.profile);
+    } catch (avatarError) {
+      setError(
+        avatarError instanceof Error
+          ? avatarError.message
+          : "Не удалось удалить аватар.",
+      );
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  return (
+    <div className="settings-layer">
+      <button
+        type="button"
+        className="settings-scrim"
+        aria-label="Закрыть настройки"
+        onClick={onClose}
+      />
+      <section
+        ref={dialogRef}
+        className="settings-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Настройки D_Chat"
+        tabIndex={-1}
+      >
+        <aside className="settings-nav">
+          <header>
+            <span className="settings-brand-mark">D</span>
+            <span>
+              <small>D_Chat</small>
+              <strong>Настройки</strong>
+            </span>
+          </header>
+          <nav aria-label="Разделы настроек">
+            {tabs.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={tab === item.id ? "is-active" : ""}
+                  onClick={() => setTab(item.id)}
+                >
+                  <Icon size={17} />
+                  {item.label}
+                  <ChevronRight size={14} />
+                </button>
+              );
+            })}
+          </nav>
+          <div className="settings-security">
+            <ShieldCheck size={16} />
+            <span>
+              <strong>Профиль защищён</strong>
+              <small>Изменения фиксируются в аудите</small>
+            </span>
+          </div>
+        </aside>
+
+        <form className="settings-content" onSubmit={saveProfile}>
+          <header className="settings-content-head">
+            <span>
+              <small>Персонализация пространства</small>
+              <strong>{tabs.find((item) => item.id === tab)?.label}</strong>
+            </span>
+            <button type="button" onClick={onClose} aria-label="Закрыть">
+              <X size={19} />
+            </button>
+          </header>
+
+          {loading || !draft ? (
+            <div className="settings-loading" role="status">
+              <LoaderCircle size={22} />
+              Загружаем настройки…
+            </div>
+          ) : (
+            <div className="settings-scroll">
+              {tab === "profile" && (
+                <>
+                  <section className="profile-editor-hero">
+                    <div
+                      className={`profile-avatar-preview accent-${draft.accentColor}`}
+                    >
+                      {draft.avatarUrl ? (
+                        <Image
+                          src={draft.avatarUrl}
+                          alt=""
+                          fill
+                          sizes="104px"
+                          unoptimized
+                        />
+                      ) : (
+                        <span>{initials}</span>
+                      )}
+                      <i
+                        className={`presence-indicator presence-${draft.presenceState}`}
+                      />
+                    </div>
+                    <span>
+                      <strong>{draft.displayName}</strong>
+                      <small>{draft.jobTitle || draft.email}</small>
+                      <div className="avatar-actions">
+                        <input
+                          ref={avatarInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          hidden
+                          onChange={uploadAvatar}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => avatarInputRef.current?.click()}
+                          disabled={avatarBusy}
+                        >
+                          {avatarBusy ? (
+                            <LoaderCircle size={15} />
+                          ) : (
+                            <ImagePlus size={15} />
+                          )}
+                          Загрузить
+                        </button>
+                        {draft.avatarUrl && (
+                          <button
+                            type="button"
+                            className="is-danger"
+                            onClick={() => void deleteAvatar()}
+                            disabled={avatarBusy}
+                          >
+                            <Trash2 size={15} />
+                            Удалить
+                          </button>
+                        )}
+                      </div>
+                      <em>JPEG, PNG, WebP или GIF · до 5 МБ</em>
+                    </span>
+                  </section>
+
+                  <div className="settings-fields two-columns">
+                    <label>
+                      <span>Имя и фамилия</span>
+                      <input
+                        value={draft.displayName}
+                        onChange={(event) =>
+                          update(
+                            "displayName",
+                            event.target.value.slice(0, 80),
+                          )
+                        }
+                        minLength={2}
+                        required
+                      />
+                    </label>
+                    <label>
+                      <span>Должность</span>
+                      <input
+                        value={draft.jobTitle ?? ""}
+                        onChange={(event) =>
+                          update("jobTitle", event.target.value.slice(0, 80))
+                        }
+                        placeholder="Product Lead"
+                      />
+                    </label>
+                  </div>
+                  <label className="settings-textarea">
+                    <span>О себе</span>
+                    <textarea
+                      value={draft.bio ?? ""}
+                      onChange={(event) =>
+                        update("bio", event.target.value.slice(0, 280))
+                      }
+                      rows={3}
+                      placeholder="Коротко о вашей роли, экспертизе и зоне ответственности"
+                    />
+                    <small>{draft.bio?.length ?? 0} / 280</small>
+                  </label>
+
+                  <section className="settings-section">
+                    <div className="settings-section-title">
+                      <span>
+                        <strong>Присутствие</strong>
+                        <small>Отображается рядом с аватаром и в чатах</small>
+                      </span>
+                    </div>
+                    <div className="presence-grid">
+                      {statusPresets.map((status) => (
+                        <button
+                          type="button"
+                          key={status.value}
+                          className={
+                            draft.presenceState === status.value
+                              ? "is-active"
+                              : ""
+                          }
+                          onClick={() =>
+                            update("presenceState", status.value)
+                          }
+                        >
+                          <i className={`presence-${status.value}`}>
+                            {status.emoji}
+                          </i>
+                          <span>
+                            <strong>{status.title}</strong>
+                            <small>{status.description}</small>
+                          </span>
+                          {draft.presenceState === status.value && (
+                            <Check size={15} />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+
+                  <div className="settings-fields status-fields">
+                    <label>
+                      <span>Эмодзи</span>
+                      <input
+                        value={draft.statusEmoji ?? ""}
+                        onChange={(event) =>
+                          update(
+                            "statusEmoji",
+                            event.target.value.slice(0, 16),
+                          )
+                        }
+                        placeholder="⚡"
+                      />
+                    </label>
+                    <label>
+                      <span>Персональный статус</span>
+                      <input
+                        value={draft.statusText ?? ""}
+                        onChange={(event) =>
+                          update(
+                            "statusText",
+                            event.target.value.slice(0, 80),
+                          )
+                        }
+                        placeholder="Запускаю релиз"
+                      />
+                    </label>
+                    <label>
+                      <span>Срок статуса</span>
+                      <select
+                        value={
+                          draft.statusExpiresAt
+                            ? expiryPreset(draft.statusExpiresAt)
+                            : "never"
+                        }
+                        onChange={(event) =>
+                          update(
+                            "statusExpiresAt",
+                            statusExpiryFromPreset(event.target.value),
+                          )
+                        }
+                      >
+                        <option value="never">Не очищать</option>
+                        <option value="hour">Через час</option>
+                        <option value="four-hours">Через 4 часа</option>
+                        <option value="day">Через сутки</option>
+                      </select>
+                    </label>
+                  </div>
+                </>
+              )}
+
+              {tab === "appearance" && (
+                <>
+                  <section className="settings-section">
+                    <div className="settings-section-title">
+                      <span>
+                        <strong>Цвет профиля</strong>
+                        <small>Акцент аватара и персональных элементов</small>
+                      </span>
+                    </div>
+                    <div className="accent-picker">
+                      {(
+                        [
+                          "sapphire",
+                          "emerald",
+                          "amethyst",
+                          "coral",
+                          "champagne",
+                        ] as const
+                      ).map((color) => (
+                        <button
+                          type="button"
+                          key={color}
+                          className={`accent-${color} ${
+                            draft.accentColor === color ? "is-active" : ""
+                          }`}
+                          onClick={() => update("accentColor", color)}
+                          aria-label={`Выбрать акцент ${color}`}
+                        >
+                          {draft.accentColor === color && <Check size={16} />}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  <div className="settings-fields two-columns">
+                    <label>
+                      <span>Знак профиля</span>
+                      <select
+                        value={draft.profileBadge}
+                        onChange={(event) =>
+                          update(
+                            "profileBadge",
+                            event.target.value as ProfileModel["profileBadge"],
+                          )
+                        }
+                      >
+                        <option value="none">Без знака</option>
+                        <option value="expert">Эксперт</option>
+                        <option value="leader">Лидер</option>
+                        <option value="creator">Создатель</option>
+                        <option value="trusted">Проверенный</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Плотность чатов</span>
+                      <select
+                        value={draft.settings.chatDensity}
+                        onChange={(event) =>
+                          updateSetting(
+                            "chatDensity",
+                            event.target.value as "comfortable" | "compact",
+                          )
+                        }
+                      >
+                        <option value="comfortable">Комфортная</option>
+                        <option value="compact">Компактная</option>
+                      </select>
+                    </label>
+                  </div>
+                  <section className="settings-section">
+                    <div className="settings-section-title">
+                      <span>
+                        <strong>Фон переписки</strong>
+                        <small>Сдержанный фон без визуального шума</small>
+                      </span>
+                    </div>
+                    <div className="wallpaper-grid">
+                      {(
+                        ["midnight", "graphite", "aurora", "plain"] as const
+                      ).map((wallpaper) => (
+                        <button
+                          type="button"
+                          key={wallpaper}
+                          className={`wallpaper-${wallpaper} ${
+                            draft.settings.chatWallpaper === wallpaper
+                              ? "is-active"
+                              : ""
+                          }`}
+                          onClick={() =>
+                            updateSetting("chatWallpaper", wallpaper)
+                          }
+                        >
+                          <i />
+                          <span>
+                            {wallpaper === "midnight"
+                              ? "Midnight"
+                              : wallpaper === "graphite"
+                                ? "Graphite"
+                                : wallpaper === "aurora"
+                                  ? "Aurora"
+                                  : "Pure"}
+                          </span>
+                          {draft.settings.chatWallpaper === wallpaper && (
+                            <Check size={14} />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  <SettingsSwitch
+                    icon={Sparkles}
+                    title="Анимации интерфейса"
+                    description="Плавные статусы, переходы и микроэффекты"
+                    checked={draft.settings.motionEnabled}
+                    onChange={(value) =>
+                      updateSetting("motionEnabled", value)
+                    }
+                  />
+                  <SettingsSwitch
+                    icon={Bell}
+                    title="Превью сообщений"
+                    description="Показывать последнюю реплику в списке чатов"
+                    checked={draft.settings.showMessagePreview}
+                    onChange={(value) =>
+                      updateSetting("showMessagePreview", value)
+                    }
+                  />
+                  <SettingsSwitch
+                    icon={CircleUserRound}
+                    title="Enter отправляет сообщение"
+                    description="Shift + Enter всегда создаёт новую строку"
+                    checked={draft.settings.enterToSend}
+                    onChange={(value) =>
+                      updateSetting("enterToSend", value)
+                    }
+                  />
+                </>
+              )}
+
+              {tab === "calls" && (
+                <>
+                  <div className="call-settings-hero">
+                    <span>
+                      <Video size={24} />
+                    </span>
+                    <div>
+                      <strong>Студийное качество связи</strong>
+                      <small>
+                        Эти параметры применяются к следующему звонку и
+                        видеозвонку
+                      </small>
+                    </div>
+                  </div>
+                  <SettingsSwitch
+                    icon={Mic2}
+                    title="Подавление фонового шума"
+                    description="Фильтровать постоянный шум и эхо"
+                    checked={draft.settings.callNoiseSuppression}
+                    onChange={(value) =>
+                      updateSetting("callNoiseSuppression", value)
+                    }
+                  />
+                  <SettingsSwitch
+                    icon={Mic2}
+                    title="Автоматическая громкость"
+                    description="Выравнивать тихую и громкую речь"
+                    checked={draft.settings.callAutoGain}
+                    onChange={(value) =>
+                      updateSetting("callAutoGain", value)
+                    }
+                  />
+                  <SettingsSwitch
+                    icon={Video}
+                    title="HD-видео"
+                    description="До 1280×720 при достаточной пропускной способности"
+                    checked={draft.settings.callHdVideo}
+                    onChange={(value) => updateSetting("callHdVideo", value)}
+                  />
+                  <SettingsSwitch
+                    icon={CircleUserRound}
+                    title="Зеркальный предпросмотр"
+                    description="Отражать только ваше локальное видео"
+                    checked={draft.settings.callMirrorVideo}
+                    onChange={(value) =>
+                      updateSetting("callMirrorVideo", value)
+                    }
+                  />
+                  <p className="settings-note">
+                    Выбор конкретного микрофона, камеры и динамика доступен
+                    прямо во время звонка.
+                  </p>
+                </>
+              )}
+
+              {tab === "access" && (
+                <>
+                  <section className="access-account-card">
+                    <span className={`accent-${draft.accentColor}`}>
+                      {draft.avatarUrl ? (
+                        <Image
+                          src={draft.avatarUrl}
+                          alt=""
+                          fill
+                          sizes="52px"
+                          unoptimized
+                        />
+                      ) : (
+                        initials
+                      )}
+                    </span>
+                    <div>
+                      <small>Текущая учётная запись</small>
+                      <strong>{draft.email}</strong>
+                      <em>
+                        {authMethod === "sites"
+                          ? "Вход через ChatGPT"
+                          : "Защищённая сессия D_Chat"}
+                      </em>
+                    </div>
+                    <ShieldCheck size={18} />
+                  </section>
+                  <section className="settings-section">
+                    <div className="settings-section-title">
+                      <span>
+                        <strong>Способы входа</strong>
+                        <small>
+                          Подключите рабочий Google или GitHub профиль
+                        </small>
+                      </span>
+                    </div>
+                    <div className="provider-settings">
+                      <ProviderRow
+                        provider="google"
+                        enabled={providers.google}
+                      />
+                      <ProviderRow
+                        provider="github"
+                        enabled={providers.github}
+                      />
+                      <div className="provider-row">
+                        <span className="provider-local">
+                          <KeyRound size={18} />
+                        </span>
+                        <span>
+                          <strong>Рабочая почта</strong>
+                          <small>
+                            {providers.local
+                              ? "Регистрация и вход доступны"
+                              : "Не настроено администратором"}
+                          </small>
+                        </span>
+                        <b className={providers.local ? "is-ready" : ""}>
+                          {providers.local ? "Активно" : "Недоступно"}
+                        </b>
+                      </div>
+                    </div>
+                  </section>
+                  <section className="access-security-copy">
+                    <ShieldCheck size={20} />
+                    <span>
+                      <strong>Безопасность аккаунта</strong>
+                      <small>
+                        Сессии хранятся только в HttpOnly cookie. Все изменения
+                        профиля, входы и выходы фиксируются в журнале аудита.
+                      </small>
+                    </span>
+                  </section>
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      className="settings-signout"
+                      onClick={onSignOut}
+                    >
+                      <LogOut size={17} />
+                      Завершить текущую сессию
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <footer className="settings-footer">
+            <span className={error ? "is-error" : saved ? "is-saved" : ""}>
+              {error
+                ? error
+                : saved
+                  ? "Настройки сохранены"
+                  : "Изменения синхронизируются с профилем"}
+            </span>
+            <button type="button" onClick={onClose}>
+              Отмена
+            </button>
+            <button
+              type="submit"
+              className="settings-save"
+              disabled={saving || loading || !draft}
+            >
+              {saving ? <LoaderCircle size={16} /> : <Check size={16} />}
+              {saving ? "Сохраняем…" : "Сохранить"}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function SettingsSwitch({
+  icon: Icon,
+  title,
+  description,
+  checked,
+  onChange,
+}: {
+  icon: typeof Bell;
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="settings-switch">
+      <span>
+        <Icon size={17} />
+      </span>
+      <span>
+        <strong>{title}</strong>
+        <small>{description}</small>
+      </span>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <i />
+    </label>
+  );
+}
+
+function ProviderRow({
+  provider,
+  enabled,
+}: {
+  provider: "google" | "github";
+  enabled: boolean;
+}) {
+  const label = provider === "google" ? "Google Workspace" : "GitHub";
+  return (
+    <div className="provider-row">
+      <span className={`provider-${provider}`}>
+        {provider === "google" ? <b>G</b> : <GitBranch size={19} />}
+      </span>
+      <span>
+        <strong>{label}</strong>
+        <small>
+          {enabled
+            ? "Можно использовать для входа"
+            : "Ожидает OAuth-настройки администратора"}
+        </small>
+      </span>
+      {enabled ? (
+        <a href={`/api/auth/oauth/${provider}/start?returnTo=%2F`}>
+          Подключить
+        </a>
+      ) : (
+        <b>Недоступно</b>
+      )}
+    </div>
+  );
+}
+
+function statusExpiryFromPreset(value: string): string | null {
+  const duration =
+    value === "hour"
+      ? 60 * 60 * 1000
+      : value === "four-hours"
+        ? 4 * 60 * 60 * 1000
+        : value === "day"
+          ? 24 * 60 * 60 * 1000
+          : 0;
+  return duration ? new Date(Date.now() + duration).toISOString() : null;
+}
+
+function expiryPreset(value: string): string {
+  const remaining = Date.parse(value) - Date.now();
+  if (remaining <= 90 * 60 * 1000) return "hour";
+  if (remaining <= 6 * 60 * 60 * 1000) return "four-hours";
+  return "day";
+}

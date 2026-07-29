@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   Archive,
   ArrowLeft,
@@ -15,6 +16,7 @@ import {
   Flag,
   FileText,
   Forward,
+  Expand,
   Headphones,
   Info,
   Link2,
@@ -24,6 +26,7 @@ import {
   Mic,
   MicOff,
   MoreHorizontal,
+  MonitorUp,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
@@ -34,17 +37,18 @@ import {
   Search,
   Send,
   Settings2,
+  SlidersHorizontal,
   ShieldCheck,
   Smile,
   SmilePlus,
   Sparkles,
   Sticker,
-  Star,
   Trash2,
   UserPlus,
   Users,
   Video,
   VideoOff,
+  Volume2,
   Wifi,
   X,
 } from "lucide-react";
@@ -59,6 +63,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  ProfileSettingsDialog,
+  type ProfileModel,
+} from "./ProfileSettingsDialog";
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "clients";
@@ -91,6 +99,11 @@ type Conversation = {
   canPost?: boolean;
   crm?: { entityType: string; entityId: string } | null;
   members?: ApiConversationMember[];
+  avatarUrl?: string | null;
+  presenceState?: ApiUser["presenceState"];
+  statusEmoji?: string | null;
+  accentColor?: ApiUser["accentColor"];
+  profileBadge?: ApiUser["profileBadge"];
 };
 
 type Message = {
@@ -127,6 +140,9 @@ type Message = {
     mimeType?: string;
     durationMs?: number;
   };
+  avatarUrl?: string | null;
+  presenceState?: ApiUser["presenceState"];
+  accentColor?: ApiUser["accentColor"];
 };
 
 type ApiUser = {
@@ -140,6 +156,13 @@ type ApiUser = {
   accountType?: string;
   status?: string;
   lastSeenAt?: string | null;
+  jobTitle?: string | null;
+  presenceState?: "available" | "focus" | "away" | "dnd";
+  statusEmoji?: string | null;
+  statusText?: string | null;
+  statusExpiresAt?: string | null;
+  accentColor?: "sapphire" | "emerald" | "amethyst" | "coral" | "champagne";
+  profileBadge?: "none" | "expert" | "leader" | "creator" | "trusted";
 };
 
 type ApiMessage = {
@@ -180,6 +203,7 @@ type ApiConversation = {
   id: string;
   kind: "direct" | "group" | "channel" | "customer";
   title: string;
+  avatarUrl?: string | null;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
   unreadCount: number;
@@ -194,6 +218,7 @@ type ApiWorkspace = {
   conversations: ApiConversation[];
   messagesByConversation: Record<string, ApiMessage[]>;
   featureFlags?: Record<string, boolean>;
+  profile?: ProfileModel;
   cursor?: string | null;
   conversationPage?: {
     limit: number;
@@ -427,7 +452,7 @@ const fallbackMessages: Record<string, Message[]> = {
       author: "Илья Соколов",
       initials: "ИС",
       color: "mint",
-      text: "Макеты основного чата готовы к просмотру. Добавил состояния для внешнего контура и offline-режима.",
+      text: "Макеты основного чата готовы к просмотру. Добавил гостевые состояния и offline-режим.",
       time: "11:58",
       reactions: [{ emoji: "🔥", count: 4 }],
     },
@@ -453,11 +478,6 @@ const fallbackMessages: Record<string, Message[]> = {
       system: true,
     },
   ],
-};
-
-const contourLabel: Record<Contour, string> = {
-  internal: "Внутренний контур",
-  external: "Внешний контур",
 };
 
 const conversationRoleLabel: Record<
@@ -678,6 +698,9 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
     replyTo,
     forwardedFrom,
     media,
+    avatarUrl: message.sender.avatarUrl,
+    presenceState: message.sender.presenceState,
+    accentColor: message.sender.accentColor,
     status:
       message.sender.id === viewerId
         ? message.deliveryStatus === "read"
@@ -688,10 +711,17 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
   };
 }
 
-function mapApiConversation(conversation: ApiConversation): Conversation {
+function mapApiConversation(
+  conversation: ApiConversation,
+  viewerId: string,
+): Conversation {
   const previewSticker = conversation.lastMessagePreview
     ? parseSticker(conversation.lastMessagePreview)
     : undefined;
+  const directPeer =
+    conversation.kind === "direct"
+      ? conversation.members.find((member) => member.id !== viewerId)
+      : undefined;
   return {
     id: conversation.id,
     title: conversation.title,
@@ -710,6 +740,11 @@ function mapApiConversation(conversation: ApiConversation): Conversation {
     canPost: conversation.canPost,
     crm: conversation.crm,
     members: conversation.members,
+    avatarUrl: directPeer?.avatarUrl ?? conversation.avatarUrl ?? null,
+    presenceState: directPeer?.presenceState,
+    statusEmoji: directPeer?.statusEmoji,
+    accentColor: directPeer?.accentColor,
+    profileBadge: directPeer?.profileBadge,
   };
 }
 
@@ -753,16 +788,58 @@ function Avatar({
   color,
   size = "medium",
   online = false,
+  src = null,
+  presenceState,
+  statusEmoji,
+  accentColor,
+  badge,
 }: {
   initials: string;
   color: string;
   size?: "small" | "medium" | "large";
   online?: boolean;
+  src?: string | null;
+  presenceState?: ApiUser["presenceState"];
+  statusEmoji?: string | null;
+  accentColor?: ApiUser["accentColor"];
+  badge?: ApiUser["profileBadge"];
 }) {
+  const resolvedPresence = presenceState ?? (online ? "available" : undefined);
   return (
-    <span className={`avatar avatar-${color} avatar-${size}`}>
-      {initials}
-      {online && <span className="online-dot" aria-label="В сети" />}
+    <span
+      className={`avatar avatar-${color} avatar-${size} ${
+        accentColor ? `accent-${accentColor}` : ""
+      }`}
+    >
+      {src ? (
+        <Image src={src} alt="" fill sizes="104px" unoptimized />
+      ) : (
+        initials
+      )}
+      {resolvedPresence && (
+        <span
+          className={`online-dot presence-${resolvedPresence}`}
+          aria-label={
+            resolvedPresence === "available"
+              ? "На связи"
+              : resolvedPresence === "focus"
+                ? "Фокус"
+                : resolvedPresence === "away"
+                  ? "Отошёл"
+                  : "Не беспокоить"
+          }
+        />
+      )}
+      {statusEmoji && (
+        <span className="avatar-status-emoji" aria-hidden="true">
+          {statusEmoji}
+        </span>
+      )}
+      {badge && badge !== "none" && (
+        <span className={`avatar-badge badge-${badge}`} aria-label={badge}>
+          ✦
+        </span>
+      )}
     </span>
   );
 }
@@ -793,6 +870,8 @@ export function DChatShell({
   const [pickerQuery, setPickerQuery] = useState("");
   const [recentStickerIds, setRecentStickerIds] = useState<string[]>([]);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [viewerProfile, setViewerProfile] = useState<ProfileModel | null>(null);
   const [online, setOnline] = useState(false);
   const [dataMode, setDataMode] = useState<"demo" | "api">("demo");
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
@@ -849,6 +928,18 @@ export function DChatShell({
     ApiCallParticipant[]
   >([]);
   const [callConnected, setCallConnected] = useState(false);
+  const [callScreenSharing, setCallScreenSharing] = useState(false);
+  const [callFullscreen, setCallFullscreen] = useState(false);
+  const [callQuality, setCallQuality] = useState<{
+    label: "excellent" | "good" | "unstable" | "connecting";
+    latencyMs: number | null;
+    packetLoss: number | null;
+  }>({ label: "connecting", latencyMs: null, packetLoss: null });
+  const [mediaDevices, setMediaDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState("");
+  const [selectedCameraId, setSelectedCameraId] = useState("");
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState("");
+  const [callDevicePanelOpen, setCallDevicePanelOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<ApiCallBundle | null>(null);
   const [archivedIds, setArchivedIds] = useState<string[]>([]);
   const [recordingKind, setRecordingKind] = useState<
@@ -886,6 +977,7 @@ export function DChatShell({
   const callVideoRef = useRef<HTMLVideoElement>(null);
   const callRemoteVideoRef = useRef<HTMLVideoElement>(null);
   const callRemoteAudioRef = useRef<HTMLAudioElement>(null);
+  const callCardRef = useRef<HTMLElement>(null);
   const recorderVideoRef = useRef<HTMLVideoElement>(null);
   const composerPickerRef = useRef<HTMLFormElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -914,6 +1006,7 @@ export function DChatShell({
   const callOfferSentRef = useRef(false);
   const callEndingRef = useRef(false);
   const callPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const callScreenTrackRef = useRef<MediaStreamTrack | null>(null);
   const endCallRef = useRef<() => void>(() => undefined);
 
   const selected =
@@ -993,7 +1086,7 @@ export function DChatShell({
       : [
           {
             id: "demo-owner",
-            displayName: currentUser.name,
+            displayName: viewerProfile?.displayName ?? currentUser.name,
             conversationRole: "owner" as const,
             canPost: true,
           },
@@ -1034,6 +1127,12 @@ export function DChatShell({
 
   const authMethodLabel =
     authMethod === "sites" ? "Sites / ChatGPT" : "Учётная запись D_Chat";
+  const displayUserName = viewerProfile?.displayName ?? currentUser.name;
+  const displayUserEmail = viewerProfile?.email ?? currentUser.email;
+  const handleProfileSaved = useCallback((profile: ProfileModel) => {
+    setViewerProfile(profile);
+  }, []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   useEffect(() => {
     let storedLeftPanel: string | null = null;
@@ -1274,6 +1373,23 @@ export function DChatShell({
     return () => URL.revokeObjectURL(pendingMedia.url);
   }, [pendingMedia]);
 
+  const refreshMediaDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    setMediaDevices(devices);
+  }, []);
+
+  useEffect(() => {
+    if (!navigator.mediaDevices) return;
+    const onDeviceChange = () => void refreshMediaDevices();
+    navigator.mediaDevices.addEventListener?.("devicechange", onDeviceChange);
+    return () =>
+      navigator.mediaDevices.removeEventListener?.(
+        "devicechange",
+        onDeviceChange,
+      );
+  }, [refreshMediaDevices]);
+
   useEffect(() => {
     if (!callMode) return;
     let cancelled = false;
@@ -1293,15 +1409,25 @@ export function DChatShell({
       .getUserMedia({
         audio: {
           echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
+          noiseSuppression:
+            viewerProfile?.settings.callNoiseSuppression ?? true,
+          autoGainControl: viewerProfile?.settings.callAutoGain ?? true,
+          ...(selectedMicId
+            ? { deviceId: { exact: selectedMicId } }
+            : {}),
         },
         video:
           callMode === "video"
             ? {
-                facingMode: "user",
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
+                ...(selectedCameraId
+                  ? { deviceId: { exact: selectedCameraId } }
+                  : { facingMode: "user" }),
+                width: {
+                  ideal: viewerProfile?.settings.callHdVideo === false ? 960 : 1280,
+                },
+                height: {
+                  ideal: viewerProfile?.settings.callHdVideo === false ? 540 : 720,
+                },
               }
             : false,
       })
@@ -1317,6 +1443,11 @@ export function DChatShell({
         setCallMuted(false);
         setCallCameraOff(callMode !== "video");
         setCallStatus("ready");
+        const micId = stream.getAudioTracks()[0]?.getSettings().deviceId;
+        const cameraId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+        if (micId) setSelectedMicId(micId);
+        if (cameraId) setSelectedCameraId(cameraId);
+        void refreshMediaDevices();
       })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -1340,7 +1471,10 @@ export function DChatShell({
       callStreamRef.current = null;
       if (videoElement) videoElement.srcObject = null;
     };
-  }, [callMode]);
+    // Device changes during a live call use replaceTrack and do not recreate the
+    // peer connection. These values are intentionally captured at call start.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callMode, refreshMediaDevices]);
 
   useEffect(() => {
     if (!callMode || !callConnected) return;
@@ -1350,6 +1484,87 @@ export function DChatShell({
     );
     return () => window.clearInterval(timer);
   }, [callConnected, callMode]);
+
+  useEffect(() => {
+    if (!callMode || !callConnected) return;
+    let cancelled = false;
+    const measure = async () => {
+      const peer = callPeerRef.current;
+      if (!peer) return;
+      const reports = await peer.getStats();
+      let latencyMs: number | null = null;
+      let packetsLost = 0;
+      let packetsReceived = 0;
+      reports.forEach((report) => {
+        const stat = report as RTCStats & {
+          type: string;
+          state?: string;
+          nominated?: boolean;
+          currentRoundTripTime?: number;
+          packetsLost?: number;
+          packetsReceived?: number;
+        };
+        if (
+          stat.type === "candidate-pair" &&
+          stat.state === "succeeded" &&
+          stat.nominated &&
+          typeof stat.currentRoundTripTime === "number"
+        ) {
+          latencyMs = Math.round(stat.currentRoundTripTime * 1_000);
+        }
+        if (stat.type === "inbound-rtp") {
+          packetsLost += Math.max(0, stat.packetsLost ?? 0);
+          packetsReceived += Math.max(0, stat.packetsReceived ?? 0);
+        }
+      });
+      const packetLoss =
+        packetsLost + packetsReceived > 0
+          ? Number(
+              ((packetsLost / (packetsLost + packetsReceived)) * 100).toFixed(1),
+            )
+          : null;
+      const label =
+        (latencyMs ?? 0) > 350 || (packetLoss ?? 0) > 5
+          ? "unstable"
+          : (latencyMs ?? 0) > 180 || (packetLoss ?? 0) > 2
+            ? "good"
+            : "excellent";
+      if (!cancelled) setCallQuality({ label, latencyMs, packetLoss });
+    };
+    void measure().catch(() => undefined);
+    const timer = window.setInterval(
+      () => void measure().catch(() => undefined),
+      2_500,
+    );
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [callConnected, callMode]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () =>
+      setCallFullscreen(document.fullscreenElement === callCardRef.current);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!callMode || !selectedSpeakerId) return;
+    const output =
+      callMode === "video"
+        ? callRemoteVideoRef.current
+        : callRemoteAudioRef.current;
+    const sinkCapable = output as
+      | (HTMLMediaElement & {
+          setSinkId?: (deviceId: string) => Promise<void>;
+        })
+      | null;
+    void sinkCapable
+      ?.setSinkId?.(selectedSpeakerId)
+      .catch(() => setCallError("Браузер не разрешил сменить устройство вывода."));
+  }, [callMode, selectedSpeakerId]);
 
   useEffect(
     () => () => {
@@ -1418,6 +1633,7 @@ export function DChatShell({
         setReactionPickerFor(null);
         setComposerPickerOpen(false);
         setProfileMenuOpen(false);
+        setSettingsOpen(false);
       }
     };
     const initialStateTimer = window.setTimeout(
@@ -1522,8 +1738,8 @@ export function DChatShell({
           return;
         }
 
-        const apiConversations = workspace.conversations.map(
-          mapApiConversation,
+        const apiConversations = workspace.conversations.map((conversation) =>
+          mapApiConversation(conversation, workspace.viewer.id),
         );
         const apiMessages = Object.fromEntries(
           Object.entries(workspace.messagesByConversation ?? {}).map(
@@ -1539,6 +1755,7 @@ export function DChatShell({
         setConversationItems(apiConversations);
         setMessagesByChat(apiMessages);
         setApiViewerId(workspace.viewer.id);
+        if (workspace.profile) setViewerProfile(workspace.profile);
         setViewerIsAdmin(
           workspace.viewer.isAdmin === true ||
             workspace.viewer.role === "admin" ||
@@ -1738,7 +1955,7 @@ export function DChatShell({
       showToast(
         selected.securityLevel === "restricted"
           ? "Копирование запрещено политикой restricted-чата"
-          : "Копирование доступно только администраторам этого контура",
+          : "Копирование доступно только администраторам этого чата",
       );
       setMessageMenu(null);
       return;
@@ -1813,8 +2030,8 @@ export function DChatShell({
     const localId = `local-forward-${clientNonce}`;
     const optimistic: Message = {
       id: localId,
-      author: currentUser.name,
-      initials: initialsFor(currentUser.name),
+      author: displayUserName,
+      initials: initialsFor(displayUserName),
       color: "blue",
       text: sourceMessage.text,
       sticker: sourceMessage.sticker,
@@ -1954,7 +2171,7 @@ export function DChatShell({
       user.accountType === "customer" || user.role === "customer";
     if (!alreadySelected && newChatContour === "internal" && isCustomer) {
       setNewChatSearchError(
-        "Клиента можно добавить только в изолированный клиентский контур.",
+        "Клиента можно добавить только в клиентский чат.",
       );
       return;
     }
@@ -2226,8 +2443,8 @@ export function DChatShell({
       } else {
         appendMediaMessage(conversationId, {
           id: `local-media-${clientNonce}`,
-          author: currentUser.name,
-          initials: initialsFor(currentUser.name),
+          author: displayUserName,
+          initials: initialsFor(displayUserName),
           color: "blue",
           text:
             media.kind === "video"
@@ -2295,7 +2512,156 @@ export function DChatShell({
     setCallCameraOff(nextOff);
   };
 
+  const switchCallDevice = async (
+    kind: "audioinput" | "videoinput" | "audiooutput",
+    deviceId: string,
+  ) => {
+    if (kind === "audiooutput") {
+      setSelectedSpeakerId(deviceId);
+      return;
+    }
+    try {
+      const isAudio = kind === "audioinput";
+      const replacementStream = await navigator.mediaDevices.getUserMedia({
+        audio: isAudio
+          ? {
+              deviceId: { exact: deviceId },
+              echoCancellation: true,
+              noiseSuppression:
+                viewerProfile?.settings.callNoiseSuppression ?? true,
+              autoGainControl: viewerProfile?.settings.callAutoGain ?? true,
+            }
+          : false,
+        video: isAudio
+          ? false
+          : {
+              deviceId: { exact: deviceId },
+              width: {
+                ideal:
+                  viewerProfile?.settings.callHdVideo === false ? 960 : 1280,
+              },
+              height: {
+                ideal:
+                  viewerProfile?.settings.callHdVideo === false ? 540 : 720,
+              },
+            },
+      });
+      const nextTrack = isAudio
+        ? replacementStream.getAudioTracks()[0]
+        : replacementStream.getVideoTracks()[0];
+      if (!nextTrack) throw new Error("Media track is unavailable");
+      const localStream = callStreamRef.current;
+      const previousTrack = isAudio
+        ? localStream?.getAudioTracks()[0]
+        : localStream?.getVideoTracks()[0];
+      const sender = callPeerRef.current
+        ?.getSenders()
+        .find((candidate) => candidate.track?.kind === nextTrack.kind);
+      if (sender) await sender.replaceTrack(nextTrack);
+      if (localStream) {
+        if (previousTrack) localStream.removeTrack(previousTrack);
+        localStream.addTrack(nextTrack);
+      }
+      previousTrack?.stop();
+      replacementStream
+        .getTracks()
+        .filter((track) => track !== nextTrack)
+        .forEach((track) => track.stop());
+      if (isAudio) {
+        setSelectedMicId(deviceId);
+        nextTrack.enabled = !callMuted;
+      } else {
+        setSelectedCameraId(deviceId);
+        nextTrack.enabled = !callCameraOff;
+        if (!callScreenSharing && callVideoRef.current && localStream) {
+          callVideoRef.current.srcObject = localStream;
+        }
+      }
+      showToast(isAudio ? "Микрофон переключён" : "Камера переключена");
+      void refreshMediaDevices();
+    } catch {
+      setCallError(
+        kind === "audioinput"
+          ? "Не удалось переключить микрофон."
+          : "Не удалось переключить камеру.",
+      );
+    }
+  };
+
+  const stopScreenShare = async () => {
+    const screenTrack = callScreenTrackRef.current;
+    const cameraTrack = callStreamRef.current?.getVideoTracks()[0] ?? null;
+    const sender = callPeerRef.current
+      ?.getSenders()
+      .find((candidate) => candidate.track?.kind === "video");
+    if (sender && cameraTrack) await sender.replaceTrack(cameraTrack);
+    callScreenTrackRef.current = null;
+    setCallScreenSharing(false);
+    if (callVideoRef.current && callStreamRef.current) {
+      callVideoRef.current.srcObject = callStreamRef.current;
+    }
+    screenTrack?.stop();
+  };
+
+  const toggleScreenShare = async () => {
+    if (callMode !== "video" || !navigator.mediaDevices?.getDisplayMedia) return;
+    if (callScreenSharing) {
+      await stopScreenShare();
+      return;
+    }
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30, max: 30 } },
+        audio: false,
+      });
+      const screenTrack = displayStream.getVideoTracks()[0];
+      if (!screenTrack) throw new Error("Display track is unavailable");
+      const sender = callPeerRef.current
+        ?.getSenders()
+        .find((candidate) => candidate.track?.kind === "video");
+      if (sender) await sender.replaceTrack(screenTrack);
+      callScreenTrackRef.current = screenTrack;
+      setCallScreenSharing(true);
+      if (callVideoRef.current) {
+        callVideoRef.current.srcObject = new MediaStream([screenTrack]);
+      }
+      screenTrack.addEventListener(
+        "ended",
+        () => {
+          if (callScreenTrackRef.current === screenTrack) {
+            void stopScreenShare();
+          }
+        },
+        { once: true },
+      );
+    } catch (error) {
+      const name =
+        error && typeof error === "object" && "name" in error
+          ? String(error.name)
+          : "";
+      if (name !== "NotAllowedError") {
+        setCallError("Не удалось начать демонстрацию экрана.");
+      }
+    }
+  };
+
+  const toggleCallFullscreen = async () => {
+    const card = callCardRef.current;
+    if (!card) return;
+    try {
+      if (document.fullscreenElement === card) {
+        await document.exitFullscreen();
+      } else {
+        await card.requestFullscreen();
+      }
+    } catch {
+      setCallError("Полноэкранный режим недоступен в этом браузере.");
+    }
+  };
+
   const resetCallState = useCallback(() => {
+    callScreenTrackRef.current?.stop();
+    callScreenTrackRef.current = null;
     callPeerRef.current?.close();
     callPeerRef.current = null;
     callRemoteStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -2315,6 +2681,13 @@ export function DChatShell({
     setCallParticipants([]);
     setCallConnected(false);
     setCallSeconds(0);
+    setCallScreenSharing(false);
+    setCallDevicePanelOpen(false);
+    setCallQuality({
+      label: "connecting",
+      latencyMs: null,
+      packetLoss: null,
+    });
     setCallMode(null);
   }, []);
 
@@ -2805,7 +3178,7 @@ export function DChatShell({
         }
       } catch {
         if (!cancelled) {
-          setCallError("Связь с signaling-контуром временно нестабильна.");
+          setCallError("Служба согласования звонка временно нестабильна.");
         }
       } finally {
         busy = false;
@@ -3028,7 +3401,7 @@ export function DChatShell({
       featureFlags.external_guests === false
     ) {
       setNewChatSearchError(
-        "Клиентский контур отключён администратором пространства.",
+        "Клиентские чаты отключены администратором пространства.",
       );
       return;
     }
@@ -3053,7 +3426,7 @@ export function DChatShell({
           selectedCustomers.length > 0
         ) {
           setNewChatSearchError(
-            "Клиентов можно добавлять только в изолированный клиентский контур.",
+            "Клиентов можно добавлять только в клиентский чат.",
           );
           return;
         }
@@ -3101,7 +3474,10 @@ export function DChatShell({
           const payload = (await response.json()) as {
             conversation: ApiConversation;
           };
-          conversation = mapApiConversation(payload.conversation);
+          conversation = mapApiConversation(
+            payload.conversation,
+            apiViewerId ?? "",
+          );
           setConversationItems((current) => [
             conversation!,
             ...current.filter((item) => item.id !== conversation!.id),
@@ -3300,8 +3676,8 @@ export function DChatShell({
     const persistsToApi = dataMode === "api" && selected.source === "api";
     const newMessage: Message = {
       id: localId,
-      author: currentUser.name,
-      initials: currentUser.name
+      author: displayUserName,
+      initials: displayUserName
         .split(/\s+/)
         .slice(0, 2)
         .map((part) => part[0])
@@ -3432,7 +3808,11 @@ export function DChatShell({
   };
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    const enterToSend = viewerProfile?.settings.enterToSend ?? true;
+    const shouldSend = enterToSend
+      ? event.key === "Enter" && !event.shiftKey
+      : event.key === "Enter" && (event.ctrlKey || event.metaKey);
+    if (shouldSend) {
       event.preventDefault();
       sendMessage();
     }
@@ -3448,6 +3828,10 @@ export function DChatShell({
           detailsOpen ? "details-open" : ""
         } ${leftPanelOpen ? "" : "sidebar-closed"} ${
           detailsOpen ? "" : "context-closed"
+        } density-${viewerProfile?.settings.chatDensity ?? "comfortable"} wallpaper-${
+          viewerProfile?.settings.chatWallpaper ?? "midnight"
+        } accent-${viewerProfile?.accentColor ?? "sapphire"} ${
+          viewerProfile?.settings.motionEnabled === false ? "motion-disabled" : ""
         }`}
         aria-label="Корпоративный мессенджер D_Chat"
       >
@@ -3478,7 +3862,7 @@ export function DChatShell({
             <Avatar initials="DG" color="blue" size="small" />
             <span className="workspace-copy">
               <strong>D Group</strong>
-              <small>Корпоративный контур</small>
+              <small>Рабочее пространство</small>
             </span>
             <ChevronDown size={16} aria-hidden="true" />
           </button>
@@ -3542,6 +3926,11 @@ export function DChatShell({
                     initials={conversation.initials}
                     color={conversation.color}
                     online={conversation.online}
+                    src={conversation.avatarUrl}
+                    presenceState={conversation.presenceState}
+                    statusEmoji={conversation.statusEmoji}
+                    accentColor={conversation.accentColor}
+                    badge={conversation.profileBadge}
                   />
                   <span className="conversation-content">
                     <span className="conversation-heading">
@@ -3556,7 +3945,13 @@ export function DChatShell({
                       <time>{conversation.time}</time>
                     </span>
                     <span className="conversation-preview">
-                      <span>{conversation.preview}</span>
+                      <span>
+                        {viewerProfile?.settings.showMessagePreview === false
+                          ? conversation.statusEmoji
+                            ? `${conversation.statusEmoji} Персональный статус`
+                            : "Новое сообщение"
+                          : conversation.preview}
+                      </span>
                       {conversation.muted && <Bell size={13} />}
                       {conversation.unread > 0 && (
                         <b>{conversation.unread}</b>
@@ -3564,7 +3959,7 @@ export function DChatShell({
                     </span>
                     {conversation.contour === "external" && (
                       <span className="contour-dot contour-external">
-                        Клиентский контур
+                        Клиентский чат
                       </span>
                     )}
                   </span>
@@ -3585,9 +3980,9 @@ export function DChatShell({
               {workspaceLoading
                 ? "Подключаем рабочее пространство…"
                 : online
-                ? dataMode === "api"
-                    ? "D1 синхронизирован · demo live"
-                    : "Защищённое соединение · preview"
+                  ? dataMode === "api"
+                    ? "Все изменения синхронизированы"
+                    : "Локальный режим готов"
                   : "Автономный режим"}
             </span>
             <div className="profile-menu-anchor" ref={profileMenuRef}>
@@ -3600,16 +3995,37 @@ export function DChatShell({
                 >
                   <header>
                     <Avatar
-                      initials={initialsFor(currentUser.name)}
+                      initials={initialsFor(displayUserName)}
                       color="blue"
                       size="medium"
                       online={online}
+                      src={viewerProfile?.avatarUrl}
+                      presenceState={viewerProfile?.presenceState}
+                      statusEmoji={viewerProfile?.statusEmoji}
+                      accentColor={viewerProfile?.accentColor}
+                      badge={viewerProfile?.profileBadge}
                     />
                     <span>
-                      <strong>{currentUser.name}</strong>
-                      <small>{currentUser.email}</small>
+                      <strong>{displayUserName}</strong>
+                      <small>
+                        {viewerProfile?.statusText ||
+                          viewerProfile?.jobTitle ||
+                          displayUserEmail}
+                      </small>
                     </span>
                   </header>
+                  <button
+                    type="button"
+                    className="profile-settings"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    <SlidersHorizontal size={16} />
+                    Профиль и настройки
+                    <ChevronRight size={15} />
+                  </button>
                    <div className="profile-auth-method">
                     <ShieldCheck size={15} />
                     <span>
@@ -3656,10 +4072,14 @@ export function DChatShell({
                 onClick={() => setProfileMenuOpen((value) => !value)}
               >
                 <Avatar
-                  initials={initialsFor(currentUser.name)}
+                  initials={initialsFor(displayUserName)}
                   color="blue"
                   size="small"
-                  online
+                  online={online}
+                  src={viewerProfile?.avatarUrl}
+                  presenceState={viewerProfile?.presenceState}
+                  statusEmoji={viewerProfile?.statusEmoji}
+                  accentColor={viewerProfile?.accentColor}
                 />
               </button>
             </div>
@@ -3697,6 +4117,11 @@ export function DChatShell({
               initials={selected.initials}
               color={selected.color}
               online={selected.online}
+              src={selected.avatarUrl}
+              presenceState={selected.presenceState}
+              statusEmoji={selected.statusEmoji}
+              accentColor={selected.accentColor}
+              badge={selected.profileBadge}
             />
             <button
               type="button"
@@ -3712,17 +4137,19 @@ export function DChatShell({
               <small>
                 {selected.contour === "external"
                   ? "4 участника · заказчик"
-                  : selected.online
+                  : selected.statusEmoji && selected.statusEmoji.trim()
+                    ? `${selected.statusEmoji} ${selected.online ? "в сети" : "недавно"}`
+                    : selected.online
                     ? "в сети"
-                    : "корпоративная переписка"}
+                    : "недавно был(а)"}
               </small>
             </button>
 
             <div className="header-security">
               <LockKeyhole size={13} />
               {selected.contour === "external"
-                ? "Изолированный чат"
-                : "D Group only"}
+                ? "Гостевой доступ"
+                : "Доступ по ролям"}
             </div>
 
             <div className="header-actions">
@@ -3815,12 +4242,12 @@ export function DChatShell({
               <strong>
                 {selected.contour === "external"
                   ? "CRM-контекст и гостевой доступ активны"
-                  : "История хранится в корпоративном контуре"}
+                  : "История доступна участникам чата"}
               </strong>
               <small>
                 {selected.contour === "external"
                   ? "Все новые сообщения фиксируются в журнале сделки"
-                  : "Доступ имеют только участники D Group"}
+                  : "Сообщения защищены политиками пространства"}
               </small>
             </span>
             <ChevronRight size={17} />
@@ -3830,9 +4257,9 @@ export function DChatShell({
             <div className="classification-watermark" aria-hidden="true">
               <span>
                 D_CHAT ·{" "}
-                {selected.contour === "external" ? "CLIENT" : "INTERNAL"}
+                {selected.contour === "external" ? "GUEST" : "TEAM"}
               </span>
-              <span>{currentUser.name}</span>
+              <span>{displayUserName}</span>
             </div>
 
             {selected.id === emptyWorkspaceConversation.id ? (
@@ -3842,7 +4269,7 @@ export function DChatShell({
                 </span>
                 <strong>Начните с первого защищённого чата</strong>
                 <small>
-                  Выберите внутренний или клиентский контур — RBAC, аудит и
+                  Выберите командный или клиентский чат — роли, аудит и
                   CRM-события подключатся автоматически.
                 </small>
                 <button
@@ -3912,6 +4339,9 @@ export function DChatShell({
                         initials={message.initials}
                         color={message.color}
                         size="small"
+                        src={message.avatarUrl}
+                        presenceState={message.presenceState}
+                        accentColor={message.accentColor}
                       />
                     )}
                     <div className="message-cluster">
@@ -4664,12 +5094,17 @@ export function DChatShell({
               color={selected.color}
               size="large"
               online={selected.online}
+              src={selected.avatarUrl}
+              presenceState={selected.presenceState}
+              statusEmoji={selected.statusEmoji}
+              accentColor={selected.accentColor}
+              badge={selected.profileBadge}
             />
             <strong>{selected.title}</strong>
             <span>
               {selected.contour === "external"
                 ? `Клиентский чат · ${selectedMembers.length} участника`
-                : `${contourLabel.internal} · ${selectedMembers.length} участника`}
+                : `${selectedMembers.length} участника · команда`}
             </span>
             <div>
               <button
@@ -4772,14 +5207,39 @@ export function DChatShell({
                       ? "Заказчик"
                       : conversationRoleLabel[member.conversationRole],
                   color: colorFor(member.id),
+                  avatarUrl: member.avatarUrl,
+                  presenceState: member.presenceState,
+                  statusEmoji: member.statusEmoji,
+                  accentColor: member.accentColor,
+                  profileBadge: member.profileBadge,
                 })),
-              ].map(({ initials, name, role, color }) => (
+              ].map(
+                ({
+                  initials,
+                  name,
+                  role,
+                  color,
+                  avatarUrl,
+                  presenceState,
+                  statusEmoji,
+                  accentColor,
+                  profileBadge,
+                }) => (
                 <button
                   type="button"
                   key={name}
                   onClick={() => showToast(`${name} · ${role}`)}
                 >
-                  <Avatar initials={initials} color={color} size="small" />
+                  <Avatar
+                    initials={initials}
+                    color={color}
+                    size="small"
+                    src={avatarUrl}
+                    presenceState={presenceState}
+                    statusEmoji={statusEmoji}
+                    accentColor={accentColor}
+                    badge={profileBadge}
+                  />
                   <span>
                     <strong>{name}</strong>
                     <small>{role}</small>
@@ -4949,6 +5409,11 @@ export function DChatShell({
                           initials={initialsFor(user.displayName)}
                           color={colorFor(user.id)}
                           size="small"
+                          src={user.avatarUrl}
+                          presenceState={user.presenceState}
+                          statusEmoji={user.statusEmoji}
+                          accentColor={user.accentColor}
+                          badge={user.profileBadge}
                         />
                         <span>{user.displayName}</span>
                         <X size={13} />
@@ -5013,6 +5478,11 @@ export function DChatShell({
                           initials={initialsFor(user.displayName)}
                           color={colorFor(user.id)}
                           size="small"
+                          src={user.avatarUrl}
+                          presenceState={user.presenceState}
+                          statusEmoji={user.statusEmoji}
+                          accentColor={user.accentColor}
+                          badge={user.profileBadge}
                         />
                         <span>
                           <strong>{user.displayName}</strong>
@@ -5225,13 +5695,18 @@ export function DChatShell({
                       initials={conversation.initials}
                       color={conversation.color}
                       size="small"
+                      src={conversation.avatarUrl}
+                      presenceState={conversation.presenceState}
+                      statusEmoji={conversation.statusEmoji}
+                      accentColor={conversation.accentColor}
+                      badge={conversation.profileBadge}
                     />
                     <span>
                       <strong>{conversation.title}</strong>
                       <small>
                         {conversation.contour === "external"
-                          ? "Клиентский контур"
-                          : "Внутренний контур"}
+                          ? "Клиентский чат"
+                          : "Командный чат"}
                       </small>
                     </span>
                     <Forward size={17} />
@@ -5322,6 +5797,15 @@ export function DChatShell({
         </div>
       )}
 
+      <ProfileSettingsDialog
+        open={settingsOpen}
+        profile={viewerProfile}
+        authMethod={authMethod}
+        onClose={closeSettings}
+        onSaved={handleProfileSaved}
+        onSignOut={onRequestSignOut}
+      />
+
       {incomingCall && !callMode && (
         <aside
           className="incoming-call-card"
@@ -5386,8 +5870,11 @@ export function DChatShell({
             onClick={() => endCall()}
           />
           <section
-            ref={callDialogRef}
-            className="call-card"
+            ref={(node) => {
+              callDialogRef.current = node;
+              callCardRef.current = node;
+            }}
+            className={`call-card ${callFullscreen ? "is-fullscreen" : ""}`}
             role="dialog"
             aria-modal="true"
             aria-label={
@@ -5397,12 +5884,55 @@ export function DChatShell({
             }
             tabIndex={-1}
           >
-            <span className="call-demo-label">
-              <ShieldCheck size={13} />
-              {callSession
-                ? "WebRTC 1:1 · authenticated signaling"
-                : "Локальный media preview"}
-            </span>
+            <div className="call-topbar">
+              <span className="call-demo-label">
+                <ShieldCheck size={13} />
+                {callSession ? "WebRTC · защищённый канал" : "Проверка устройств"}
+              </span>
+              <div className="call-top-actions">
+                <span
+                  className={`call-quality quality-${callQuality.label}`}
+                  title={`Задержка: ${
+                    callQuality.latencyMs === null
+                      ? "—"
+                      : `${callQuality.latencyMs} мс`
+                  }; потери: ${
+                    callQuality.packetLoss === null
+                      ? "—"
+                      : `${callQuality.packetLoss}%`
+                  }`}
+                >
+                  <Wifi size={14} />
+                  {callQuality.label === "excellent"
+                    ? "Отлично"
+                    : callQuality.label === "good"
+                      ? "Стабильно"
+                      : callQuality.label === "unstable"
+                        ? "Нестабильно"
+                        : "Соединяем"}
+                </span>
+                <button
+                  type="button"
+                  className={callDevicePanelOpen ? "is-active" : ""}
+                  onClick={() => setCallDevicePanelOpen((value) => !value)}
+                  aria-label="Выбрать устройства"
+                  aria-expanded={callDevicePanelOpen}
+                >
+                  <Settings2 size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleCallFullscreen()}
+                  aria-label={
+                    callFullscreen
+                      ? "Выйти из полноэкранного режима"
+                      : "На весь экран"
+                  }
+                >
+                  <Expand size={16} />
+                </button>
+              </div>
+            </div>
             {callMode === "video" ? (
               <div className="call-video-stage">
                 <video
@@ -5422,6 +5952,11 @@ export function DChatShell({
                       )}
                       color={selected.color}
                       size="large"
+                      src={selected.avatarUrl}
+                      presenceState={selected.presenceState}
+                      statusEmoji={selected.statusEmoji}
+                      accentColor={selected.accentColor}
+                      badge={selected.profileBadge}
                     />
                     <span>
                       {callRemoteParticipant?.state === "joined"
@@ -5430,7 +5965,14 @@ export function DChatShell({
                     </span>
                   </div>
                 )}
-                <div className="call-local-preview">
+                <div
+                  className={`call-local-preview ${
+                    viewerProfile?.settings.callMirrorVideo !== false &&
+                    !callScreenSharing
+                      ? "is-mirrored"
+                      : ""
+                  }`}
+                >
                   <video
                     ref={callVideoRef}
                     autoPlay
@@ -5443,7 +5985,7 @@ export function DChatShell({
                       <VideoOff size={18} />
                     </span>
                   )}
-                  <small>Вы</small>
+                  <small>{callScreenSharing ? "Ваш экран" : "Вы"}</small>
                 </div>
               </div>
             ) : (
@@ -5455,6 +5997,11 @@ export function DChatShell({
                     )}
                     color={selected.color}
                     size="large"
+                    src={selected.avatarUrl}
+                    presenceState={selected.presenceState}
+                    statusEmoji={selected.statusEmoji}
+                    accentColor={selected.accentColor}
+                    badge={selected.profileBadge}
                   />
                 </div>
                 <audio
@@ -5476,7 +6023,7 @@ export function DChatShell({
                   ? "Звонок не установлен"
                   : callConnected
                     ? `${
-                        callMuted ? "Микрофон выключен" : "Защищённое соединение"
+                        callMuted ? "Микрофон выключен" : "В звонке"
                       } · ${formatDuration(callSeconds)}`
                     : callSession
                       ? callRemoteParticipant?.state === "joined"
@@ -5511,18 +6058,34 @@ export function DChatShell({
                 <span>{callMuted ? "Включить" : "Микрофон"}</span>
               </button>
               {callMode === "video" && (
-                <button
-                  type="button"
-                  className={callCameraOff ? "is-off" : ""}
-                  onClick={toggleCallCamera}
-                  disabled={callStatus !== "ready"}
-                  aria-label={
-                    callCameraOff ? "Включить камеру" : "Выключить камеру"
-                  }
-                >
-                  {callCameraOff ? <VideoOff size={21} /> : <Video size={21} />}
-                  <span>{callCameraOff ? "Включить" : "Камера"}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={callCameraOff ? "is-off" : ""}
+                    onClick={toggleCallCamera}
+                    disabled={callStatus !== "ready" || callScreenSharing}
+                    aria-label={
+                      callCameraOff ? "Включить камеру" : "Выключить камеру"
+                    }
+                  >
+                    {callCameraOff ? <VideoOff size={21} /> : <Video size={21} />}
+                    <span>{callCameraOff ? "Включить" : "Камера"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={callScreenSharing ? "is-active" : ""}
+                    onClick={() => void toggleScreenShare()}
+                    disabled={callStatus !== "ready"}
+                    aria-label={
+                      callScreenSharing
+                        ? "Остановить демонстрацию экрана"
+                        : "Показать экран"
+                    }
+                  >
+                    <MonitorUp size={21} />
+                    <span>{callScreenSharing ? "Остановить" : "Экран"}</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -5534,10 +6097,82 @@ export function DChatShell({
                 <span>Завершить</span>
               </button>
             </div>
+            {callDevicePanelOpen && (
+              <section
+                className="call-device-panel"
+                aria-label="Устройства звонка"
+              >
+                <label>
+                  <span>
+                    <Mic size={15} />
+                    Микрофон
+                  </span>
+                  <select
+                    value={selectedMicId}
+                    onChange={(event) =>
+                      void switchCallDevice("audioinput", event.target.value)
+                    }
+                    disabled={callStatus !== "ready"}
+                  >
+                    {mediaDevices
+                      .filter((device) => device.kind === "audioinput")
+                      .map((device, index) => (
+                        <option key={device.deviceId} value={device.deviceId}>
+                          {device.label || `Микрофон ${index + 1}`}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {callMode === "video" && (
+                  <label>
+                    <span>
+                      <Video size={15} />
+                      Камера
+                    </span>
+                    <select
+                      value={selectedCameraId}
+                      onChange={(event) =>
+                        void switchCallDevice("videoinput", event.target.value)
+                      }
+                      disabled={callStatus !== "ready" || callScreenSharing}
+                    >
+                      {mediaDevices
+                        .filter((device) => device.kind === "videoinput")
+                        .map((device, index) => (
+                          <option key={device.deviceId} value={device.deviceId}>
+                            {device.label || `Камера ${index + 1}`}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  <span>
+                    <Volume2 size={15} />
+                    Динамики
+                  </span>
+                  <select
+                    value={selectedSpeakerId}
+                    onChange={(event) =>
+                      void switchCallDevice("audiooutput", event.target.value)
+                    }
+                  >
+                    <option value="">Системное устройство</option>
+                    {mediaDevices
+                      .filter((device) => device.kind === "audiooutput")
+                      .map((device, index) => (
+                        <option key={device.deviceId} value={device.deviceId}>
+                          {device.label || `Динамики ${index + 1}`}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </section>
+            )}
             <small>
               {callSession
-                ? "Медиа идёт напрямую по WebRTC, signaling изолирован участниками чата. Для сложных корпоративных сетей задайте TURN; этот релиз поддерживает звонки 1:1."
-                : "Backend недоступен: показан только честный локальный preview без имитации удалённого соединения."}
+                ? "Медиа передаётся напрямую по WebRTC. В production подключите TURN для сложных корпоративных сетей."
+                : "Сервер звонков недоступен: можно проверить локальные устройства без имитации собеседника."}
             </small>
           </section>
         </div>
@@ -5682,9 +6317,9 @@ export function DChatShell({
         </button>
         <button
           type="button"
-          onClick={() => showToast("Настройки рабочего пространства открыты")}
+          onClick={() => setSettingsOpen(true)}
         >
-          <Star size={20} />
+          <SlidersHorizontal size={20} />
           <span>Ещё</span>
         </button>
       </nav>

@@ -50,6 +50,13 @@
       "when": 1785160140975,
       "tag": "0006_free_vertigo",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1785330510868,
+      "tag": "0007_tough_swordsman",
+      "breakpoints": true
     }
   ]
 }
