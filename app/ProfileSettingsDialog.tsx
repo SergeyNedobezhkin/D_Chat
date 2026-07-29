@@ -355,14 +355,14 @@ export function ProfileSettingsDialog({
         className="settings-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Настройки D_Chat"
+        aria-label="Настройки DChat"
         tabIndex={-1}
       >
         <aside className="settings-nav">
           <header>
             <span className="settings-brand-mark">D</span>
             <span>
-              <small>D_Chat</small>
+              <small>DChat</small>
               <strong>Настройки</strong>
             </span>
           </header>
@@ -386,7 +386,7 @@ export function ProfileSettingsDialog({
           <div className="settings-security">
             <ShieldCheck size={16} />
             <span>
-              <strong>Профиль защищён</strong>
+              <strong>Рабочий профиль</strong>
               <small>Изменения фиксируются в аудите</small>
             </span>
           </div>
@@ -812,7 +812,7 @@ export function ProfileSettingsDialog({
                       <em>
                         {authMethod === "sites"
                           ? "Вход через ChatGPT"
-                          : "Защищённая сессия D_Chat"}
+                          : "Сессия DChat"}
                       </em>
                     </div>
                     <ShieldCheck size={18} />

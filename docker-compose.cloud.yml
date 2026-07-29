@@ -64,6 +64,9 @@ services:
   redis:
     logging: *cloud-logging
 
+  coturn:
+    logging: *cloud-logging
+
   minio:
     logging: *cloud-logging
 

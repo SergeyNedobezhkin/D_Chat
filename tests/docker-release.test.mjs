@@ -180,6 +180,41 @@ test("call expiry cleanup is scheduled, indexed and removed from every signal po
   }
 });
 
+test("Docker ships a restricted TURN relay and a non-printing release env generator", async () => {
+  const [compose, localEnv, cloudEnv, generator] = await Promise.all([
+    source("docker-compose.yml"),
+    source(".env.docker.example"),
+    source(".env.cloud.example"),
+    source("scripts/generate-release-env.mjs"),
+  ]);
+
+  assert.match(compose, /coturn\/coturn:4\.15\.0-r0/);
+  assert.match(compose, /--lt-cred-mech/);
+  assert.match(compose, /--no-multicast-peers/);
+  assert.match(compose, /DCHAT_TURN_EXTERNAL_IP/);
+  assert.match(compose, /DCHAT_TURN_MIN_PORT:-49160/);
+  assert.match(compose, /DCHAT_TURN_MAX_PORT:-49200/);
+  assert.match(compose, /cap_drop:\s*[\s\S]*-\s+ALL/);
+  assert.match(compose, /cap_add:\s*[\s\S]*NET_BIND_SERVICE/);
+  assert.match(compose, /turnutils_stunclient/);
+  for (const env of [localEnv, cloudEnv]) {
+    for (const key of [
+      "DCHAT_TURN_REALM",
+      "DCHAT_TURN_BIND_IP",
+      "DCHAT_TURN_EXTERNAL_IP",
+      "DCHAT_TURN_MIN_PORT",
+      "DCHAT_TURN_MAX_PORT",
+      "COTURN_IMAGE",
+    ]) {
+      assert.match(env, new RegExp(`^${key}=`, "m"));
+    }
+  }
+  assert.match(generator, /DCHAT_AUTH_SECRET: secret\(48\)/);
+  assert.match(generator, /JWT_ACCESS_SECRET: secret\(48\)/);
+  assert.match(generator, /Secrets were not printed/);
+  assert.doesNotMatch(generator, /console\.log\(values\)/);
+});
+
 function applyPending(database, migrations) {
   for (const [name, sql] of migrations) {
     if (appliedNames(database).includes(name)) continue;

@@ -208,7 +208,7 @@ export function PwaRegister() {
       }}
     >
       <span style={{ fontSize: "14px", lineHeight: 1.4 }}>
-        Доступна новая версия D_Chat
+        Доступна новая версия DChat
       </span>
       <button
         disabled={isActivating}

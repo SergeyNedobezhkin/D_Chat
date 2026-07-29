@@ -1089,32 +1089,21 @@ button,
 
 .sticker-message {
   position: relative;
-  width: 164px;
-  height: 148px;
+  width: 180px;
+  height: 180px;
   display: grid;
   place-items: center;
   align-content: center;
-  gap: 5px;
-  overflow: hidden;
-  border: 1px solid rgba(151, 172, 204, 0.16);
-  border-radius: 42% 42% 38% 38% / 44% 44% 33% 33%;
-  background:
-    radial-gradient(circle at 30% 18%, rgba(255, 255, 255, 0.16), transparent 35%),
-    rgba(35, 48, 77, 0.92);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.13),
-    0 15px 32px rgba(0, 0, 0, 0.22);
+  gap: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 36px;
+  background: radial-gradient(circle, rgba(96, 116, 255, 0.16), transparent 68%);
+  box-shadow: none;
 }
 
 .sticker-message::after {
-  content: "";
-  position: absolute;
-  right: -20px;
-  bottom: -30px;
-  width: 92px;
-  height: 92px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.07);
+  content: none;
 }
 
 .sticker-message > span {
@@ -1126,13 +1115,28 @@ button,
   transform: rotate(-2deg);
 }
 
-.sticker-message > small {
+.sticker-message > img {
   position: relative;
   z-index: 1;
+  width: 168px;
+  height: 168px;
+  object-fit: contain;
+  filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.28));
+}
+
+.sticker-message > small {
+  position: absolute;
+  z-index: 2;
+  right: 10px;
+  bottom: 4px;
   max-width: 136px;
+  padding: 5px 9px;
   overflow: hidden;
-  color: rgba(255, 255, 255, 0.88);
-  font-size: 11px;
+  border: 1px solid rgba(182, 194, 224, 0.16);
+  border-radius: 999px;
+  background: rgba(7, 13, 26, 0.78);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 10px;
   font-weight: 720;
   letter-spacing: 0.02em;
   text-overflow: ellipsis;
@@ -1157,6 +1161,14 @@ button,
 
 .sticker-blue {
   background-color: #3b5790;
+}
+
+.sticker-message.sticker-violet,
+.sticker-message.sticker-mint,
+.sticker-message.sticker-rose,
+.sticker-message.sticker-amber,
+.sticker-message.sticker-blue {
+  background-color: transparent;
 }
 
 .message-bubble.is-sticker .message-meta {
@@ -1482,11 +1494,11 @@ button,
   display: grid;
   place-items: center;
   align-content: center;
-  gap: 4px;
+  gap: 0;
   overflow: hidden;
-  padding: 7px;
+  padding: 5px;
   border: 1px solid rgba(151, 172, 204, 0.12);
-  border-radius: 22px;
+  border-radius: 20px;
   background:
     radial-gradient(circle at 28% 18%, rgba(255, 255, 255, 0.14), transparent 38%),
     rgba(28, 43, 68, 0.86);
@@ -1498,14 +1510,7 @@ button,
 }
 
 .sticker-tile::after {
-  content: "";
-  position: absolute;
-  right: -16px;
-  bottom: -23px;
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
+  content: none;
 }
 
 .sticker-tile:hover {
@@ -1532,11 +1537,29 @@ button,
   transform: rotate(-5deg) scale(1.08);
 }
 
+.sticker-tile > img {
+  width: 92%;
+  height: 92%;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.24));
+  transition: transform 170ms ease;
+}
+
+.sticker-tile:hover > img {
+  transform: translateY(-2px) scale(1.06);
+}
+
 .sticker-tile > small {
-  position: relative;
-  z-index: 1;
-  width: 100%;
+  position: absolute;
+  z-index: 2;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  width: auto;
+  padding: 4px 6px;
   overflow: hidden;
+  border-radius: 8px;
+  background: rgba(5, 10, 22, 0.7);
   color: rgba(255, 255, 255, 0.84);
   font-size: 9.5px;
   font-weight: 680;

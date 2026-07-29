@@ -181,7 +181,7 @@ export function InviteOnboarding() {
   async function acceptAsCurrentAccount() {
     setError(null);
     if (!signedInViewer) {
-      setError("Сначала войдите в существующий D_Chat-аккаунт.");
+      setError("Сначала войдите в существующий аккаунт DChat.");
       return;
     }
     await sendAcceptance("existing");
@@ -268,7 +268,7 @@ export function InviteOnboarding() {
       setError(friendlyError(code));
       setScreen("ready");
     } catch {
-      setError("Не удалось связаться с D_Chat. Проверьте соединение и повторите.");
+      setError("DChat временно недоступен. Проверьте соединение и повторите.");
       setScreen("ready");
     }
   }
@@ -282,12 +282,12 @@ export function InviteOnboarding() {
       <header className={styles.brand}>
         <span className={styles.brandMark}>D</span>
         <span>
-          <strong>D_Chat</strong>
-          <small>secure workspace</small>
+          <strong>DChat</strong>
+          <small>business messenger</small>
         </span>
         <span className={styles.secureBadge}>
           <ShieldCheck size={14} />
-          Защищённый вход
+          Вход в DChat
         </span>
       </header>
 
@@ -300,8 +300,8 @@ export function InviteOnboarding() {
             </span>
             <h1>Один шаг до вашей команды</h1>
             <p>
-              Создайте локальные данные входа. D_Chat подключит вас только к
-              пространству и контуру, указанным администратором.
+              Создайте данные для входа. DChat подключит вас к рабочему
+              пространству, указанному администратором.
             </p>
           </div>
 
@@ -326,7 +326,7 @@ export function InviteOnboarding() {
           <div className={styles.trustRow}>
             <span>
               <LockKeyhole size={15} />
-              TLS-контур
+              Подключение к DChat
             </span>
             <span>
               <KeyRound size={15} />
@@ -340,7 +340,7 @@ export function InviteOnboarding() {
             <StateView
               icon={<LoaderCircle className={styles.spinner} size={26} />}
               title="Проверяем приглашение"
-              copy="Безопасно подготавливаем подключение к D_Chat."
+              copy="Подготавливаем подключение к DChat."
             />
           ) : null}
 
@@ -349,7 +349,7 @@ export function InviteOnboarding() {
               <div className={styles.panelHeading}>
                 <span className={styles.step}>01 / ПРОФИЛЬ</span>
                 <h2>Представьтесь команде</h2>
-                <p>Эти данные используются только для вашего D_Chat-аккаунта.</p>
+                <p>Эти данные используются только для вашего аккаунта DChat.</p>
               </div>
 
               {signedInViewer ? (
@@ -442,7 +442,7 @@ export function InviteOnboarding() {
                   {screen === "submitting" ? (
                     <>
                       <LoaderCircle className={styles.spinner} size={18} />
-                      Создаём защищённый профиль
+                      Создаём рабочий профиль
                     </>
                   ) : (
                     <>
@@ -466,10 +466,10 @@ export function InviteOnboarding() {
               accent="success"
               icon={<Check size={27} />}
               title={`Добро пожаловать${viewerName ? `, ${viewerName}` : ""}`}
-              copy="Профиль активирован, а защищённая сессия уже создана на этом устройстве."
+              copy="Профиль активирован, сессия создана на этом устройстве."
             >
               <Link className={styles.primary} href="/">
-                Открыть D_Chat
+                Открыть DChat
                 <ArrowRight size={18} />
               </Link>
             </StateView>
@@ -527,7 +527,7 @@ export function InviteOnboarding() {
       </section>
 
       <footer className={styles.footer}>
-        <span>© 2026 D_Chat</span>
+        <span>© 2026 DChat</span>
         <span>RBAC · Audit trail · Isolated contours</span>
       </footer>
     </main>

@@ -77,6 +77,7 @@ type DChatSticker = {
   id: string;
   emoji: string;
   label: string;
+  art: string;
   category: Exclude<StickerCategory, "recent">;
   tone: "violet" | "mint" | "rose" | "amber" | "blue";
 };
@@ -122,7 +123,7 @@ type Message = {
   };
   reactions?: Array<{ emoji: string; count: number; mine?: boolean }>;
   status?: "pending" | "sent" | "read" | "failed";
-  sticker?: Pick<DChatSticker, "id" | "emoji" | "label" | "tone">;
+  sticker?: Pick<DChatSticker, "id" | "emoji" | "label" | "art" | "tone">;
   replyTo?: {
     id: string;
     author: string;
@@ -304,7 +305,7 @@ const emptyWorkspaceConversation: Conversation = {
   title: "Рабочее пространство готово",
   initials: "D",
   color: "blue",
-  preview: "Создайте первый защищённый чат",
+  preview: "Создайте первый рабочий чат",
   time: "",
   unread: 0,
   contour: "internal",
@@ -390,10 +391,10 @@ const demoConversations: Conversation[] = [
 const northMessages: Message[] = [
   {
     id: "m1",
-    author: "D_Chat",
+    author: "DChat",
     initials: "D",
     color: "system",
-    text: "Гостевой доступ Марии Волковой подтверждён. Сессия защищена и будет автоматически отозвана через 7 дней.",
+    text: "Мария Волкова присоединилась к чату. Гостевой доступ действует 7 дней.",
     time: "09:14",
     system: true,
   },
@@ -510,30 +511,18 @@ const stickerCategories: Array<{
 ];
 
 const dchatStickers: DChatSticker[] = [
-  { id: "deal", emoji: "🤝", label: "Сделка!", category: "work", tone: "blue" },
-  { id: "focus", emoji: "🎯", label: "В точку", category: "work", tone: "violet" },
-  { id: "launch", emoji: "🚀", label: "Запускаем", category: "work", tone: "mint" },
-  { id: "thinking", emoji: "🧠", label: "Думаю", category: "work", tone: "amber" },
-  { id: "coffee", emoji: "☕", label: "На кофе", category: "work", tone: "rose" },
-  { id: "deadline", emoji: "⏳", label: "Дедлайн", category: "work", tone: "amber" },
-  { id: "wow", emoji: "🤩", label: "Вау!", category: "emotion", tone: "violet" },
-  { id: "laugh", emoji: "😂", label: "Смешно", category: "emotion", tone: "amber" },
-  { id: "love", emoji: "💜", label: "Любовь", category: "emotion", tone: "rose" },
-  { id: "calm", emoji: "😌", label: "Спокойно", category: "emotion", tone: "mint" },
-  { id: "support", emoji: "🫶", label: "Поддерживаю", category: "emotion", tone: "blue" },
-  { id: "oops", emoji: "🙈", label: "Упс", category: "emotion", tone: "rose" },
-  { id: "done", emoji: "✅", label: "Готово", category: "status", tone: "mint" },
-  { id: "approved", emoji: "👍", label: "Согласовано", category: "status", tone: "blue" },
-  { id: "review", emoji: "👀", label: "Смотрю", category: "status", tone: "violet" },
-  { id: "blocked", emoji: "🛑", label: "Есть блокер", category: "status", tone: "rose" },
-  { id: "online", emoji: "⚡", label: "Я на связи", category: "status", tone: "amber" },
-  { id: "secure", emoji: "🛡️", label: "Безопасно", category: "status", tone: "blue" },
-  { id: "party", emoji: "🥳", label: "Празднуем", category: "seasonal", tone: "violet" },
-  { id: "gift", emoji: "🎁", label: "Подарок", category: "seasonal", tone: "rose" },
-  { id: "firework", emoji: "🎆", label: "Большой релиз", category: "seasonal", tone: "blue" },
-  { id: "trophy", emoji: "🏆", label: "Победа", category: "seasonal", tone: "amber" },
-  { id: "weekend", emoji: "🌴", label: "Выходные", category: "seasonal", tone: "mint" },
-  { id: "cake", emoji: "🎂", label: "Поздравляю", category: "seasonal", tone: "rose" },
+  { id: "deal", emoji: "🤝", label: "Договорились", art: "/stickers/deal.png", category: "work", tone: "blue" },
+  { id: "focus", emoji: "🎯", label: "В фокусе", art: "/stickers/focus.png", category: "work", tone: "violet" },
+  { id: "launch", emoji: "🚀", label: "Запускаем", art: "/stickers/launch.png", category: "work", tone: "mint" },
+  { id: "thinking", emoji: "🧠", label: "Обдумаю", art: "/stickers/thinking.png", category: "work", tone: "amber" },
+  { id: "coffee", emoji: "☕", label: "На кофе", art: "/stickers/coffee.png", category: "emotion", tone: "rose" },
+  { id: "support", emoji: "🫶", label: "Поддерживаю", art: "/stickers/support.png", category: "emotion", tone: "blue" },
+  { id: "done", emoji: "✅", label: "Готово", art: "/stickers/done.png", category: "status", tone: "mint" },
+  { id: "approved", emoji: "👍", label: "Согласовано", art: "/stickers/approved.png", category: "status", tone: "blue" },
+  { id: "review", emoji: "👀", label: "Смотрю", art: "/stickers/review.png", category: "status", tone: "violet" },
+  { id: "blocked", emoji: "🛑", label: "Есть блокер", art: "/stickers/blocked.png", category: "status", tone: "rose" },
+  { id: "trophy", emoji: "🏆", label: "Победа", art: "/stickers/trophy.png", category: "seasonal", tone: "amber" },
+  { id: "weekend", emoji: "🌴", label: "На выходные", art: "/stickers/weekend.png", category: "seasonal", tone: "mint" },
 ];
 
 const emojiGroups = [
@@ -571,7 +560,7 @@ function serializeSticker(sticker: DChatSticker): string {
 
 function parseSticker(
   value: string,
-): Pick<DChatSticker, "id" | "emoji" | "label" | "tone"> | undefined {
+): Pick<DChatSticker, "id" | "emoji" | "label" | "art" | "tone"> | undefined {
   if (!value.startsWith(STICKER_MESSAGE_PREFIX)) return undefined;
   try {
     const parsed = JSON.parse(
@@ -592,6 +581,7 @@ function parseSticker(
       id: parsed.id,
       emoji: parsed.emoji,
       label: parsed.label,
+      art: knownSticker?.art ?? "",
       tone: knownSticker?.tone ?? "blue",
     };
   } catch {
@@ -729,7 +719,7 @@ function mapApiConversation(
     color: colorFor(conversation.id),
     preview: previewSticker
       ? `Стикер · ${previewSticker.label}`
-      : (conversation.lastMessagePreview ?? "Защищённая переписка"),
+      : (conversation.lastMessagePreview ?? "Рабочая переписка"),
     time: formatMessageTime(conversation.lastMessageAt),
     unread: conversation.unreadCount,
     contour: conversation.kind === "customer" ? "external" : "internal",
@@ -928,6 +918,7 @@ export function DChatShell({
     ApiCallParticipant[]
   >([]);
   const [callConnected, setCallConnected] = useState(false);
+  const [callRelayAvailable, setCallRelayAvailable] = useState(false);
   const [callScreenSharing, setCallScreenSharing] = useState(false);
   const [callFullscreen, setCallFullscreen] = useState(false);
   const [callQuality, setCallQuality] = useState<{
@@ -1015,13 +1006,31 @@ export function DChatShell({
     ) ??
     conversationItems[0] ??
     emptyWorkspaceConversation;
+  const selectedActiveMembers =
+    selected.members?.filter((member) => member.status !== "disabled") ?? [];
+  const canStartCall =
+    featureFlags.calls !== false &&
+    dataMode === "api" &&
+    selected.source === "api" &&
+    selected.kind === "direct" &&
+    selectedActiveMembers.length === 2;
+  const callUnavailableLabel =
+    featureFlags.calls === false
+      ? "Звонки отключены администратором"
+      : selected.kind !== "direct"
+        ? "Звонки доступны в личных диалогах"
+        : dataMode !== "api" || selected.source !== "api"
+          ? "Звонок станет доступен после подключения рабочего аккаунта"
+          : selectedActiveMembers.length !== 2
+            ? "Для звонка нужен личный диалог с одним участником"
+            : "";
   const messages = messagesByChat[selected.id] ?? [
     {
       id: `empty-${selected.id}`,
-      author: "D_Chat",
+      author: "DChat",
       initials: "D",
       color: "system",
-      text: "Это начало защищённой переписки. История доступна только участникам разговора.",
+      text: "Это начало переписки. История доступна участникам разговора.",
       time: "сейчас",
       system: true,
     },
@@ -1126,7 +1135,7 @@ export function DChatShell({
   }, [archivedIds, conversationItems, filter, query]);
 
   const authMethodLabel =
-    authMethod === "sites" ? "Sites / ChatGPT" : "Учётная запись D_Chat";
+    authMethod === "sites" ? "Sites / ChatGPT" : "Учётная запись DChat";
   const displayUserName = viewerProfile?.displayName ?? currentUser.name;
   const displayUserEmail = viewerProfile?.email ?? currentUser.email;
   const handleProfileSaved = useCallback((profile: ProfileModel) => {
@@ -1390,91 +1399,111 @@ export function DChatShell({
       );
   }, [refreshMediaDevices]);
 
-  useEffect(() => {
-    if (!callMode) return;
-    let cancelled = false;
-    const videoElement = callVideoRef.current;
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      const unsupportedTimer = window.setTimeout(() => {
-        setCallStatus("error");
-        setCallError(
-          "Браузер не поддерживает захват медиа. Откройте D_Chat по HTTPS в современном браузере.",
+  const prepareCallMedia = useCallback(
+    async (mode: "audio" | "video"): Promise<MediaStream> => {
+      if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
+        throw new Error(
+          "Откройте DChat по HTTPS или через localhost в современном браузере.",
         );
-      }, 0);
-      return () => window.clearTimeout(unsupportedTimer);
-    }
+      }
 
-    void navigator.mediaDevices
-      .getUserMedia({
+      const mediaConstraints = (useSelectedDevices: boolean): MediaStreamConstraints => ({
         audio: {
           echoCancellation: true,
           noiseSuppression:
             viewerProfile?.settings.callNoiseSuppression ?? true,
           autoGainControl: viewerProfile?.settings.callAutoGain ?? true,
-          ...(selectedMicId
+          ...(useSelectedDevices && selectedMicId
             ? { deviceId: { exact: selectedMicId } }
             : {}),
         },
         video:
-          callMode === "video"
+          mode === "video"
             ? {
-                ...(selectedCameraId
+                ...(useSelectedDevices && selectedCameraId
                   ? { deviceId: { exact: selectedCameraId } }
                   : { facingMode: "user" }),
                 width: {
-                  ideal: viewerProfile?.settings.callHdVideo === false ? 960 : 1280,
+                  ideal:
+                    viewerProfile?.settings.callHdVideo === false ? 960 : 1280,
                 },
                 height: {
-                  ideal: viewerProfile?.settings.callHdVideo === false ? 540 : 720,
+                  ideal:
+                    viewerProfile?.settings.callHdVideo === false ? 540 : 720,
                 },
+                frameRate: { ideal: 30, max: 30 },
               }
             : false,
-      })
-      .then((stream) => {
-        if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        callStreamRef.current = stream;
-        if (videoElement) {
-          videoElement.srcObject = stream;
-        }
-        setCallMuted(false);
-        setCallCameraOff(callMode !== "video");
-        setCallStatus("ready");
-        const micId = stream.getAudioTracks()[0]?.getSettings().deviceId;
-        const cameraId = stream.getVideoTracks()[0]?.getSettings().deviceId;
-        if (micId) setSelectedMicId(micId);
-        if (cameraId) setSelectedCameraId(cameraId);
-        void refreshMediaDevices();
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
+      });
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          mediaConstraints(true),
+        );
+      } catch (error) {
         const name =
           error && typeof error === "object" && "name" in error
             ? String(error.name)
             : "";
-        setCallStatus("error");
-        setCallError(
-          name === "NotAllowedError"
-            ? "Доступ к микрофону или камере запрещён. Разрешите его в настройках сайта и повторите."
-            : name === "NotFoundError"
-              ? "Подходящий микрофон или камера не найдены."
-              : "Не удалось открыть устройства. Проверьте, не заняты ли они другим приложением.",
-        );
-      });
+        if (
+          (selectedMicId || selectedCameraId) &&
+          (name === "OverconstrainedError" || name === "NotFoundError")
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia(
+            mediaConstraints(false),
+          );
+        } else {
+          throw error;
+        }
+      }
 
-    return () => {
-      cancelled = true;
       callStreamRef.current?.getTracks().forEach((track) => track.stop());
-      callStreamRef.current = null;
-      if (videoElement) videoElement.srcObject = null;
-    };
-    // Device changes during a live call use replaceTrack and do not recreate the
-    // peer connection. These values are intentionally captured at call start.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callMode, refreshMediaDevices]);
+      callStreamRef.current = stream;
+      setCallMuted(false);
+      setCallCameraOff(mode !== "video");
+      const micId = stream.getAudioTracks()[0]?.getSettings().deviceId;
+      const cameraId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+      if (micId) setSelectedMicId(micId);
+      if (cameraId) setSelectedCameraId(cameraId);
+      void refreshMediaDevices();
+      return stream;
+    },
+    [
+      refreshMediaDevices,
+      selectedCameraId,
+      selectedMicId,
+      viewerProfile?.settings.callAutoGain,
+      viewerProfile?.settings.callHdVideo,
+      viewerProfile?.settings.callNoiseSuppression,
+    ],
+  );
+
+  const describeCallMediaError = (error: unknown): string => {
+    if (error instanceof Error && error.message.startsWith("Откройте DChat")) {
+      return error.message;
+    }
+    const name =
+      error && typeof error === "object" && "name" in error
+        ? String(error.name)
+        : "";
+    return name === "NotAllowedError"
+      ? "Разрешите DChat доступ к микрофону и камере в настройках браузера."
+      : name === "NotFoundError"
+        ? "Подходящий микрофон или камера не найдены."
+        : name === "NotReadableError"
+          ? "Устройство занято другим приложением. Закройте его и повторите."
+          : "Не удалось открыть микрофон или камеру.";
+  };
+
+  useEffect(() => {
+    if (!callMode || callStatus !== "ready" || !callStreamRef.current) return;
+    const videoElement = callVideoRef.current;
+    if (videoElement) {
+      videoElement.srcObject = callStreamRef.current;
+      void videoElement.play().catch(() => undefined);
+    }
+  }, [callMode, callStatus]);
 
   useEffect(() => {
     if (!callMode || !callConnected) return;
@@ -2001,7 +2030,7 @@ export function DChatShell({
     if (!canForwardFromSelectedConversation) {
       setMessageMenu(null);
       showToast(
-        "Пересылка из клиентских и защищённых чатов запрещена DLP-политикой",
+        "Пересылка из этого чата запрещена политикой компании",
       );
       return;
     }
@@ -2316,7 +2345,7 @@ export function DChatShell({
           : "";
       setMediaError(
         name === "NotAllowedError"
-          ? "Разрешите D_Chat доступ к микрофону и камере в настройках сайта."
+          ? "Разрешите DChat доступ к микрофону и камере в настройках сайта."
           : name === "NotFoundError"
             ? "Микрофон или камера не найдены."
             : "Не удалось начать запись. Проверьте устройства и повторите.",
@@ -2683,6 +2712,7 @@ export function DChatShell({
     setCallSeconds(0);
     setCallScreenSharing(false);
     setCallDevicePanelOpen(false);
+    setCallRelayAvailable(false);
     setCallQuality({
       label: "connecting",
       latencyMs: null,
@@ -2699,6 +2729,12 @@ export function DChatShell({
       iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
     };
     callIceConfigRef.current = nextIceConfig;
+    setCallRelayAvailable(
+      (nextIceConfig.iceServers ?? []).some((server) => {
+        const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+        return urls.some((url) => url.startsWith("turn:") || url.startsWith("turns:"));
+      }),
+    );
     setCallSession(bundle.call);
     setCallParticipants(bundle.participants);
     setCallMode(bundle.call.mode);
@@ -2736,18 +2772,9 @@ export function DChatShell({
   }, [endCall]);
 
   const beginCall = async (mode: "audio" | "video") => {
-    if (featureFlags.calls === false) {
-      showToast("Звонки отключены администратором пространства");
-      return;
-    }
     if (callMode) return;
-    if (
-      dataMode === "api" &&
-      (selected.source !== "api" ||
-        selected.members?.filter((member) => member.status !== "disabled")
-          .length !== 2)
-    ) {
-      showToast("В этом релизе защищённые звонки доступны для диалогов 1:1");
+    if (!canStartCall) {
+      showToast(callUnavailableLabel || "Звонок сейчас недоступен");
       return;
     }
     setCallStatus("requesting");
@@ -2758,8 +2785,8 @@ export function DChatShell({
     setCallConnected(false);
     setCallMode(mode);
 
-    if (dataMode !== "api" || selected.source !== "api") return;
     try {
+      await prepareCallMedia(mode);
       const response = await fetch(
         `/api/conversations/${encodeURIComponent(selected.id)}/calls`,
         {
@@ -2819,12 +2846,20 @@ export function DChatShell({
       }
       applyCallBundle(bundle);
       setIncomingCall(null);
+      setCallStatus("ready");
     } catch (error) {
+      callStreamRef.current?.getTracks().forEach((track) => track.stop());
+      callStreamRef.current = null;
       setCallStatus("error");
       setCallError(
         error instanceof Error
-          ? error.message
-          : "Не удалось запустить защищённый звонок.",
+          ? error.name === "NotAllowedError" ||
+            error.name === "NotFoundError" ||
+            error.name === "NotReadableError" ||
+            error.message.startsWith("Откройте DChat")
+            ? describeCallMediaError(error)
+            : error.message
+          : "Не удалось начать звонок.",
       );
     }
   };
@@ -2841,6 +2876,7 @@ export function DChatShell({
     setCallConnected(false);
     setCallMode(bundle.call.mode);
     try {
+      await prepareCallMedia(bundle.call.mode);
       const response = await fetch(
         `/api/calls/${encodeURIComponent(bundle.call.id)}/join`,
         {
@@ -2865,10 +2901,20 @@ export function DChatShell({
       }
       applyCallBundle(payload);
       setIncomingCall(null);
+      setCallStatus("ready");
     } catch (error) {
+      callStreamRef.current?.getTracks().forEach((track) => track.stop());
+      callStreamRef.current = null;
       setCallStatus("error");
       setCallError(
-        error instanceof Error ? error.message : "Не удалось принять звонок.",
+        error instanceof Error
+          ? error.name === "NotAllowedError" ||
+            error.name === "NotFoundError" ||
+            error.name === "NotReadableError" ||
+            error.message.startsWith("Откройте DChat")
+            ? describeCallMediaError(error)
+            : error.message
+          : "Не удалось принять звонок.",
       );
     }
   };
@@ -3058,7 +3104,7 @@ export function DChatShell({
     })().catch(() => {
       callOfferSentRef.current = false;
       setCallStatus("error");
-      setCallError("Не удалось согласовать параметры WebRTC-звонка.");
+      setCallError("Не удалось установить соединение. Повторите звонок.");
     });
   }, [
     apiViewerId,
@@ -3553,7 +3599,7 @@ export function DChatShell({
               ? conversation
                 ? "Чат создан — передайте одноразовые ссылки приглашённым"
                 : "Одноразовые ссылки готовы; чат создайте после входа гостей"
-              : "Защищённый чат создан и записан в аудит",
+              : "Чат создан и записан в аудит",
         );
       } else {
         if (selectedNewChatUsers.length === 0) {
@@ -3573,7 +3619,7 @@ export function DChatShell({
           title,
           initials: initialsFor(title),
           color: colorFor(title),
-          preview: "Новый защищённый диалог",
+          preview: "Новый личный диалог",
           time: "сейчас",
           unread: 0,
           contour: newChatContour,
@@ -3600,7 +3646,7 @@ export function DChatShell({
           [conversationId]: [
             {
               id: `system-${conversationId}`,
-              author: "D_Chat",
+              author: "DChat",
               initials: "D",
               color: "system",
               text:
@@ -3780,7 +3826,7 @@ export function DChatShell({
         showToast(
           payload.outboxEventId
             ? "Сообщение сохранено и поставлено в CRM outbox"
-            : "Сообщение сохранено в защищённой истории",
+            : "Сообщение отправлено",
         );
       })
       .catch(() => {
@@ -3833,7 +3879,7 @@ export function DChatShell({
         } accent-${viewerProfile?.accentColor ?? "sapphire"} ${
           viewerProfile?.settings.motionEnabled === false ? "motion-disabled" : ""
         }`}
-        aria-label="Корпоративный мессенджер D_Chat"
+        aria-label="Деловой мессенджер DChat"
       >
         <aside className="sidebar" id="conversation-panel">
           <header className="brand-row">
@@ -3842,8 +3888,8 @@ export function DChatShell({
                 D
               </span>
               <span>
-                <strong>D_Chat</strong>
-                <small>secure workspace</small>
+                <strong>DChat</strong>
+                <small>business messenger</small>
               </span>
             </div>
             <IconButton
@@ -4052,7 +4098,7 @@ export function DChatShell({
                       if (onRequestSignOut) {
                         onRequestSignOut();
                       } else {
-                        showToast("Выход управляется защищённой сессией Sites");
+                        showToast("Выход выполняется через аккаунт Sites");
                       }
                     }}
                   >
@@ -4154,15 +4200,15 @@ export function DChatShell({
 
             <div className="header-actions">
               <IconButton
-                label="Начать видеозвонок"
-                disabled={featureFlags.calls === false}
+                label={canStartCall ? "Начать видеозвонок" : callUnavailableLabel}
+                disabled={!canStartCall}
                 onClick={() => beginCall("video")}
               >
                 <Video size={18} />
               </IconButton>
               <IconButton
-                label="Начать аудиозвонок"
-                disabled={featureFlags.calls === false}
+                label={canStartCall ? "Начать аудиозвонок" : callUnavailableLabel}
+                disabled={!canStartCall}
                 onClick={() => beginCall("audio")}
               >
                 <Phone size={18} />
@@ -4171,8 +4217,8 @@ export function DChatShell({
                 type="button"
                 className="mobile-call-launch"
                 aria-label="Начать аудио- или видеозвонок"
-                title="Начать аудио- или видеозвонок"
-                disabled={featureFlags.calls === false}
+                title={canStartCall ? "Начать видеозвонок" : callUnavailableLabel}
+                disabled={!canStartCall}
                 onClick={() => beginCall("video")}
               >
                 <Video size={18} />
@@ -4247,7 +4293,7 @@ export function DChatShell({
               <small>
                 {selected.contour === "external"
                   ? "Все новые сообщения фиксируются в журнале сделки"
-                  : "Сообщения защищены политиками пространства"}
+                  : "История доступна участникам чата"}
               </small>
             </span>
             <ChevronRight size={17} />
@@ -4267,7 +4313,7 @@ export function DChatShell({
                 <span className="brand-mark" aria-hidden="true">
                   D
                 </span>
-                <strong>Начните с первого защищённого чата</strong>
+                <strong>Начните первый рабочий диалог</strong>
                 <small>
                   Выберите командный или клиентский чат — роли, аудит и
                   CRM-события подключатся автоматически.
@@ -4399,9 +4445,20 @@ export function DChatShell({
                             role="img"
                             aria-label={`Стикер: ${message.sticker.label}`}
                           >
-                            <span aria-hidden="true">
-                              {message.sticker.emoji}
-                            </span>
+                            {message.sticker.art ? (
+                              <Image
+                                src={message.sticker.art}
+                                alt=""
+                                width={180}
+                                height={180}
+                                unoptimized
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <span aria-hidden="true">
+                                {message.sticker.emoji}
+                              </span>
+                            )}
                             <small>{message.sticker.label}</small>
                           </div>
                         ) : !message.media ? (
@@ -4560,7 +4617,7 @@ export function DChatShell({
                   ) : (
                     <>
                       <ShieldCheck size={26} />
-                      <strong>Защищённый чат создан</strong>
+                      <strong>Чат создан</strong>
                       <span>Отправьте первое сообщение участникам</span>
                     </>
                   )}
@@ -4585,7 +4642,7 @@ export function DChatShell({
                 if (!file) return;
                 const sizeMb = Math.max(file.size / 1024 / 1024, 0.01).toFixed(1);
                 setDraft(`📎 ${file.name} · ${sizeMb} МБ`);
-                showToast("Файл выбран и готов к защищённой отправке");
+                showToast("Файл готов к отправке");
                 event.target.value = "";
               }}
             />
@@ -4691,7 +4748,7 @@ export function DChatShell({
                     <strong>Запись готова</strong>
                     <span>
                       {mediaUploading
-                        ? "Защищённая загрузка…"
+                        ? "Загрузка…"
                         : "Просмотрите перед отправкой"}
                     </span>
                   </div>
@@ -4884,7 +4941,14 @@ export function DChatShell({
                             aria-label={`Отправить стикер «${sticker.label}»`}
                             title={sticker.label}
                           >
-                            <span aria-hidden="true">{sticker.emoji}</span>
+                            <Image
+                              src={sticker.art}
+                              alt=""
+                              width={128}
+                              height={128}
+                              unoptimized
+                              aria-hidden="true"
+                            />
                             <small>{sticker.label}</small>
                           </button>
                         ))
@@ -5062,7 +5126,7 @@ export function DChatShell({
             </div>
             <span className="composer-note">
               <LockKeyhole size={12} />
-              TLS 1.3 · данные защищены политикой D Group
+              DChat · рабочая переписка
             </span>
           </form>
         </section>
@@ -5266,7 +5330,7 @@ export function DChatShell({
             </button>
             <button
               type="button"
-              onClick={() => showToast("1 защищённая ссылка")}
+              onClick={() => showToast("1 ссылка приглашения")}
             >
               <span className="context-icon mint">
                 <Link2 size={17} />
@@ -5334,7 +5398,7 @@ export function DChatShell({
             <header>
               <span>
                 <small>Новый разговор</small>
-                <strong id="new-chat-title">Создать защищённый чат</strong>
+                <strong id="new-chat-title">Новый чат</strong>
               </span>
               <IconButton
                 label="Закрыть"
@@ -5360,7 +5424,7 @@ export function DChatShell({
                 </small>
               </label>
               <fieldset>
-                <legend>Контур общения</legend>
+                <legend>Режим чата</legend>
                 <button
                   type="button"
                   className={newChatContour === "internal" ? "selected" : ""}
@@ -5579,9 +5643,8 @@ export function DChatShell({
               </IconButton>
             </header>
             <p className="invite-result-lead">
-              D_Chat не имитирует email-доставку: передайте эти ссылки
-              получателям по доверенному каналу. После закрытия они больше не
-              показываются.
+              Скопируйте ссылки и отправьте их получателям. После закрытия они
+              больше не показываются.
             </p>
             <div className="invite-result-list">
               {createdInvitations.map((invitation) => (
@@ -5748,7 +5811,7 @@ export function DChatShell({
             <form onSubmit={submitReport}>
               <p>
                 Жалобу увидят только администраторы; действие фиксируется в
-                защищённом журнале аудита.
+                журнале действий.
               </p>
               <fieldset>
                 <legend>Причина</legend>
@@ -5832,9 +5895,9 @@ export function DChatShell({
                 (participant) => participant.userId !== apiViewerId,
               )?.displayName ??
                 incomingConversation?.title ??
-                "Участник D_Chat"}
+                "Участник DChat"}
             </strong>
-            <em>{incomingConversation?.title ?? "Защищённый диалог"}</em>
+            <em>{incomingConversation?.title ?? "Рабочий диалог"}</em>
           </span>
           <div>
             <button
@@ -5879,15 +5942,15 @@ export function DChatShell({
             aria-modal="true"
             aria-label={
               callMode === "video"
-                ? "Защищённый видеозвонок"
-                : "Защищённый аудиозвонок"
+                ? "Видеозвонок DChat"
+                : "Аудиозвонок DChat"
             }
             tabIndex={-1}
           >
             <div className="call-topbar">
               <span className="call-demo-label">
                 <ShieldCheck size={13} />
-                {callSession ? "WebRTC · защищённый канал" : "Проверка устройств"}
+                {callRelayAvailable ? "Медиарелей подключён" : "Прямое соединение"}
               </span>
               <div className="call-top-actions">
                 <span
@@ -6027,7 +6090,7 @@ export function DChatShell({
                       } · ${formatDuration(callSeconds)}`
                     : callSession
                       ? callRemoteParticipant?.state === "joined"
-                        ? "Согласуем WebRTC-соединение…"
+                        ? "Устанавливаем соединение…"
                         : "Вызываем участника…"
                       : "Локальные устройства готовы"}
             </span>
@@ -6038,8 +6101,15 @@ export function DChatShell({
                   type="button"
                   onClick={() => {
                     const mode = callMode;
-                    endCall();
-                    window.setTimeout(() => beginCall(mode), 0);
+                    const pendingIncoming = incomingCall;
+                    endCall(false);
+                    window.setTimeout(() => {
+                      if (pendingIncoming) {
+                        void acceptIncomingCall(pendingIncoming);
+                      } else {
+                        void beginCall(mode);
+                      }
+                    }, 0);
                   }}
                 >
                   Проверить снова
@@ -6169,11 +6239,6 @@ export function DChatShell({
                 </label>
               </section>
             )}
-            <small>
-              {callSession
-                ? "Медиа передаётся напрямую по WebRTC. В production подключите TURN для сложных корпоративных сетей."
-                : "Сервер звонков недоступен: можно проверить локальные устройства без имитации собеседника."}
-            </small>
           </section>
         </div>
       )}
@@ -6309,7 +6374,8 @@ export function DChatShell({
         </button>
         <button
           type="button"
-          disabled={featureFlags.calls === false}
+          disabled={!canStartCall}
+          title={canStartCall ? "Начать аудиозвонок" : callUnavailableLabel}
           onClick={() => beginCall("audio")}
         >
           <Headphones size={20} />

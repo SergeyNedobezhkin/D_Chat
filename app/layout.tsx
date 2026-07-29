@@ -47,18 +47,18 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     metadataBase,
-    applicationName: "D_Chat",
+    applicationName: "DChat",
     title: {
-      default: "D_Chat — защищённая корпоративная связь",
-      template: "%s · D_Chat",
+      default: "DChat — деловая связь",
+      template: "%s · DChat",
     },
     description:
-      "Корпоративный PWA-мессенджер со звонками, клиентскими чатами, гибкими профилями и CRM-контекстом.",
+      "Деловой мессенджер с чатами, звонками, файлами, профилями и CRM-контекстом.",
     manifest: "/manifest.webmanifest",
     appleWebApp: {
       capable: true,
       statusBarStyle: "black-translucent",
-      title: "D_Chat",
+      title: "DChat",
     },
     formatDetection: {
       telephone: false,
@@ -79,21 +79,21 @@ export async function generateMetadata(): Promise<Metadata> {
     openGraph: {
       type: "website",
       locale: "ru_RU",
-      title: "D_Chat",
+      title: "DChat",
       description: "Командная связь, звонки и клиентские чаты в одном пространстве.",
-      siteName: "D_Chat",
+      siteName: "DChat",
       images: [
         {
           url: socialImageUrl,
           width: 1730,
           height: 909,
-          alt: "D_Chat — корпоративная связь нового поколения",
+          alt: "DChat — деловая связь",
         },
       ],
     },
     twitter: {
       card: "summary_large_image",
-      title: "D_Chat",
+      title: "DChat",
       description: "Командная связь, звонки и клиентские чаты в одном пространстве.",
       images: [socialImageUrl],
     },

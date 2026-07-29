@@ -194,7 +194,7 @@ type NavItem = {
 };
 
 const navItems: NavItem[] = [
-  { id: "overview", label: "Обзор", caption: "Состояние контура", icon: Gauge },
+  { id: "overview", label: "Обзор", caption: "Состояние системы", icon: Gauge },
   { id: "users", label: "Пользователи", caption: "Роли и доступ", icon: Users },
   { id: "chats", label: "Пространства", caption: "Чаты и каналы", icon: MessageSquareMore },
   { id: "invitations", label: "Приглашения", caption: "Онбординг", icon: UserPlus },
@@ -492,7 +492,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   const serviceStatus =
     phase === "loading"
       ? {
-          title: "Проверяем контур",
+          title: "Проверяем систему",
           detail: "Запрашиваем состояние API",
         }
       : loadError
@@ -500,14 +500,14 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             title:
               loadError.status === 401 || loadError.status === 403
                 ? "Сессия ограничена"
-                : "Контур требует внимания",
+                : "Система требует внимания",
             detail:
               loadError.status === 401 || loadError.status === 403
                 ? "Требуется проверка доступа"
                 : "API управления недоступен",
           }
         : {
-            title: "Корпоративный контур",
+            title: "Рабочее пространство",
             detail:
               phase === "ready"
                 ? "API управления отвечает"
@@ -807,7 +807,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
           ? `В «${chat.title}» нельзя будет отправлять новые сообщения до разблокировки.`
           : status === "archived"
             ? `«${chat.title}» исчезнет из активных списков, но история и аудит сохранятся.`
-            : `«${chat.title}» вернётся в активный контур.`,
+            : `«${chat.title}» снова станет активным.`,
       confirmLabel:
         status === "archived"
           ? "Архивировать"
@@ -848,7 +848,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
     const nextEnabled = !flag.enabled;
     setConfirmRequest({
       title: nextEnabled ? "Включить возможность?" : "Отключить возможность?",
-      description: `${flag.name ?? flag.key} будет ${nextEnabled ? "доступна" : "недоступна"} пользователям этого контура. Изменение применяется сразу.`,
+      description: `${flag.name ?? flag.key} будет ${nextEnabled ? "доступна" : "недоступна"} пользователям. Изменение применяется сразу.`,
       confirmLabel: nextEnabled ? "Включить" : "Отключить",
       tone: nextEnabled ? "default" : "danger",
       action: () =>
@@ -938,7 +938,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
               <i />
             </div>
             <div>
-              <strong>D_Chat</strong>
+              <strong>DChat</strong>
               <span>control plane</span>
             </div>
             <button
@@ -998,7 +998,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             </div>
             <Link className={styles.backLink} href="/">
               <ArrowLeft size={15} />
-              Вернуться в D_Chat
+              Вернуться в DChat
             </Link>
           </div>
         </aside>
@@ -1040,7 +1040,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
               </button>
               <span className={styles.secureChip}>
                 <LockKeyhole size={13} />
-                Защищённая сессия
+                Активная сессия
               </span>
               <div className={styles.viewer}>
                 <span>{initials(viewer?.displayName ?? "D Chat")}</span>
@@ -1246,7 +1246,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
                 inviteUrl,
               });
               await reloadAfterMutation();
-              showToast("Защищённое приглашение создано");
+              showToast("Приглашение создано");
             } catch (error) {
               showToast(
                 error instanceof ApiError
@@ -1359,7 +1359,7 @@ function OverviewSection({
     {
       label: "Сообщений за 24 часа",
       value: overview.counts.messages24h,
-      note: "В защищённом контуре",
+      note: "В рабочем пространстве",
       icon: Activity,
       tone: "blue",
       section: "audit" as AdminSection,
@@ -1378,7 +1378,7 @@ function OverviewSection({
     <>
       <SectionHeading
         eyebrow="Live command center"
-        title="Пульс D_Chat"
+        title="Пульс DChat"
         description="Единая картина доступа, коммуникаций и событий безопасности."
         action={
           <div className={styles.liveStatus}>
@@ -1493,7 +1493,7 @@ function OverviewSection({
           <LockKeyhole size={19} />
           <span>
             <strong>Isolated tenant</strong>
-            <small>Данные текущего контура</small>
+            <small>Данные рабочего пространства</small>
           </span>
         </div>
       </section>
@@ -1523,7 +1523,7 @@ function UsersSection(props: {
       <SectionHeading
         eyebrow="Identity & access"
         title="Пользователи"
-        description="Управляйте ролями, статусом аккаунтов и доступом к корпоративному контуру."
+        description="Управляйте ролями, статусом аккаунтов и доступом сотрудников."
       />
       <FilterBar
         search={props.searchDraft}
@@ -1559,7 +1559,7 @@ function UsersSection(props: {
         <div className={styles.dataPanel}>
           <div className={`${styles.dataRow} ${styles.userHeader}`} role="row">
             <span>Пользователь</span>
-            <span>Контур</span>
+            <span>Система</span>
             <span>Роль</span>
             <span>Активность</span>
             <span>Доступ</span>
@@ -2087,12 +2087,12 @@ function FlagsSection(props: {
                 />
               </header>
               <h2>{flag.name ?? flag.key}</h2>
-              <p>{flag.description ?? "Управляемая возможность D_Chat."}</p>
+              <p>{flag.description ?? "Управляемая возможность DChat."}</p>
               <code>{flag.key}</code>
               <footer>
                 <span>
                   <small>Область</small>
-                  <strong>{flag.scope ?? "Текущий контур"}</strong>
+                  <strong>{flag.scope ?? "Рабочее пространство"}</strong>
                 </span>
                 <button
                   type="button"

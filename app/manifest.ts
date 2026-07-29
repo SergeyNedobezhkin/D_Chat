@@ -3,10 +3,10 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "D_Chat — корпоративный мессенджер",
-    short_name: "D_Chat",
+    name: "DChat — деловой мессенджер",
+    short_name: "DChat",
     description:
-      "Защищённый корпоративный мессенджер для команд и работы с клиентами.",
+      "Деловой мессенджер для команд и работы с клиентами.",
     start_url: "/",
     scope: "/",
     display: "standalone",

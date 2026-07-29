@@ -214,6 +214,54 @@ services:
     networks:
       - backend
 
+  coturn:
+    image: ${COTURN_IMAGE:-coturn/coturn:4.15.0-r0}
+    restart: unless-stopped
+    command:
+      [
+        "--log-file=stdout",
+        "--fingerprint",
+        "--lt-cred-mech",
+        "--realm=${DCHAT_TURN_REALM:-dchat.local}",
+        "--user=${DCHAT_TURN_USERNAME:?Set DCHAT_TURN_USERNAME in .env}:${DCHAT_TURN_CREDENTIAL:?Set DCHAT_TURN_CREDENTIAL in .env}",
+        "--listening-port=3478",
+        "--min-port=${DCHAT_TURN_MIN_PORT:-49160}",
+        "--max-port=${DCHAT_TURN_MAX_PORT:-49200}",
+        "--external-ip=${DCHAT_TURN_EXTERNAL_IP:-127.0.0.1}",
+        "--no-cli",
+        "--no-multicast-peers",
+        "--no-tls",
+        "--no-dtls",
+      ]
+    ports:
+      - "${DCHAT_TURN_BIND_IP:-127.0.0.1}:${DCHAT_TURN_PORT:-3478}:3478/tcp"
+      - "${DCHAT_TURN_BIND_IP:-127.0.0.1}:${DCHAT_TURN_PORT:-3478}:3478/udp"
+      - "${DCHAT_TURN_BIND_IP:-127.0.0.1}:${DCHAT_TURN_MIN_PORT:-49160}-${DCHAT_TURN_MAX_PORT:-49200}:${DCHAT_TURN_MIN_PORT:-49160}-${DCHAT_TURN_MAX_PORT:-49200}/udp"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "turnutils_stunclient",
+          "-p",
+          "3478",
+          "127.0.0.1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    networks:
+      - edge
+
   minio:
     image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
     restart: unless-stopped

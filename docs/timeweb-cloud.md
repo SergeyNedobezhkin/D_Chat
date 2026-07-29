@@ -1,8 +1,8 @@
-# D_Chat в Timeweb Cloud и на обычном VPS
+# DChat в Timeweb Cloud и на обычном VPS
 
-Этот профиль разворачивает готовый демонстрационный контур D_Chat на одной
+Этот профиль разворачивает готовый DChat на одной
 Linux VM: Caddy с автоматическим TLS, web/PWA, enterprise API, PostgreSQL,
-Redis и MinIO. Он подходит для пилота, закрытого стенда и продуктовой
+Redis, Coturn и MinIO. Он подходит для пилота, закрытого стенда и продуктовой
 демонстрации. Для high availability web/edge следует оставить в Sites с
 управляемыми D1/R2, а API, PostgreSQL, Redis и S3 масштабировать отдельно.
 
@@ -34,14 +34,15 @@ cp .env.cloud.example .env
 chmod 600 .env
 ```
 
-Заполните домен, email ACME и все пустые secrets. Для независимых секретов
-используйте не менее 32 случайных байт:
+Сгенерируйте независимые секреты и готовые TURN-учётные данные:
 
 ```bash
-openssl rand -base64 48
+npm run env:release -- --domain chat.example.com --turn-external-ip 203.0.113.10 --output .env
+chmod 600 .env
 ```
 
-Обязательно оставьте:
+Замените домен, внешний IP, ACME email и OAuth-параметры. Обязательно
+оставьте:
 
 ```dotenv
 DCHAT_SECURE_COOKIES=true
@@ -74,7 +75,7 @@ DCHAT_GOOGLE_CLIENT_ID=...
 DCHAT_GOOGLE_CLIENT_SECRET=...
 ```
 
-D_Chat запрашивает только `openid email profile`, проверяет подтверждённую
+DChat запрашивает только `openid email profile`, проверяет подтверждённую
 почту, state, browser-bound HttpOnly cookie и PKCE. Provider token после
 идентификации пользователя не сохраняется.
 
@@ -100,19 +101,20 @@ GitHub-вход использует PKCE, принимает только по�
 ## 4. WebRTC и TURN
 
 Аудио- и видеозвонки работают как 1:1 WebRTC-сессии. Signaling проходит
-через авторизованный web API D_Chat, а медиа по возможности передаётся
-напрямую между участниками. Для реального облачного стенда разверните
-coturn либо подключите управляемый TURN и заполните:
+через авторизованный web API DChat, а медиа по возможности передаётся
+напрямую между участниками. Compose уже включает Coturn. Для него откройте
+`3478/tcp`, `3478/udp` и `49160-49200/udp`, задайте публичный IP или
+public/private NAT mapping в `DCHAT_TURN_EXTERNAL_IP`.
 
 ```dotenv
-DCHAT_TURN_URLS=turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:443?transport=tcp
+DCHAT_TURN_URLS=turn:chat.example.com:3478?transport=udp,turn:chat.example.com:3478?transport=tcp
 DCHAT_TURN_USERNAME=...
 DCHAT_TURN_CREDENTIAL=...
+DCHAT_TURN_EXTERNAL_IP=203.0.113.10
 ```
 
-Откройте для TURN только необходимые UDP/TCP-порты и используйте
-краткоживущие credentials. Без TURN звонок может работать в простой сети,
-но не гарантирован за корпоративным firewall, CGNAT или симметричным NAT.
+Для строгих корпоративных сетей подключите управляемый `turns:` endpoint
+на 443 с краткоживущими credentials.
 
 ## 5. Запуск
 

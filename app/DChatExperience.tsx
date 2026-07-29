@@ -100,7 +100,7 @@ function getFriendlyOAuthError(code: string): string {
     case "OAUTH_ACCOUNT_CONFLICT":
       return "Этот внешний аккаунт уже связан с другим пользователем.";
     default:
-      return "Не удалось завершить внешний вход. Попробуйте ещё раз.";
+      return "Не удалось войти через внешний аккаунт. Попробуйте ещё раз.";
   }
 }
 
@@ -309,7 +309,7 @@ export function DChatExperience({
             payload,
             authMode === "register"
               ? "Не удалось создать аккаунт."
-              : "Не удалось войти в D_Chat.",
+              : "Не удалось войти в DChat.",
           ),
         );
         return;
@@ -357,7 +357,7 @@ export function DChatExperience({
       setAuthError(null);
     } catch {
       setSessionNotice(
-        "Не удалось завершить защищённую сессию. Проверьте соединение и повторите выход.",
+        "Не удалось завершить сессию. Проверьте соединение и повторите выход.",
       );
       window.setTimeout(() => setSessionNotice(null), 5_000);
     }
@@ -393,21 +393,17 @@ export function DChatExperience({
       <div className="welcome-orbit welcome-orbit-one" aria-hidden="true" />
       <div className="welcome-orbit welcome-orbit-two" aria-hidden="true" />
 
-      <section className="welcome-art" aria-label="Добро пожаловать в D_Chat">
+      <section className="welcome-art" aria-label="Добро пожаловать в DChat">
         <div className="welcome-art-halo" aria-hidden="true" />
         <picture className="welcome-art-picture">
-          <source
-            media="(max-width: 540px)"
-            srcSet="/welcome-dchat-v2-mobile.webp"
-          />
           <Image
             className="welcome-art-image"
-            src="/welcome-dchat-v2.webp"
+            src="/og-release-v2.png"
             alt=""
             fill
             priority
             unoptimized
-            sizes="(max-width: 540px) 124vw, min(1130px, 100vw)"
+            sizes="(max-width: 820px) 130vw, min(1180px, 100vw)"
           />
         </picture>
         <div className="welcome-art-vignette" aria-hidden="true" />
@@ -424,36 +420,33 @@ export function DChatExperience({
           isAuthenticatedWelcome ? "welcome-dock-compact" : ""
         }`}
       >
-        <div className="welcome-brand" aria-label="D_Chat">
+        <div className="welcome-brand" aria-label="DChat">
           <span className="welcome-brand-mark">D</span>
           <span>
-            <strong>D_Chat</strong>
-            <small>SECURE WORKSPACE</small>
+            <strong>DChat</strong>
+            <small>BUSINESS MESSENGER</small>
           </span>
         </div>
 
         {isChecking ? (
           <div className="welcome-loading" role="status">
             <LoaderCircle size={22} className="welcome-spinner" />
-            <span>Проверяем защищённую сессию…</span>
+            <span>Проверяем аккаунт…</span>
           </div>
         ) : isAuthenticatedWelcome ? (
           <div className="welcome-returning">
             <span className="welcome-kicker">
               <ShieldCheck size={15} />
-              Доступ подтверждён
+              Аккаунт готов
             </span>
-            <h1>Всё готово, {firstName}</h1>
-            <p>
-              Командные и клиентские диалоги собраны в одном защищённом
-              пространстве.
-            </p>
+            <h1>Добро пожаловать, {firstName}</h1>
+            <p>Чаты, звонки, файлы и рабочие решения уже на месте.</p>
             <button
               type="button"
               className="welcome-primary"
               onClick={completeWelcome}
             >
-              Войти в рабочее пространство
+              Открыть DChat
               <ArrowRight size={18} />
             </button>
             <span className="welcome-identity">
@@ -466,12 +459,10 @@ export function DChatExperience({
             <div className="welcome-auth-copy">
               <span className="welcome-kicker">
                 <Sparkles size={15} />
-                Новый уровень корпоративной связи
+                Деловая коммуникация
               </span>
-              <h1>{authMode === "login" ? "С возвращением" : "Создайте пространство"}</h1>
-              <p>
-                Войдите в D_Chat — сообщения, клиенты и CRM-контекст уже рядом.
-              </p>
+              <h1>{authMode === "login" ? "Вход в DChat" : "Новый аккаунт"}</h1>
+              <p>Чаты, звонки и рабочие решения — в одном месте.</p>
             </div>
 
             <div className="welcome-auth-card">
@@ -506,11 +497,18 @@ export function DChatExperience({
                 </div>
               )}
 
-              {authError && (
-                <p className="welcome-form-error" role="alert">
-                  {authError}
-                </p>
-              )}
+              <div
+                className={`welcome-feedback-slot ${
+                  authError ? "has-error" : ""
+                }`}
+                aria-live="polite"
+              >
+                {authError && (
+                  <p className="welcome-form-error" role="alert">
+                    {authError}
+                  </p>
+                )}
+              </div>
 
               {providersReady && (
                 <>
@@ -523,7 +521,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="google" />
                         <span>
                           <strong>Google</strong>
-                          <small>Войти или создать аккаунт</small>
+                          <small>Продолжить с аккаунтом</small>
                         </span>
                       </a>
                     ) : (
@@ -536,7 +534,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="google" />
                         <span>
                           <strong>Google</strong>
-                          <small>Ожидает настройки OAuth</small>
+                          <small>Недоступно</small>
                         </span>
                       </button>
                     )}
@@ -548,7 +546,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="github" />
                         <span>
                           <strong>GitHub</strong>
-                          <small>Войти или создать аккаунт</small>
+                          <small>Продолжить с аккаунтом</small>
                         </span>
                       </a>
                     ) : (
@@ -561,14 +559,14 @@ export function DChatExperience({
                         <ProviderGlyph provider="github" />
                         <span>
                           <strong>GitHub</strong>
-                          <small>Ожидает настройки OAuth</small>
+                          <small>Недоступно</small>
                         </span>
                       </button>
                     )}
                   </div>
                   {providers.local && (
                     <div className="welcome-divider">
-                      <span>или с рабочей почтой</span>
+                      <span>или по рабочей почте</span>
                     </div>
                   )}
                 </>
@@ -665,8 +663,8 @@ export function DChatExperience({
                     ) : (
                       <>
                         {authMode === "register"
-                          ? "Создать защищённый аккаунт"
-                          : "Продолжить в D_Chat"}
+                          ? "Создать аккаунт"
+                          : "Продолжить в DChat"}
                         <ArrowRight size={18} />
                       </>
                     )}
@@ -683,8 +681,7 @@ export function DChatExperience({
                   <span>
                     <strong>Вход ещё не настроен</strong>
                     <small>
-                      Администратору нужно задать DCHAT_AUTH_SECRET или OAuth
-                      credentials в окружении.
+                      Обратитесь к администратору DChat.
                     </small>
                   </span>
                 </div>
@@ -692,8 +689,7 @@ export function DChatExperience({
 
               <p className="welcome-security-note">
                 <ShieldCheck size={14} />
-                Сессия защищена HttpOnly cookie, аудитом входов и изоляцией
-                рабочих пространств.
+                Один аккаунт для переписки, звонков и файлов.
               </p>
             </div>
           </div>

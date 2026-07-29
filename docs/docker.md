@@ -1,7 +1,7 @@
-# Docker-контур D_Chat
+# Docker-развёртывание DChat
 
-`docker-compose.yml` поднимает локальный демонстрационный контур из web/PWA,
-enterprise API, PostgreSQL, Redis и MinIO. Все опубликованные порты по
+`docker-compose.yml` поднимает web/PWA, API, PostgreSQL, Redis, Coturn и
+MinIO. Все опубликованные порты по
 умолчанию привязаны только к `127.0.0.1`.
 
 ## Топология
@@ -11,6 +11,7 @@ enterprise API, PostgreSQL, Redis и MinIO. Все опубликованные 
 127.0.0.1:3001 -> NestJS/Fastify API
                          |-> PostgreSQL
                          |-> Redis / Socket.IO / outbox stream
+127.0.0.1:3478 -> Coturn (WebRTC relay, TCP/UDP)
 127.0.0.1:9000 -> MinIO S3 API
 127.0.0.1:9001 -> MinIO console
 ```
@@ -28,11 +29,10 @@ enterprise API, PostgreSQL, Redis и MinIO. Все опубликованные 
 Copy-Item .env.docker.example .env
 ```
 
-Перед запуском замените пароли PostgreSQL, Redis, MinIO и
-`JWT_ACCESS_SECRET` в `.env`, а также сгенерируйте отдельный
-`DCHAT_AUTH_SECRET` минимум из 32 случайных байт. Затем:
+Сгенерируйте независимые локальные секреты и TURN-учётные данные:
 
 ```powershell
+npm run env:release -- --update-local .env
 docker compose build
 docker compose up -d
 docker compose ps
@@ -62,13 +62,14 @@ Self-hosted авторизация работает через D1-сессии. 
 Docker environment всё равно виден привилегированному оператору Docker,
 поэтому shared/production среда должна получать значения из secret manager.
 
-Звонки в текущем релизе — защищённые 1:1 WebRTC-сессии с
-авторизованным signaling через web API. Для localhost достаточно встроенного
-STUN, но для связи между корпоративными/mobile NAT в `.env` нужно задать
-`DCHAT_TURN_URLS`, `DCHAT_TURN_USERNAME` и `DCHAT_TURN_CREDENTIAL`.
+Звонки — 1:1 WebRTC-сессии с авторизованным signaling через web API.
+Compose уже включает Coturn и использует `DCHAT_TURN_URLS`,
+`DCHAT_TURN_USERNAME` и `DCHAT_TURN_CREDENTIAL`.
 TURN-credentials возвращаются только вошедшим участникам конкретного звонка.
-Для production используйте краткоживущие credentials и `turns:` на 443 в
-дополнение к UDP/TCP endpoints.
+Для публичного production задайте внешний IP в
+`DCHAT_TURN_EXTERNAL_IP`, откройте TCP/UDP 3478 и UDP 49160–49200. Для
+крупного развёртывания предпочтительны краткоживущие credentials и
+управляемый `turns:` на 443.
 
 Полезные команды:
 
@@ -126,7 +127,7 @@ Enterprise API stateless: Socket.IO использует Redis adapter, tenant l
 хранятся в Redis, а outbox relay применяет claim locks. Поэтому API можно
 масштабировать горизонтально за ingress.
 
-WebRTC signaling демонстрационного web-контура сейчас хранится в D1 и
+WebRTC signaling web-приложения сейчас хранится в D1 и
 подходит для 1:1 пилота. Для массового production-контура вынесите signaling
 в stateless API/Redis, добавьте управляемый TURN и SFU для групповых звонков.
 

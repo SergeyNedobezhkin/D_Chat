@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Принять приглашение",
-  description: "Безопасное подключение к рабочему пространству D_Chat.",
+  description: "Подключение к рабочему пространству DChat.",
   referrer: "no-referrer",
   robots: {
     index: false,

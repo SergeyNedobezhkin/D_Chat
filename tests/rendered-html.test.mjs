@@ -4,7 +4,7 @@ import test from "node:test";
 
 const root = new URL("../", import.meta.url);
 
-test("builds the D_Chat workspace instead of the starter", async () => {
+test("builds the DChat workspace instead of the starter", async () => {
   const [page, experience, shell, layout, builtAssets] = await Promise.all([
     readFile(new URL("app/page.tsx", root), "utf8"),
     readFile(new URL("app/DChatExperience.tsx", root), "utf8"),
@@ -23,9 +23,9 @@ test("builds the D_Chat workspace instead of the starter", async () => {
   assert.match(experience, /\/api\/auth\/logout/);
   assert.match(experience, /\/api\/auth\/oauth\/github\/start/);
   assert.match(experience, /\/api\/auth\/oauth\/google\/start/);
-  assert.match(experience, /welcome-dchat-v2\.webp/);
-  assert.match(experience, /welcome-dchat-v2-mobile\.webp/);
-  assert.match(shell, /D_Chat/);
+  assert.match(experience, /og-release-v2\.png/);
+  assert.match(experience, /welcome-feedback-slot/);
+  assert.match(shell, /DChat/);
   assert.match(shell, /Проект Север/);
   assert.match(shell, /Команда продукта/);
   assert.match(shell, /Клиентский чат/);
@@ -59,9 +59,8 @@ test("removes starter assets and keeps production PWA wiring", async () => {
   });
   assert.deepEqual(previewFiles, []);
   await access(new URL("public/og.png", root));
-  await access(new URL("public/welcome-dchat-v2.png", root));
-  await access(new URL("public/welcome-dchat-v2.webp", root));
-  await access(new URL("public/welcome-dchat-v2-mobile.webp", root));
+  await access(new URL("public/og-release-v2.png", root));
+  await access(new URL("public/stickers/deal.png", root));
   await access(new URL("public/icons/icon-192.png", root));
   await access(new URL("public/icons/icon-512.png", root));
 
@@ -80,4 +79,39 @@ test("removes starter assets and keeps production PWA wiring", async () => {
   assert.match(packageJson, /"name": "d-chat"/);
   assert.match(packageJson, /cross-env WRANGLER_LOG_PATH/);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);
+});
+
+test("business sticker pack is complete, square and alpha-enabled", async () => {
+  const stickerIds = [
+    "deal",
+    "focus",
+    "launch",
+    "thinking",
+    "coffee",
+    "support",
+    "done",
+    "approved",
+    "review",
+    "blocked",
+    "trophy",
+    "weekend",
+  ];
+  const shell = await readFile(new URL("app/DChatShell.tsx", root), "utf8");
+
+  for (const stickerId of stickerIds) {
+    const image = await readFile(
+      new URL(`public/stickers/${stickerId}.png`, root),
+    );
+    assert.deepEqual(
+      [...image.subarray(0, 8)],
+      [137, 80, 78, 71, 13, 10, 26, 10],
+    );
+    assert.equal(image.readUInt32BE(16), 512);
+    assert.equal(image.readUInt32BE(20), 512);
+    assert.ok(
+      image[25] === 4 || image[25] === 6,
+      `${stickerId}.png must retain an alpha channel`,
+    );
+    assert.match(shell, new RegExp(`/stickers/${stickerId}\\.png`));
+  }
 });

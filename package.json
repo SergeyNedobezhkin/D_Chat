@@ -18,6 +18,8 @@
     "test:unit": "node --test tests/*.test.mjs",
     "typecheck:web": "tsc --noEmit",
     "lint": "eslint . --ignore-pattern '**/dist/**' --ignore-pattern '.next/**' --ignore-pattern '.vinext/**'",
+    "env:release": "node scripts/generate-release-env.mjs",
+    "verify:release": "node scripts/verify-release-flow.mjs",
     "db:generate": "drizzle-kit generate",
     "contracts:build": "npm run build -w @d-chat/contracts",
     "contracts:typecheck": "npm run typecheck -w @d-chat/contracts",

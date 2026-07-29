@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Центр управления",
-  description: "Административная консоль безопасности и управления D_Chat.",
+  description: "Административная консоль DChat.",
   robots: {
     index: false,
     follow: false,
