@@ -4021,7 +4021,16 @@ button,
   }
 
   .reaction-row button.add-reaction {
+    width: 44px;
+    min-height: 44px;
     opacity: 1;
+    touch-action: manipulation;
+  }
+
+  .section-title > button {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
   }
 
   .mobile-nav {

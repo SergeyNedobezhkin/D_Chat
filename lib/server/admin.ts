@@ -46,33 +46,39 @@ const REPORT_REASONS = [
 const DEFAULT_FLAGS = [
   {
     key: "voice_messages",
+    name: "Голосовые сообщения",
     enabled: true,
     description: "Запись и отправка голосовых сообщений",
   },
   {
     key: "video_messages",
+    name: "Видеосообщения",
     enabled: true,
     description: "Круглые видеосообщения и видео-вложения",
   },
   {
     key: "calls",
+    name: "Звонки",
     enabled: true,
-    description: "Аудио- и видеозвонки WebRTC",
+    description: "Аудио- и видеозвонки между участниками",
   },
   {
     key: "external_guests",
+    name: "Гостевой доступ",
     enabled: true,
-    description: "Приглашения заказчиков во внешний контур",
+    description: "Приглашения заказчиков в рабочие чаты",
   },
   {
     key: "message_forwarding",
+    name: "Пересылка сообщений",
     enabled: true,
     description: "Пересылка сообщений между стандартными чатами",
   },
   {
     key: "crm_sync",
+    name: "Синхронизация с CRM",
     enabled: false,
-    description: "Доставка событий чатов в CRM outbox",
+    description: "Передача событий чатов в CRM",
   },
 ] as const;
 
@@ -994,10 +1000,7 @@ function toAdminFeatureFlag(
 ): AdminFeatureFlag {
   return {
     key: definition.key,
-    name: definition.key
-      .split("_")
-      .map((part) => part[0]!.toUpperCase() + part.slice(1))
-      .join(" "),
+    name: definition.name,
     description: definition.description,
     enabled: saved?.enabled ?? definition.enabled,
     scope: "tenant",

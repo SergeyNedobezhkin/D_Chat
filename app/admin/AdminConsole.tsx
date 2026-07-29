@@ -199,8 +199,8 @@ const navItems: NavItem[] = [
   { id: "chats", label: "Пространства", caption: "Чаты и каналы", icon: MessageSquareMore },
   { id: "invitations", label: "Приглашения", caption: "Онбординг", icon: UserPlus },
   { id: "reports", label: "Модерация", caption: "Жалобы", icon: ShieldAlert },
-  { id: "flags", label: "Возможности", caption: "Feature flags", icon: SlidersHorizontal },
-  { id: "audit", label: "Журнал аудита", caption: "Неизменяемый след", icon: BookOpenCheck },
+  { id: "flags", label: "Возможности", caption: "Функции продукта", icon: SlidersHorizontal },
+  { id: "audit", label: "Журнал аудита", caption: "История изменений", icon: BookOpenCheck },
 ];
 
 const roleOptions: UserRole[] = [
@@ -342,6 +342,20 @@ function initials(name: string): string {
 }
 
 function humanizeAction(action: string): string {
+  const labels: Record<string, string> = {
+    "conversation.read": "Чат открыт",
+    "conversation.create": "Чат создан",
+    "conversation.update": "Чат обновлён",
+    "message.send": "Сообщение отправлено",
+    "message.report": "Сообщение отмечено",
+    "invitation.issue": "Приглашение создано",
+    "invitation.accept": "Приглашение принято",
+    "profile.update": "Профиль обновлён",
+    "call.start": "Звонок начат",
+    "call.end": "Звонок завершён",
+    "demo.bootstrap": "Пространство подготовлено",
+  };
+  if (labels[action]) return labels[action];
   return action
     .replace(/[._:-]+/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -939,7 +953,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             </div>
             <div>
               <strong>DChat</strong>
-              <span>control plane</span>
+              <span>центр управления</span>
             </div>
             <button
               type="button"
@@ -991,8 +1005,8 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             <div className={styles.securitySeal}>
               <Fingerprint size={22} />
               <span>
-                <strong>RBAC enforced</strong>
-                <small>Все действия протоколируются</small>
+                <strong>Доступ по ролям</strong>
+                <small>Все изменения сохраняются</small>
               </span>
               <ShieldCheck size={16} />
             </div>
@@ -1377,7 +1391,7 @@ function OverviewSection({
   return (
     <>
       <SectionHeading
-        eyebrow="Live command center"
+        eyebrow="Центр управления DChat"
         title="Пульс DChat"
         description="Единая картина доступа, коммуникаций и событий безопасности."
         action={
@@ -1414,7 +1428,7 @@ function OverviewSection({
         <section className={styles.commandPanel}>
           <header className={styles.panelHeader}>
             <div>
-              <span>Policy matrix</span>
+              <span>Функции продукта</span>
               <h2>Управление возможностями</h2>
             </div>
             <button type="button" onClick={() => onNavigate("flags")}>
@@ -1435,7 +1449,7 @@ function OverviewSection({
               </div>
             ))}
             {!overview.featureFlags.length ? (
-              <EmptyInline text="Feature flags пока не настроены" />
+              <EmptyInline text="Функции пока не настроены" />
             ) : null}
           </div>
         </section>
@@ -1443,7 +1457,7 @@ function OverviewSection({
         <section className={styles.commandPanel}>
           <header className={styles.panelHeader}>
             <div>
-              <span>Security stream</span>
+              <span>Журнал событий</span>
               <h2>Последние события</h2>
             </div>
             <button type="button" onClick={() => onNavigate("audit")}>
@@ -1476,24 +1490,24 @@ function OverviewSection({
         <div>
           <ShieldCheck size={19} />
           <span>
-            <strong>RBAC</strong>
-            <small>Проверка на сервере</small>
+            <strong>Доступ по ролям</strong>
+            <small>Проверяется на сервере</small>
           </span>
         </div>
         <i />
         <div>
           <Fingerprint size={19} />
           <span>
-            <strong>Audit trail</strong>
-            <small>Каждое изменение</small>
+            <strong>Журнал действий</strong>
+            <small>Каждое изменение сохранено</small>
           </span>
         </div>
         <i />
         <div>
           <LockKeyhole size={19} />
           <span>
-            <strong>Isolated tenant</strong>
-            <small>Данные рабочего пространства</small>
+            <strong>Разделение данных</strong>
+            <small>Только ваше рабочее пространство</small>
           </span>
         </div>
       </section>
@@ -1521,7 +1535,7 @@ function UsersSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Identity & access"
+        eyebrow="Пользователи DChat"
         title="Пользователи"
         description="Управляйте ролями, статусом аккаунтов и доступом сотрудников."
       />

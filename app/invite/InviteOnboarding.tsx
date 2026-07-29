@@ -528,7 +528,7 @@ export function InviteOnboarding() {
 
       <footer className={styles.footer}>
         <span>© 2026 DChat</span>
-        <span>RBAC · Audit trail · Isolated contours</span>
+        <span>DChat · деловое общение и контроль доступа</span>
       </footer>
     </main>
   );
@@ -557,7 +557,7 @@ function StateView({
         {icon}
       </span>
       <span className={styles.step}>
-        {accent === "success" ? "ДОСТУП ПОДТВЕРЖДЁН" : "D_CHAT ACCESS"}
+        {accent === "success" ? "ДОСТУП ПОДТВЕРЖДЁН" : "DCHAT ACCESS"}
       </span>
       <h2>{title}</h2>
       <p>{copy}</p>

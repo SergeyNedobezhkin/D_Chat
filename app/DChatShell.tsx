@@ -4302,7 +4302,7 @@ export function DChatShell({
           <div className="message-scroll">
             <div className="classification-watermark" aria-hidden="true">
               <span>
-                D_CHAT ·{" "}
+                DChat ·{" "}
                 {selected.contour === "external" ? "GUEST" : "TEAM"}
               </span>
               <span>{displayUserName}</span>
@@ -5596,7 +5596,7 @@ export function DChatShell({
               </section>
               <div className="dialog-security">
                 <LockKeyhole size={16} />
-                RBAC, аудит и CRM-события включаются автоматически
+                Права доступа применятся автоматически
               </div>
               <button
                 type="submit"
