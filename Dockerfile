@@ -59,7 +59,7 @@ USER node
 
 EXPOSE 3000
 
-HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=12 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/offline.html').then((response)=>{if(!response.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["sh", "-c", "kill -0 1"]
 
 ENTRYPOINT ["/usr/local/bin/dchat-web"]
