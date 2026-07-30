@@ -116,7 +116,7 @@ test("bootstrap exposes effective server-side feature gates", async () => {
   assert.match(flags, /calls/);
 });
 
-test("call UI requests media before creating a call and limits calling to real direct chats", async () => {
+test("call UI requests media before creating a call and supports two-person meetings", async () => {
   const shell = await source("app/DChatShell.tsx");
   const beginPosition = shell.indexOf("const beginCall =");
   const beginCall = shell.slice(beginPosition, beginPosition + 2_500);
@@ -126,7 +126,7 @@ test("call UI requests media before creating a call and limits calling to real d
   assert.ok(beginPosition > 0);
   assert.ok(mediaPosition > 0);
   assert.ok(startPosition > mediaPosition);
-  assert.match(shell, /selected\.kind === "direct"/);
+  assert.match(shell, /selected\.kind !== "channel"/);
   assert.match(shell, /selectedActiveMembers\.length === 2/);
   assert.match(shell, /navigator\.mediaDevices\.getUserMedia/);
   assert.match(shell, /echoCancellation: true/);

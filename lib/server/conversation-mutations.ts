@@ -23,6 +23,7 @@ import {
 
 const CREATE_SCOPE = "conversation.create";
 const KINDS = ["direct", "group", "channel", "customer"] as const;
+const ROOM_TYPES = ["chat", "meeting"] as const;
 const SECURITY_LEVELS = [
   "standard",
   "confidential",
@@ -58,6 +59,22 @@ export async function createConversation(
     );
   }
   const kind = parseEnum(input.kind, "kind", KINDS);
+  const roomType =
+    input.roomType === undefined
+      ? kind === "customer"
+        ? "meeting"
+        : "chat"
+      : parseEnum(input.roomType, "roomType", ROOM_TYPES);
+  if (
+    (kind === "customer" && roomType !== "meeting") ||
+    (kind !== "customer" && roomType !== "chat")
+  ) {
+    throw new ApiError(
+      400,
+      "INVALID_ROOM_TYPE",
+      "Client meetings must use the customer conversation kind; regular chats cannot be marked as meetings.",
+    );
+  }
   const securityLevel =
     input.securityLevel === undefined
       ? "standard"
@@ -117,6 +134,7 @@ export async function createConversation(
   const requestHash = await requestFingerprint({
     title,
     kind,
+    roomType,
     securityLevel,
     participantIds: [...participantIds].sort(),
     crm,
@@ -162,6 +180,7 @@ export async function createConversation(
     id: conversationId,
     tenantId: viewer.tenantId,
     kind,
+    roomType,
     title,
     status: "active" as const,
     securityLevel,
@@ -209,6 +228,7 @@ export async function createConversation(
         metadataJson: JSON.stringify({
           requestId,
           kind,
+          roomType,
           securityLevel,
           memberCount: membershipRows.length,
           crmLinked: Boolean(crm),
@@ -231,6 +251,7 @@ export async function createConversation(
                 conversation: {
                   id: conversationId,
                   kind,
+                  roomType,
                   ...(contentIncluded ? { title } : {}),
                 },
                 crm,
@@ -330,17 +351,6 @@ async function resolveParticipants(
       "A direct conversation requires exactly one other participant.",
     );
   }
-  if (
-    kind === "customer" &&
-    !participantRows.some((user) => user.accountType === "customer")
-  ) {
-    throw new ApiError(
-      400,
-      "INVALID_PARTICIPANTS",
-      "A customer conversation requires an active customer participant.",
-    );
-  }
-
   return participantRows;
 }
 
@@ -398,6 +408,7 @@ async function loadConversation(
   return {
     id: row.conversation.id,
     kind: row.conversation.kind,
+    roomType: row.conversation.roomType,
     title: row.conversation.title,
     avatarUrl: row.conversation.avatarUrl,
     status: row.conversation.status,

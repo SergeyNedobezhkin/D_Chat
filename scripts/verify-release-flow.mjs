@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 
 const origin = process.env.DCHAT_VERIFY_ORIGIN ?? "http://localhost:3000";
+const adminEmail = process.env.DCHAT_VERIFY_ADMIN_EMAIL?.trim();
+const adminPassword = process.env.DCHAT_VERIFY_ADMIN_PASSWORD;
+
+if (!adminEmail || !adminPassword) {
+  throw new Error(
+    "Set DCHAT_VERIFY_ADMIN_EMAIL and DCHAT_VERIFY_ADMIN_PASSWORD to an existing active DChat administrator.",
+  );
+}
 
 class Client {
   cookie = "";
@@ -30,102 +38,119 @@ class Client {
         }`,
       );
     }
-    return payload;
+    return { payload, status: response.status };
   }
 }
 
-const owner = new Client();
-const colleague = new Client();
+const admin = new Client();
+const customer = new Client();
 const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
-const ownerEmail = `release-owner-${suffix}@dchat.test`;
-const colleagueEmail = `release-member-${suffix}@dchat.test`;
+const customerEmail = `release-customer-${suffix}@dchat.test`;
 const password = `DChat-QA-${randomUUID()}!`;
 
-const ownerAuth = await owner.request("/api/auth/register", {
+const adminAuth = (
+  await admin.request("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+  })
+).payload;
+const requested = await customer.request("/api/auth/register", {
   method: "POST",
   body: JSON.stringify({
-    email: ownerEmail,
-    displayName: "Release Owner",
+    email: customerEmail,
+    displayName: "Release Customer",
     password,
     clientNonce: randomUUID(),
   }),
 });
-const invitation = await owner.request("/api/invitations", {
-  method: "POST",
-  body: JSON.stringify({
-    email: colleagueEmail,
-    displayName: "Release Member",
-    accountType: "internal",
-    memberRole: "member",
-    expiresInHours: 1,
-    clientNonce: randomUUID(),
-  }),
-});
-const token = new URLSearchParams(
-  new URL(invitation.invitation.inviteUrl).hash.slice(1),
-).get("token");
-if (!token) throw new Error("Invitation response did not contain a token.");
+if (
+  requested.status !== 202 ||
+  requested.payload.viewer?.status !== "invited" ||
+  requested.payload.approval?.status !== "pending"
+) {
+  throw new Error("Registration did not enter the pending approval state.");
+}
 
-const colleagueAuth = await colleague.request("/api/invitations/accept", {
-  method: "POST",
-  body: JSON.stringify({
-    token,
-    mode: "local",
-    displayName: "Release Member",
-    password,
-    clientNonce: randomUUID(),
-  }),
-});
-const conversation = await owner.request("/api/conversations", {
-  method: "POST",
-  body: JSON.stringify({
-    title: "Release call verification",
-    kind: "direct",
-    memberIds: [colleagueAuth.viewer.id],
-    securityLevel: "standard",
-    clientNonce: randomUUID(),
-  }),
-});
-const started = await owner.request(
-  `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/calls`,
-  {
+const approved = (
+  await admin.request(
+    `/api/admin/users/${encodeURIComponent(requested.payload.viewer.id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status: "active" }),
+    },
+  )
+).payload;
+const customerAuth = (
+  await customer.request("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ mode: "video", clientNonce: randomUUID() }),
-  },
-);
-const joined = await colleague.request(
-  `/api/calls/${encodeURIComponent(started.call.id)}/join`,
-  { method: "POST", body: "{}" },
-);
-const offer = await owner.request(
-  `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
-  {
+    body: JSON.stringify({ email: customerEmail, password }),
+  })
+).payload;
+const conversation = (
+  await admin.request("/api/conversations", {
     method: "POST",
     body: JSON.stringify({
-      type: "offer",
-      toUserId: colleagueAuth.viewer.id,
-      payload: { sdp: "v=0\r\n" },
+      title: "Release client meeting verification",
+      kind: "customer",
+      roomType: "meeting",
+      memberIds: [customerAuth.viewer.id],
+      securityLevel: "confidential",
+      clientNonce: randomUUID(),
     }),
-  },
-);
-const answer = await colleague.request(
-  `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
-  {
-    method: "POST",
-    body: JSON.stringify({
-      type: "answer",
-      toUserId: ownerAuth.viewer.id,
-      payload: { sdp: "v=0\r\n" },
-    }),
-  },
-);
-const events = await colleague.request(
-  `/api/calls/${encodeURIComponent(started.call.id)}/events?limit=50`,
-);
-const ended = await owner.request(
-  `/api/calls/${encodeURIComponent(started.call.id)}/end`,
-  { method: "POST", body: "{}" },
-);
+  })
+).payload;
+const started = (
+  await admin.request(
+    `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/calls`,
+    {
+      method: "POST",
+      body: JSON.stringify({ mode: "video", clientNonce: randomUUID() }),
+    },
+  )
+).payload;
+const joined = (
+  await customer.request(
+    `/api/calls/${encodeURIComponent(started.call.id)}/join`,
+    { method: "POST", body: "{}" },
+  )
+).payload;
+const offer = (
+  await admin.request(
+    `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        type: "offer",
+        toUserId: customerAuth.viewer.id,
+        payload: { sdp: "v=0\r\n" },
+      }),
+    },
+  )
+).payload;
+const answer = (
+  await customer.request(
+    `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        type: "answer",
+        toUserId: adminAuth.viewer.id,
+        payload: { sdp: "v=0\r\n" },
+      }),
+    },
+  )
+).payload;
+const events = (
+  await customer.request(
+    `/api/calls/${encodeURIComponent(started.call.id)}/events?limit=50`,
+  )
+).payload;
+const ended = (
+  await admin.request(
+    `/api/calls/${encodeURIComponent(started.call.id)}/end`,
+    { method: "POST", body: "{}" },
+  )
+).payload;
 const iceServers = started.iceConfig?.iceServers ?? [];
 const urls = iceServers.flatMap((server) =>
   Array.isArray(server.urls) ? server.urls : [server.urls],
@@ -133,9 +158,9 @@ const urls = iceServers.flatMap((server) =>
 
 process.stdout.write(
   `${JSON.stringify({
-    registered: Boolean(ownerAuth.viewer?.id && colleagueAuth.viewer?.id),
-    invitation: invitation.invitation.status,
-    conversation: conversation.conversation.kind,
+    registration: requested.payload.approval.status,
+    approval: approved.user.status,
+    conversation: conversation.conversation.roomType,
     joined: joined.call.status,
     offer: offer.event.type,
     answer: answer.event.type,

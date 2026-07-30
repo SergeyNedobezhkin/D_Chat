@@ -46,6 +46,7 @@ services:
       DCHAT_TRUST_PROXY_HEADERS: enabled
       DCHAT_TRUST_SITES_IDENTITY: disabled
       DCHAT_DEMO_BOOTSTRAP: disabled
+      DCHAT_REGISTRATION_TENANT_ID: ${DCHAT_REGISTRATION_TENANT_ID:?Set DCHAT_REGISTRATION_TENANT_ID in .env}
     logging: *cloud-logging
 
   api:

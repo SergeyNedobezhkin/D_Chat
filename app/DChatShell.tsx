@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Bell,
   BriefcaseBusiness,
+  CalendarClock,
   Check,
   CheckCheck,
   ChevronDown,
@@ -69,7 +70,7 @@ import {
 } from "./ProfileSettingsDialog";
 
 type Contour = "internal" | "external";
-type ChatFilter = "all" | "unread" | "clients";
+type ChatFilter = "all" | "unread" | "meetings";
 type ComposerPickerTab = "emoji" | "stickers";
 type StickerCategory = "recent" | "work" | "emotion" | "status" | "seasonal";
 
@@ -92,6 +93,7 @@ type Conversation = {
   unread: number;
   contour: Contour;
   kind: "group" | "direct" | "channel";
+  roomType: "chat" | "meeting";
   source?: "demo" | "api";
   online?: boolean;
   muted?: boolean;
@@ -203,6 +205,7 @@ type ApiConversationMember = ApiUser & {
 type ApiConversation = {
   id: string;
   kind: "direct" | "group" | "channel" | "customer";
+  roomType: "chat" | "meeting";
   title: string;
   avatarUrl?: string | null;
   lastMessageAt: string | null;
@@ -310,6 +313,7 @@ const emptyWorkspaceConversation: Conversation = {
   unread: 0,
   contour: "internal",
   kind: "group",
+  roomType: "chat",
   source: "api",
   securityLevel: "standard",
   canPost: false,
@@ -327,6 +331,7 @@ const demoConversations: Conversation[] = [
     unread: 3,
     contour: "external",
     kind: "group",
+    roomType: "meeting",
     verified: true,
   },
   {
@@ -339,6 +344,7 @@ const demoConversations: Conversation[] = [
     unread: 0,
     contour: "internal",
     kind: "group",
+    roomType: "chat",
   },
   {
     id: "anna",
@@ -350,6 +356,7 @@ const demoConversations: Conversation[] = [
     unread: 1,
     contour: "internal",
     kind: "direct",
+    roomType: "chat",
     online: true,
   },
   {
@@ -362,6 +369,7 @@ const demoConversations: Conversation[] = [
     unread: 0,
     contour: "internal",
     kind: "channel",
+    roomType: "chat",
     muted: true,
   },
   {
@@ -374,6 +382,7 @@ const demoConversations: Conversation[] = [
     unread: 0,
     contour: "internal",
     kind: "group",
+    roomType: "chat",
   },
   {
     id: "security",
@@ -385,6 +394,7 @@ const demoConversations: Conversation[] = [
     unread: 0,
     contour: "internal",
     kind: "channel",
+    roomType: "chat",
   },
 ];
 
@@ -724,6 +734,9 @@ function mapApiConversation(
     unread: conversation.unreadCount,
     contour: conversation.kind === "customer" ? "external" : "internal",
     kind: conversation.kind === "customer" ? "group" : conversation.kind,
+    roomType:
+      conversation.roomType ??
+      (conversation.kind === "customer" ? "meeting" : "chat"),
     source: "api",
     verified: conversation.kind === "customer",
     securityLevel: conversation.securityLevel,
@@ -1012,17 +1025,17 @@ export function DChatShell({
     featureFlags.calls !== false &&
     dataMode === "api" &&
     selected.source === "api" &&
-    selected.kind === "direct" &&
+    selected.kind !== "channel" &&
     selectedActiveMembers.length === 2;
   const callUnavailableLabel =
     featureFlags.calls === false
       ? "Звонки отключены администратором"
-      : selected.kind !== "direct"
-        ? "Звонки доступны в личных диалогах"
+      : selected.kind === "channel"
+        ? "Звонки недоступны в каналах"
         : dataMode !== "api" || selected.source !== "api"
           ? "Звонок станет доступен после подключения рабочего аккаунта"
           : selectedActiveMembers.length !== 2
-            ? "Для звонка нужен личный диалог с одним участником"
+            ? "Для звонка нужен ровно один активный собеседник"
             : "";
   const messages = messagesByChat[selected.id] ?? [
     {
@@ -1124,7 +1137,7 @@ export function DChatShell({
       const matchesFilter =
         filter === "all" ||
         (filter === "unread" && conversation.unread > 0) ||
-        (filter === "clients" && conversation.contour === "external");
+        (filter === "meetings" && conversation.roomType === "meeting");
       const matchesQuery =
         !normalizedQuery ||
         `${conversation.title} ${conversation.preview}`
@@ -2200,7 +2213,7 @@ export function DChatShell({
       user.accountType === "customer" || user.role === "customer";
     if (!alreadySelected && newChatContour === "internal" && isCustomer) {
       setNewChatSearchError(
-        "Клиента можно добавить только в клиентский чат.",
+        "Клиента можно добавить только во встречу с клиентом.",
       );
       return;
     }
@@ -3447,7 +3460,7 @@ export function DChatShell({
       featureFlags.external_guests === false
     ) {
       setNewChatSearchError(
-        "Клиентские чаты отключены администратором пространства.",
+        "Клиентские встречи отключены администратором пространства.",
       );
       return;
     }
@@ -3472,25 +3485,26 @@ export function DChatShell({
           selectedCustomers.length > 0
         ) {
           setNewChatSearchError(
-            "Клиентов можно добавлять только в клиентский чат.",
+            "Клиентов можно добавлять только во встречу с клиентом.",
           );
           return;
         }
         if (
           newChatContour === "external" &&
-          selectedNewChatUsers.length > 0 &&
-          selectedCustomers.length === 0
+          selectedCustomers.length === 0 &&
+          inviteEmails.length === 0
         ) {
           setNewChatSearchError(
-            "Для клиентского чата выберите существующего клиента. Чтобы только пригласить нового, уберите выбранных сотрудников.",
+            "Добавьте существующего клиента или email гостя для встречи.",
           );
           return;
         }
 
         let conversation: Conversation | null = null;
         const canCreateConversation =
-          selectedNewChatUsers.length > 0 &&
-          (newChatContour === "internal" || selectedCustomers.length > 0);
+          newChatContour === "external"
+            ? selectedCustomers.length > 0 || inviteEmails.length > 0
+            : selectedNewChatUsers.length > 0;
         if (canCreateConversation) {
           const kind =
             newChatContour === "external"
@@ -3510,6 +3524,8 @@ export function DChatShell({
               kind,
               securityLevel:
                 newChatContour === "external" ? "confidential" : "standard",
+              roomType:
+                newChatContour === "external" ? "meeting" : "chat",
               memberIds: selectedNewChatUsers.map((user) => user.id),
               clientNonce: crypto.randomUUID(),
             }),
@@ -3623,6 +3639,8 @@ export function DChatShell({
           time: "сейчас",
           unread: 0,
           contour: newChatContour,
+          roomType:
+            newChatContour === "external" ? "meeting" : "chat",
           kind:
             newChatContour === "internal" &&
             selectedNewChatUsers.length === 1
@@ -3651,7 +3669,7 @@ export function DChatShell({
               color: "system",
               text:
                 newChatContour === "external"
-                  ? "Изолированный клиентский чат создан. Гостевой доступ контролируется владельцем."
+                  ? "Клиентская встреча создана. Новые гости подключатся после одобрения."
                   : "Внутренний чат создан. Доступ ограничен участниками D Group.",
               time: "сейчас",
               system: true,
@@ -3940,7 +3958,7 @@ export function DChatShell({
               [
                 ["all", "Все"],
                 ["unread", "Новые"],
-                ["clients", "Клиенты"],
+                ["meetings", "Встречи"],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -4003,9 +4021,9 @@ export function DChatShell({
                         <b>{conversation.unread}</b>
                       )}
                     </span>
-                    {conversation.contour === "external" && (
+                    {conversation.roomType === "meeting" && (
                       <span className="contour-dot contour-external">
-                        Клиентский чат
+                        Встреча с клиентом
                       </span>
                     )}
                   </span>
@@ -4021,15 +4039,26 @@ export function DChatShell({
           </div>
 
           <footer className="sync-status">
-            <span className={online ? "is-online" : "is-offline"}>
+            <span
+              className={`${online ? "is-online" : "is-offline"} ${
+                workspaceLoading ? "is-syncing" : ""
+              }`}
+              aria-label={
+                workspaceLoading
+                  ? "Синхронизация изменений"
+                  : online
+                    ? "Изменения сохранены"
+                    : "Автономный режим"
+              }
+              title={
+                workspaceLoading
+                  ? "Синхронизация изменений"
+                  : online
+                    ? "Изменения сохранены"
+                    : "Автономный режим"
+              }
+            >
               <Wifi size={14} />
-              {workspaceLoading
-                ? "Подключаем рабочее пространство…"
-                : online
-                  ? dataMode === "api"
-                    ? "Все изменения синхронизированы"
-                    : "Локальный режим готов"
-                  : "Автономный режим"}
             </span>
             <div className="profile-menu-anchor" ref={profileMenuRef}>
               {profileMenuOpen && (
@@ -4182,7 +4211,7 @@ export function DChatShell({
               </span>
               <small>
                 {selected.contour === "external"
-                  ? "4 участника · заказчик"
+                  ? `${selectedMembers.length} участника · встреча`
                   : selected.statusEmoji && selected.statusEmoji.trim()
                     ? `${selected.statusEmoji} ${selected.online ? "в сети" : "недавно"}`
                     : selected.online
@@ -4194,7 +4223,7 @@ export function DChatShell({
             <div className="header-security">
               <LockKeyhole size={13} />
               {selected.contour === "external"
-                ? "Гостевой доступ"
+                ? "Клиентская встреча"
                 : "Доступ по ролям"}
             </div>
 
@@ -4287,12 +4316,12 @@ export function DChatShell({
             <span>
               <strong>
                 {selected.contour === "external"
-                  ? "CRM-контекст и гостевой доступ активны"
+                  ? "Материалы встречи и контекст клиента"
                   : "История доступна участникам чата"}
               </strong>
               <small>
                 {selected.contour === "external"
-                  ? "Все новые сообщения фиксируются в журнале сделки"
+                  ? "Решения и файлы собраны в одном пространстве"
                   : "История доступна участникам чата"}
               </small>
             </span>
@@ -4315,8 +4344,8 @@ export function DChatShell({
                 </span>
                 <strong>Начните первый рабочий диалог</strong>
                 <small>
-                  Выберите командный или клиентский чат — роли, аудит и
-                  CRM-события подключатся автоматически.
+                  Рабочие чаты остаются внутри команды, а встречи с клиентами
+                  создаются отдельно.
                 </small>
                 <button
                   type="button"
@@ -5167,7 +5196,7 @@ export function DChatShell({
             <strong>{selected.title}</strong>
             <span>
               {selected.contour === "external"
-                ? `Клиентский чат · ${selectedMembers.length} участника`
+                ? `Клиентская встреча · ${selectedMembers.length} участника`
                 : `${selectedMembers.length} участника · команда`}
             </span>
             <div>
@@ -5397,8 +5426,12 @@ export function DChatShell({
           >
             <header>
               <span>
-                <small>Новый разговор</small>
-                <strong id="new-chat-title">Новый чат</strong>
+                <small>Новое пространство</small>
+                <strong id="new-chat-title">
+                  {newChatContour === "external"
+                    ? "Встреча с клиентом"
+                    : "Новый чат"}
+                </strong>
               </span>
               <IconButton
                 label="Закрыть"
@@ -5424,16 +5457,16 @@ export function DChatShell({
                 </small>
               </label>
               <fieldset>
-                <legend>Режим чата</legend>
+                <legend>Тип пространства</legend>
                 <button
                   type="button"
                   className={newChatContour === "internal" ? "selected" : ""}
                   onClick={() => setNewChatContour("internal")}
                 >
-                  <ShieldCheck size={20} />
+                  <MessageCircleMore size={20} />
                   <span>
-                    <strong>Внутренний</strong>
-                    <small>Только сотрудники D Group</small>
+                    <strong>Рабочий чат</strong>
+                    <small>Личные диалоги, группы и каналы команды</small>
                   </span>
                 </button>
                 <button
@@ -5442,10 +5475,10 @@ export function DChatShell({
                   disabled={featureFlags.external_guests === false}
                   onClick={() => setNewChatContour("external")}
                 >
-                  <BriefcaseBusiness size={20} />
+                  <CalendarClock size={20} />
                   <span>
-                    <strong>Клиентский</strong>
-                    <small>Изолированный гостевой доступ</small>
+                    <strong>Клиентская встреча</strong>
+                    <small>Отдельная комната, гости, решения и файлы</small>
                   </span>
                 </button>
               </fieldset>
@@ -5596,7 +5629,9 @@ export function DChatShell({
               </section>
               <div className="dialog-security">
                 <LockKeyhole size={16} />
-                Права доступа применятся автоматически
+                {newChatContour === "external"
+                  ? "Новые клиентские аккаунты подключатся после одобрения администратора"
+                  : "Доступ получат только выбранные сотрудники"}
               </div>
               <button
                 type="submit"
@@ -5607,7 +5642,11 @@ export function DChatShell({
                   creatingChat
                 }
               >
-                {creatingChat ? "Создаём…" : "Создать чат"}
+                {creatingChat
+                  ? "Создаём…"
+                  : newChatContour === "external"
+                    ? "Создать встречу"
+                    : "Создать чат"}
               </button>
             </form>
           </section>
@@ -5767,8 +5806,8 @@ export function DChatShell({
                     <span>
                       <strong>{conversation.title}</strong>
                       <small>
-                        {conversation.contour === "external"
-                          ? "Клиентский чат"
+                        {conversation.roomType === "meeting"
+                          ? "Встреча с клиентом"
                           : "Командный чат"}
                       </small>
                     </span>

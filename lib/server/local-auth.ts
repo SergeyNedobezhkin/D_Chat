@@ -17,6 +17,10 @@ import { normalizeIdentityEmail } from "./auth";
 import { consumeAuthRateLimit } from "./auth-rate-limit";
 import { ApiError, requiredString } from "./http";
 import { isUniqueConstraintError } from "./idempotency";
+import {
+  resolveOwnerBootstrap,
+  resolveRegistrationTenant,
+} from "./registration";
 
 const AUTH_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1_000;
 const DUMMY_PASSWORD_HASH =
@@ -30,6 +34,7 @@ export type PublicAuthViewer = {
   avatarUrl: string | null;
   role: User["role"];
   accountType: User["accountType"];
+  status: User["status"];
 };
 
 export async function registerLocalAccount(
@@ -102,66 +107,86 @@ export async function registerLocalAccount(
   }
 
   const passwordHash = await hashPassword(password);
-  const tenantId = `tenant_${crypto.randomUUID()}`;
+  const ownerBootstrap = await resolveOwnerBootstrap(email, password);
+  const registrationTenant =
+    ownerBootstrap ?? (await resolveRegistrationTenant());
+  const tenantId = registrationTenant.id;
   const userId = `user_${crypto.randomUUID()}`;
   const accountId = `auth_${crypto.randomUUID()}`;
-  const tenantSlug = `workspace-${crypto.randomUUID()}`;
   const viewer = {
     id: userId,
     tenantId,
     email,
     displayName,
     avatarUrl: null,
-    role: "owner" as const,
-    accountType: "internal" as const,
-    status: "active" as const,
-    lastSeenAt: now,
+    role: ownerBootstrap ? ("owner" as const) : ("guest" as const),
+    accountType: ownerBootstrap
+      ? ("internal" as const)
+      : ("customer" as const),
+    status: ownerBootstrap ? ("active" as const) : ("invited" as const),
+    lastSeenAt: ownerBootstrap ? now : null,
     createdAt: now,
     updatedAt: now,
   } satisfies typeof users.$inferInsert;
 
+  const userWrite = db.insert(users).values(viewer);
+  const accountWrite = db.insert(authAccounts).values({
+    id: accountId,
+    userId,
+    provider: "local",
+    providerSubject: email,
+    passwordHash,
+    createdAt: now,
+    updatedAt: now,
+    lastLoginAt: ownerBootstrap ? now : null,
+  });
+  const requestWrite = db.insert(authRequests).values({
+    scope: "local.register",
+    nonceHash,
+    requestHash,
+    resultUserId: userId,
+    createdAt: now,
+    expiresAt: new Date(
+      Date.parse(now) + AUTH_REQUEST_RETENTION_MS,
+    ).toISOString(),
+  });
+  const auditWrite = db.insert(auditLog).values({
+    id: `audit_${crypto.randomUUID()}`,
+    tenantId,
+    actorId: userId,
+    action: ownerBootstrap
+      ? "auth.local.owner_bootstrap"
+      : "auth.local.access_requested",
+    entityType: "user",
+    entityId: userId,
+    metadataJson: JSON.stringify({
+      requestId,
+      method: "local",
+      approvalRequired: !ownerBootstrap,
+      ownerBootstrap: Boolean(ownerBootstrap),
+    }),
+    occurredAt: now,
+  });
+
   try {
-    await db.batch([
-      db.insert(tenants).values({
-        id: tenantId,
-        slug: tenantSlug,
-        name: `${displayName} workspace`,
-        status: "active",
-        createdAt: now,
-        updatedAt: now,
-      }),
-      db.insert(users).values(viewer),
-      db.insert(authAccounts).values({
-        id: accountId,
-        userId,
-        provider: "local",
-        providerSubject: email,
-        passwordHash,
-        createdAt: now,
-        updatedAt: now,
-        lastLoginAt: now,
-      }),
-      db.insert(authRequests).values({
-        scope: "local.register",
-        nonceHash,
-        requestHash,
-        resultUserId: userId,
-        createdAt: now,
-        expiresAt: new Date(
-          Date.parse(now) + AUTH_REQUEST_RETENTION_MS,
-        ).toISOString(),
-      }),
-      db.insert(auditLog).values({
-        id: `audit_${crypto.randomUUID()}`,
-        tenantId,
-        actorId: userId,
-        action: "auth.local.register",
-        entityType: "user",
-        entityId: userId,
-        metadataJson: JSON.stringify({ requestId, method: "local" }),
-        occurredAt: now,
-      }),
-    ]);
+    if (ownerBootstrap) {
+      await db.batch([
+        db.insert(tenants).values({
+          id: tenantId,
+          slug: tenantId.toLowerCase(),
+          name: ownerBootstrap.name,
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        }),
+        userWrite,
+        accountWrite,
+        requestWrite,
+        auditWrite,
+      ]);
+    } else {
+      await db.batch([userWrite, accountWrite, requestWrite, auditWrite]);
+    }
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       throw new ApiError(
@@ -220,11 +245,18 @@ export async function authenticateLocalAccount(
       "This D_Chat workspace is not active.",
     );
   }
+  if (account.viewer.status === "invited") {
+    throw new ApiError(
+      403,
+      "ACCOUNT_PENDING_APPROVAL",
+      "An administrator must approve this DChat account before sign-in.",
+    );
+  }
   if (account.viewer.status !== "active") {
     throw new ApiError(
       403,
       "ACCOUNT_DISABLED",
-      "This D_Chat account is not active.",
+      "This DChat account is not active.",
     );
   }
 
@@ -262,6 +294,7 @@ export function toPublicAuthViewer(viewer: User): PublicAuthViewer {
     avatarUrl: viewer.avatarUrl,
     role: viewer.role,
     accountType: viewer.accountType,
+    status: viewer.status,
   };
 }
 

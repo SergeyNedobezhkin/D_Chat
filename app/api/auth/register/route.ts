@@ -18,6 +18,21 @@ export async function POST(request: Request): Promise<Response> {
     await ensureD1Schema();
     const input = await readJsonObject(request);
     const result = await registerLocalAccount(request, input, requestId);
+    if (result.viewer.status !== "active") {
+      return apiJson(
+        {
+          requestId,
+          viewer: toPublicAuthViewer(result.viewer),
+          auth: { method: "local" },
+          approval: {
+            status: "pending",
+            message: "Заявка отправлена администратору DChat.",
+          },
+          deduplicated: result.deduplicated,
+        },
+        { status: result.deduplicated ? 200 : 202 },
+      );
+    }
     const token = await createAppSession(request, result.viewer.id);
     return setSessionCookie(
       apiJson(

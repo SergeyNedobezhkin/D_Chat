@@ -301,6 +301,11 @@ export const conversations = sqliteTable(
     kind: text("kind", {
       enum: ["direct", "group", "channel", "customer"],
     }).notNull(),
+    roomType: text("room_type", {
+      enum: ["chat", "meeting"],
+    })
+      .notNull()
+      .default("chat"),
     title: text("title").notNull(),
     avatarUrl: text("avatar_url"),
     status: text("status", {
@@ -336,6 +341,10 @@ export const conversations = sqliteTable(
     check(
       "conversations_kind_check",
       sql`${table.kind} in ('direct', 'group', 'channel', 'customer')`,
+    ),
+    check(
+      "conversations_room_type_check",
+      sql`${table.roomType} in ('chat', 'meeting')`,
     ),
     check(
       "conversations_status_check",

@@ -270,3 +270,37 @@ test("message reporting and admin mutations enforce RBAC, owner safety and audit
     assert.match(route, /ensureD1Schema\(\)/);
   }
 });
+
+test("working chats and customer meetings are persisted and governed separately", async () => {
+  const [schema, mutation, chat, admin, demo, migration, schemaInit] =
+    await Promise.all([
+      source("db/schema.ts"),
+      source("lib/server/conversation-mutations.ts"),
+      source("lib/server/chat.ts"),
+      source("lib/server/admin.ts"),
+      source("lib/server/demo.ts"),
+      source("drizzle/0008_dapper_sunset_bain.sql"),
+      source("lib/server/schema-init.ts"),
+    ]);
+
+  assert.match(schema, /roomType:\s*text\("room_type"/);
+  assert.match(schema, /\["chat",\s*"meeting"\]/);
+  assert.match(mutation, /INVALID_ROOM_TYPE/);
+  assert.match(
+    mutation,
+    /kind === "customer" && roomType !== "meeting"/,
+  );
+  assert.match(mutation, /kind !== "customer" && roomType !== "chat"/);
+  assert.match(mutation, /roomType,/);
+  assert.match(chat, /roomType:\s*conversation\.roomType/);
+  assert.match(admin, /c\.room_type AS roomType/);
+  assert.match(demo, /roomType:\s*"meeting"/);
+  assert.match(migration, /ADD COLUMN `room_type`/);
+  assert.match(
+    migration,
+    /SET `room_type` = 'meeting'[\s\S]+WHERE `kind` = 'customer'/,
+  );
+  assert.doesNotMatch(migration, /DROP TABLE `conversations`/);
+  assert.match(schemaInit, /PRAGMA table_info\(conversations\)/);
+  assert.match(schemaInit, /ADD COLUMN room_type/);
+});

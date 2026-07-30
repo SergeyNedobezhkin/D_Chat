@@ -83,3 +83,10 @@ WHERE EXISTS (
     SELECT 1 FROM pragma_table_info('users')
     WHERE name = 'call_hd_video'
   );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0008_dapper_sunset_bain.sql'
+WHERE EXISTS (
+    SELECT 1 FROM pragma_table_info('conversations')
+    WHERE name = 'room_type'
+  );

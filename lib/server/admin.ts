@@ -403,6 +403,7 @@ export type AdminChat = {
   id: string;
   title: string;
   kind: string;
+  roomType: "chat" | "meeting";
   status: string;
   securityLevel: string;
   memberCount: number;
@@ -432,6 +433,7 @@ export async function listAdminChats(
          c.id,
          c.title,
          c.kind,
+         c.room_type AS roomType,
          c.status,
          c.security_level AS securityLevel,
          (SELECT COUNT(*) FROM members AS mm WHERE mm.tenant_id = c.tenant_id AND mm.conversation_id = c.id) AS memberCount,
@@ -542,6 +544,7 @@ export async function updateAdminChat(
     id: chat.id,
     title: chat.title,
     kind: chat.kind,
+    roomType: chat.roomType,
     status,
     securityLevel: chat.securityLevel,
     memberCount: Number(counts?.memberCount ?? 0),

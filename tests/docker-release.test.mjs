@@ -14,6 +14,7 @@ const migrationNames = [
   "0005_huge_marvex.sql",
   "0006_free_vertigo.sql",
   "0007_tough_swordsman.sql",
+  "0008_dapper_sunset_bain.sql",
 ];
 
 test("trusted Caddy origin is canonical and client proxy headers are overwritten", async () => {
@@ -65,6 +66,10 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(dockerfile, /docker\/d1-baseline\.sql/);
   assert.match(envWriter, /migrations_dir:\s*"\/app\/migrations"/);
   for (const variable of [
+    "DCHAT_REGISTRATION_TENANT_ID",
+    "DCHAT_BOOTSTRAP_OWNER_EMAIL",
+    "DCHAT_BOOTSTRAP_OWNER_PASSWORD",
+    "DCHAT_BOOTSTRAP_TENANT_NAME",
     "DCHAT_TURN_URLS",
     "DCHAT_TURN_USERNAME",
     "DCHAT_TURN_CREDENTIAL",
@@ -205,11 +210,16 @@ test("Docker ships a restricted TURN relay and a non-printing release env genera
       "DCHAT_TURN_MIN_PORT",
       "DCHAT_TURN_MAX_PORT",
       "COTURN_IMAGE",
+      "DCHAT_REGISTRATION_TENANT_ID",
+      "DCHAT_BOOTSTRAP_TENANT_NAME",
+      "DCHAT_BOOTSTRAP_OWNER_EMAIL",
+      "DCHAT_BOOTSTRAP_OWNER_PASSWORD",
     ]) {
       assert.match(env, new RegExp(`^${key}=`, "m"));
     }
   }
   assert.match(generator, /DCHAT_AUTH_SECRET: secret\(48\)/);
+  assert.match(generator, /DCHAT_BOOTSTRAP_OWNER_PASSWORD: secret\(32\)/);
   assert.match(generator, /JWT_ACCESS_SECRET: secret\(48\)/);
   assert.match(generator, /Secrets were not printed/);
   assert.doesNotMatch(generator, /console\.log\(values\)/);
@@ -267,6 +277,11 @@ function assertSchemaCurrent(database) {
     .map((row) => row.name);
   assert.ok(messageColumns.includes("forwarded_from_id"));
   assert.ok(messageColumns.includes("media_id"));
+  const conversationColumns = database
+    .prepare("PRAGMA table_info(conversations)")
+    .all()
+    .map((row) => row.name);
+  assert.ok(conversationColumns.includes("room_type"));
   const messageForeignKeys = database
     .prepare("PRAGMA foreign_key_list(messages)")
     .all();
@@ -366,6 +381,14 @@ function assertMessagingDataPreserved(database) {
       .prepare("SELECT COUNT(*) AS value FROM message_reactions")
       .get()?.value,
     1,
+  );
+  assert.equal(
+    database
+      .prepare(
+        "SELECT room_type FROM conversations WHERE id = 'conversation_seed'",
+      )
+      .get()?.room_type,
+    "chat",
   );
   assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
   database.exec(`

@@ -106,6 +106,7 @@ const schemaStatements = [
     id TEXT PRIMARY KEY NOT NULL,
     tenant_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('direct','group','channel','customer')),
+    room_type TEXT NOT NULL DEFAULT 'chat' CHECK (room_type IN ('chat','meeting')),
     title TEXT NOT NULL,
     avatar_url TEXT,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived','locked')),
@@ -365,4 +366,19 @@ export async function ensureD1Schema(): Promise<void> {
 async function initialize(): Promise<void> {
   const d1 = getD1Binding();
   await d1.batch(schemaStatements.map((statement) => d1.prepare(statement)));
+  const columns = await d1
+    .prepare("PRAGMA table_info(conversations)")
+    .all<{ name: string }>();
+  if (!columns.results.some((column) => column.name === "room_type")) {
+    await d1
+      .prepare(
+        "ALTER TABLE conversations ADD COLUMN room_type TEXT NOT NULL DEFAULT 'chat' CHECK (room_type IN ('chat','meeting'))",
+      )
+      .run();
+    await d1
+      .prepare(
+        "UPDATE conversations SET room_type = 'meeting' WHERE kind = 'customer'",
+      )
+      .run();
+  }
 }

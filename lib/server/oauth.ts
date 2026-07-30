@@ -24,6 +24,7 @@ import {
 } from "./http";
 import { isUniqueConstraintError } from "./idempotency";
 import { shouldUseSecureCookies } from "./session";
+import { resolveRegistrationTenant } from "./registration";
 
 export const OAUTH_PROVIDERS = ["github", "google"] as const;
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
@@ -560,7 +561,14 @@ async function upsertOAuthIdentity(
     .where(eq(users.email, identity.email))
     .limit(1);
   if (existingUser) {
-    assertAccountActive(existingUser.viewer, existingUser.tenantStatus);
+    assertTenantActive(existingUser.tenantStatus);
+    if (existingUser.viewer.status === "disabled") {
+      throw new ApiError(
+        403,
+        "ACCOUNT_DISABLED",
+        "This DChat account is not active.",
+      );
+    }
     try {
       await db.batch([
         db.insert(authAccounts).values({
@@ -571,12 +579,16 @@ async function upsertOAuthIdentity(
           passwordHash: null,
           createdAt: now,
           updatedAt: now,
-          lastLoginAt: now,
+          lastLoginAt:
+            existingUser.viewer.status === "active" ? now : null,
         }),
         db
           .update(users)
           .set({
-            lastSeenAt: now,
+            lastSeenAt:
+              existingUser.viewer.status === "active"
+                ? now
+                : existingUser.viewer.lastSeenAt,
             updatedAt: now,
           })
           .where(eq(users.id, existingUser.viewer.id)),
@@ -584,7 +596,10 @@ async function upsertOAuthIdentity(
           id: `audit_${crypto.randomUUID()}`,
           tenantId: existingUser.viewer.tenantId,
           actorId: existingUser.viewer.id,
-          action: `auth.oauth.${provider}.link`,
+          action:
+            existingUser.viewer.status === "active"
+              ? `auth.oauth.${provider}.link`
+              : `auth.oauth.${provider}.access_requested`,
           entityType: "user",
           entityId: existingUser.viewer.id,
           metadataJson: JSON.stringify({ requestId, provider }),
@@ -601,12 +616,16 @@ async function upsertOAuthIdentity(
     }
     return {
       ...existingUser.viewer,
-      lastSeenAt: now,
+      lastSeenAt:
+        existingUser.viewer.status === "active"
+          ? now
+          : existingUser.viewer.lastSeenAt,
       updatedAt: now,
     };
   }
 
-  const tenantId = `tenant_${crypto.randomUUID()}`;
+  const registrationTenant = await resolveRegistrationTenant();
+  const tenantId = registrationTenant.id;
   const userId = `user_${crypto.randomUUID()}`;
   const viewer = {
     id: userId,
@@ -614,23 +633,15 @@ async function upsertOAuthIdentity(
     email: identity.email,
     displayName: identity.displayName,
     avatarUrl: identity.avatarUrl,
-    role: "owner" as const,
-    accountType: "internal" as const,
-    status: "active" as const,
-    lastSeenAt: now,
+    role: "guest" as const,
+    accountType: "customer" as const,
+    status: "invited" as const,
+    lastSeenAt: null,
     createdAt: now,
     updatedAt: now,
   } satisfies typeof users.$inferInsert;
   try {
     await db.batch([
-      db.insert(tenants).values({
-        id: tenantId,
-        slug: `workspace-${crypto.randomUUID()}`,
-        name: `${identity.displayName} workspace`,
-        status: "active",
-        createdAt: now,
-        updatedAt: now,
-      }),
       db.insert(users).values(viewer),
       db.insert(authAccounts).values({
         id: `auth_${crypto.randomUUID()}`,
@@ -640,16 +651,20 @@ async function upsertOAuthIdentity(
         passwordHash: null,
         createdAt: now,
         updatedAt: now,
-        lastLoginAt: now,
+        lastLoginAt: null,
       }),
       db.insert(auditLog).values({
         id: `audit_${crypto.randomUUID()}`,
         tenantId,
         actorId: userId,
-        action: `auth.oauth.${provider}.register`,
+        action: `auth.oauth.${provider}.access_requested`,
         entityType: "user",
         entityId: userId,
-        metadataJson: JSON.stringify({ requestId, provider }),
+        metadataJson: JSON.stringify({
+          requestId,
+          provider,
+          approvalRequired: true,
+        }),
         occurredAt: now,
       }),
     ]);
@@ -747,18 +762,31 @@ function assertAccountActive(
   viewer: User,
   tenantStatus: "active" | "suspended",
 ): void {
-  if (tenantStatus !== "active") {
+  assertTenantActive(tenantStatus);
+  if (viewer.status === "invited") {
     throw new ApiError(
       403,
-      "TENANT_SUSPENDED",
-      "This D_Chat workspace is not active.",
+      "ACCOUNT_PENDING_APPROVAL",
+      "An administrator must approve this DChat account before sign-in.",
     );
   }
   if (viewer.status !== "active") {
     throw new ApiError(
       403,
       "ACCOUNT_DISABLED",
-      "This D_Chat account is not active.",
+      "This DChat account is not active.",
+    );
+  }
+}
+
+function assertTenantActive(
+  tenantStatus: "active" | "suspended",
+): void {
+  if (tenantStatus !== "active") {
+    throw new ApiError(
+      403,
+      "TENANT_SUSPENDED",
+      "This DChat workspace is not active.",
     );
   }
 }

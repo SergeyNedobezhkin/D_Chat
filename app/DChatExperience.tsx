@@ -5,6 +5,7 @@ import Image from "next/image";
 import {
   ArrowRight,
   Check,
+  Clock3,
   Eye,
   EyeOff,
   LoaderCircle,
@@ -43,11 +44,16 @@ type AuthResponse = {
     id?: string;
     displayName?: string;
     email?: string;
+    status?: "active" | "invited" | "disabled";
   };
   auth?: {
     method?: AuthMethod;
   };
   providers?: Partial<ProviderAvailability>;
+  approval?: {
+    status?: "pending";
+    message?: string;
+  };
   error?: {
     code?: string;
     message?: string;
@@ -82,6 +88,10 @@ function getFriendlyAuthError(payload: AuthResponse, fallback: string): string {
     case "AUTH_RATE_LIMITED":
     case "RATE_LIMITED":
       return "Слишком много попыток. Подождите немного и повторите вход.";
+    case "ACCOUNT_DISABLED":
+      return "Доступ к аккаунту отключён администратором.";
+    case "REGISTRATION_WORKSPACE_NOT_CONFIGURED":
+      return "Регистрация временно закрыта. Обратитесь к администратору DChat.";
     default:
       return fallback;
   }
@@ -182,6 +192,11 @@ export function DChatExperience({
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [pendingAccess, setPendingAccess] = useState<{
+    displayName?: string;
+    email?: string;
+    provider?: "github" | "google";
+  } | null>(null);
 
   const applyProviders = useCallback(
     (next: Partial<ProviderAvailability> | undefined) => {
@@ -194,9 +209,25 @@ export function DChatExperience({
   useEffect(() => {
     const currentUrl = new URL(window.location.href);
     const oauthError = currentUrl.searchParams.get("authError");
-    if (!oauthError) return;
-    queueMicrotask(() => setAuthError(getFriendlyOAuthError(oauthError)));
+    const access = currentUrl.searchParams.get("access");
+    const provider = currentUrl.searchParams.get("provider");
+    if (access === "pending" || oauthError === "ACCOUNT_PENDING_APPROVAL") {
+      queueMicrotask(() =>
+        setPendingAccess({
+          provider:
+            provider === "github" || provider === "google"
+              ? provider
+              : undefined,
+        }),
+      );
+    } else if (oauthError) {
+      queueMicrotask(() => setAuthError(getFriendlyOAuthError(oauthError)));
+    } else {
+      return;
+    }
     currentUrl.searchParams.delete("authError");
+    currentUrl.searchParams.delete("access");
+    currentUrl.searchParams.delete("provider");
     window.history.replaceState(
       window.history.state,
       "",
@@ -303,6 +334,24 @@ export function DChatExperience({
       });
       const payload = (await response.json().catch(() => ({}))) as AuthResponse;
 
+      if (
+        response.status === 202 ||
+        payload.approval?.status === "pending" ||
+        payload.viewer?.status === "invited"
+      ) {
+        setPendingAccess({
+          displayName:
+            payload.viewer?.displayName ?? (displayName.trim() || undefined),
+          email: payload.viewer?.email ?? (email.trim() || undefined),
+        });
+        setPassword("");
+        return;
+      }
+      if (payload.error?.code === "ACCOUNT_PENDING_APPROVAL") {
+        setPendingAccess({ email: email.trim() || undefined });
+        setPassword("");
+        return;
+      }
       if (!response.ok || !isViewer(payload.viewer)) {
         setAuthError(
           getFriendlyAuthError(
@@ -386,6 +435,7 @@ export function DChatExperience({
 
   const isChecking = auth.status === "checking";
   const isAuthenticatedWelcome = auth.status === "authenticated";
+  const isPendingAccess = Boolean(pendingAccess) && !isAuthenticatedWelcome;
 
   return (
     <main className="welcome-screen">
@@ -398,7 +448,7 @@ export function DChatExperience({
         <picture className="welcome-art-picture">
           <Image
             className="welcome-art-image"
-            src="/og-release-v2.png"
+            src="/welcome-dchat-v2.webp"
             alt=""
             fill
             priority
@@ -408,6 +458,11 @@ export function DChatExperience({
         </picture>
         <div className="welcome-art-vignette" aria-hidden="true" />
         <div className="welcome-portal-pulse" aria-hidden="true" />
+        <div className="welcome-character-motion" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, index) => (
+            <i key={index} />
+          ))}
+        </div>
         <div className="welcome-particles" aria-hidden="true">
           {Array.from({ length: 14 }, (_, index) => (
             <i key={index} />
@@ -432,6 +487,39 @@ export function DChatExperience({
           <div className="welcome-loading" role="status">
             <LoaderCircle size={22} className="welcome-spinner" />
             <span>Проверяем аккаунт…</span>
+          </div>
+        ) : isPendingAccess ? (
+          <div className="welcome-returning welcome-access-pending">
+            <span className="welcome-kicker">
+              <Clock3 size={15} />
+              Заявка отправлена
+            </span>
+            <h1>Ожидаем одобрения</h1>
+            <p>
+              Администратор проверит заявку и откроет доступ к клиентским
+              встречам. После одобрения войдите тем же способом.
+            </p>
+            {pendingAccess?.email && (
+              <span className="welcome-identity">
+                <Mail size={14} />
+                {pendingAccess.email}
+              </span>
+            )}
+            <button
+              type="button"
+              className="welcome-primary"
+              onClick={() => {
+                setPendingAccess(null);
+                setAuthError(null);
+                setAuthMode("login");
+              }}
+            >
+              Вернуться ко входу
+              <ArrowRight size={18} />
+            </button>
+            <small className="welcome-approval-caption">
+              Новые аккаунты не получают доступ автоматически.
+            </small>
           </div>
         ) : isAuthenticatedWelcome ? (
           <div className="welcome-returning">
@@ -461,8 +549,14 @@ export function DChatExperience({
                 <Sparkles size={15} />
                 Деловая коммуникация
               </span>
-              <h1>{authMode === "login" ? "Вход в DChat" : "Новый аккаунт"}</h1>
-              <p>Чаты, звонки и рабочие решения — в одном месте.</p>
+              <h1>
+                {authMode === "login" ? "Вход в DChat" : "Заявка на доступ"}
+              </h1>
+              <p>
+                {authMode === "login"
+                  ? "Чаты, встречи и звонки — в одном рабочем пространстве."
+                  : "Создайте клиентский аккаунт. Доступ откроет администратор."}
+              </p>
             </div>
 
             <div className="welcome-auth-card">
@@ -521,7 +615,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="google" />
                         <span>
                           <strong>Google</strong>
-                          <small>Продолжить с аккаунтом</small>
+                          <small>Войти или запросить доступ</small>
                         </span>
                       </a>
                     ) : (
@@ -546,7 +640,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="github" />
                         <span>
                           <strong>GitHub</strong>
-                          <small>Продолжить с аккаунтом</small>
+                          <small>Войти или запросить доступ</small>
                         </span>
                       </a>
                     ) : (
@@ -663,7 +757,7 @@ export function DChatExperience({
                     ) : (
                       <>
                         {authMode === "register"
-                          ? "Создать аккаунт"
+                          ? "Отправить заявку"
                           : "Продолжить в DChat"}
                         <ArrowRight size={18} />
                       </>
@@ -689,7 +783,7 @@ export function DChatExperience({
 
               <p className="welcome-security-note">
                 <ShieldCheck size={14} />
-                Один аккаунт для переписки, звонков и файлов.
+                Новые аккаунты активирует администратор DChat.
               </p>
             </div>
           </div>

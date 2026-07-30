@@ -30,6 +30,17 @@ export async function sha256Base64Url(value: string): Promise<string> {
   return encodeBase64Url(await sha256Bytes(value));
 }
 
+export async function timingSafeTextEqual(
+  left: string,
+  right: string,
+): Promise<boolean> {
+  const [leftDigest, rightDigest] = await Promise.all([
+    sha256Bytes(left),
+    sha256Bytes(right),
+  ]);
+  return timingSafeEqual(leftDigest, rightDigest);
+}
+
 export async function keyedFingerprint(value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",

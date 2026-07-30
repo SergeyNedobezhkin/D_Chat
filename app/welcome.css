@@ -116,16 +116,64 @@
 
 .welcome-portal-pulse {
   position: absolute;
-  width: 21%;
-  height: 48%;
-  top: 18%;
-  left: 32%;
+  width: 18%;
+  height: 52%;
+  top: 4%;
+  left: 41%;
   border-radius: 50%;
-  transform: rotate(-8deg);
-  background: rgba(142, 62, 255, 0.18);
-  filter: blur(27px);
+  background: rgba(111, 77, 255, 0.2);
+  filter: blur(24px);
   mix-blend-mode: screen;
   animation: welcome-portal 2.8s ease-in-out infinite alternate;
+}
+
+.welcome-character-motion {
+  position: absolute;
+  inset: 0;
+}
+
+.welcome-character-motion i {
+  --character-delay: 0s;
+  position: absolute;
+  width: 6.5%;
+  aspect-ratio: 1;
+  top: 54%;
+  border-radius: 50%;
+  border: 1px solid rgba(118, 214, 255, 0.12);
+  background: radial-gradient(
+    circle,
+    rgba(116, 125, 255, 0.13),
+    transparent 68%
+  );
+  filter: blur(0.2px);
+  opacity: 0.55;
+  animation: welcome-character-alive 2.8s var(--character-delay) ease-in-out
+    infinite alternate;
+}
+
+.welcome-character-motion i:nth-child(1) {
+  left: 29.4%;
+  --character-delay: -0.4s;
+}
+
+.welcome-character-motion i:nth-child(2) {
+  left: 38%;
+  --character-delay: -1.6s;
+}
+
+.welcome-character-motion i:nth-child(3) {
+  left: 47.4%;
+  --character-delay: -0.9s;
+}
+
+.welcome-character-motion i:nth-child(4) {
+  left: 56.1%;
+  --character-delay: -2.1s;
+}
+
+.welcome-character-motion i:nth-child(5) {
+  left: 65.3%;
+  --character-delay: -1.2s;
 }
 
 .welcome-particles {
@@ -720,6 +768,18 @@
   color: #4dd0ad;
 }
 
+.welcome-access-pending .welcome-kicker,
+.welcome-access-pending .welcome-identity svg {
+  color: #efc36f;
+}
+
+.welcome-approval-caption {
+  margin-top: 13px;
+  color: #73829b;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
 .welcome-loading {
   min-height: 230px;
   display: flex;
@@ -806,11 +866,22 @@
 @keyframes welcome-portal {
   from {
     opacity: 0.45;
-    transform: rotate(-8deg) scale(0.92);
+    transform: scale(0.92);
   }
   to {
     opacity: 0.95;
-    transform: rotate(-8deg) scale(1.12);
+    transform: scale(1.12);
+  }
+}
+
+@keyframes welcome-character-alive {
+  from {
+    opacity: 0.26;
+    transform: translateY(3px) scale(0.9);
+  }
+  to {
+    opacity: 0.7;
+    transform: translateY(-5px) scale(1.08);
   }
 }
 
@@ -953,6 +1024,7 @@
   .welcome-orbit,
   .welcome-art-halo,
   .welcome-portal-pulse,
+  .welcome-character-motion i,
   .welcome-particles i,
   .welcome-spinner {
     animation-duration: 1ms !important;

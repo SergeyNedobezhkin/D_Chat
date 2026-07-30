@@ -23,13 +23,18 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(experience, /\/api\/auth\/logout/);
   assert.match(experience, /\/api\/auth\/oauth\/github\/start/);
   assert.match(experience, /\/api\/auth\/oauth\/google\/start/);
-  assert.match(experience, /og-release-v2\.png/);
+  assert.match(experience, /welcome-dchat-v2\.webp/);
+  assert.match(experience, /Ожидаем одобрения/);
+  assert.match(experience, /После одобрения войдите тем же способом/);
+  assert.match(experience, /welcome-character-motion/);
   assert.match(experience, /welcome-feedback-slot/);
   assert.match(shell, /DChat/);
   assert.match(shell, /Проект Север/);
   assert.match(shell, /Команда продукта/);
-  assert.match(shell, /Клиентский чат/);
+  assert.match(shell, /Встреча с клиентом/);
+  assert.match(shell, /Клиентская встреча/);
   assert.match(shell, /Контекст разговора/);
+  assert.doesNotMatch(shell, /Все изменения синхронизированы/);
   assert.doesNotMatch(
     `${page}\n${experience}\n${shell}\n${layout}`,
     /codex-preview|Your site is taking shape/,

@@ -10,7 +10,7 @@ PERSISTENCE_ROOT="/data/wrangler"
 # schema-init predates Wrangler-managed migrations. The baseline only records a
 # migration when all of its durable schema is already present, so old volumes
 # receive just the missing migrations and fresh volumes still start at 0000.
-node "$WRANGLER" d1 execute DB \
+CI=1 node "$WRANGLER" d1 execute DB \
   --local \
   --config "$MIGRATION_CONFIG" \
   --persist-to "$PERSISTENCE_ROOT" \

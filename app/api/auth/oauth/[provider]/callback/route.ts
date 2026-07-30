@@ -43,6 +43,23 @@ export async function GET(
       code,
       requestId,
     );
+    if (result.viewer.status !== "active") {
+      const pendingLocation = new URL("/", getPublicOrigin(request));
+      pendingLocation.searchParams.set("access", "pending");
+      pendingLocation.searchParams.set("provider", provider);
+      return clearOAuthStateCookie(
+        new Response(null, {
+          status: 303,
+          headers: {
+            "cache-control": "no-store",
+            location: pendingLocation.toString(),
+            "referrer-policy": "no-referrer",
+          },
+        }),
+        request,
+        provider,
+      );
+    }
     const token = await createAppSession(request, result.viewer.id);
     return clearOAuthStateCookie(setSessionCookie(
       new Response(null, {

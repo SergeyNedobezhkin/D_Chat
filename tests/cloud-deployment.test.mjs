@@ -30,6 +30,13 @@ test("cloud profile exposes only the TLS ingress and fails closed on secrets", a
   assert.match(cloud, /DCHAT_TRUST_PROXY_HEADERS:\s*enabled/);
   assert.match(cloud, /DCHAT_TRUST_SITES_IDENTITY:\s*disabled/);
   assert.match(cloud, /DCHAT_DEMO_BOOTSTRAP:\s*disabled/);
+  assert.match(cloud, /DCHAT_REGISTRATION_TENANT_ID/);
+  assert.match(
+    cloudEnv,
+    /^DCHAT_REGISTRATION_TENANT_ID=tenant-dchat-primary$/m,
+  );
+  assert.match(cloudEnv, /^DCHAT_BOOTSTRAP_OWNER_EMAIL=/m);
+  assert.match(cloudEnv, /^DCHAT_BOOTSTRAP_OWNER_PASSWORD=$/m);
   assert.match(cloud, /cap_add:\s*[\s\S]*NET_BIND_SERVICE/);
   assert.match(caddyfile, /reverse_proxy @enterprise_api api:3001/);
   assert.match(caddyfile, /reverse_proxy web:3000/);

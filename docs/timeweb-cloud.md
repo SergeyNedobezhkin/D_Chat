@@ -49,11 +49,21 @@ DCHAT_SECURE_COOKIES=true
 DCHAT_TRUST_PROXY_HEADERS=enabled
 DCHAT_TRUST_SITES_IDENTITY=disabled
 DCHAT_DEMO_BOOTSTRAP=disabled
+DCHAT_REGISTRATION_TENANT_ID=tenant-dchat-primary
+DCHAT_BOOTSTRAP_TENANT_NAME=DChat
+DCHAT_BOOTSTRAP_OWNER_EMAIL=owner@chat.example.com
+DCHAT_BOOTSTRAP_OWNER_PASSWORD=<одноразовый стойкий пароль>
 ```
 
 `DCHAT_TRUST_PROXY_HEADERS=enabled` безопасен здесь, потому что приложение
 доступно снаружи только через Caddy, который формирует forwarding headers.
 Не публикуйте порт web напрямую на `0.0.0.0`.
+
+При первом запуске зарегистрируйте локальный аккаунт с bootstrap email и
+паролем из env. Он станет владельцем только если база ещё пуста. После входа
+удалите `DCHAT_BOOTSTRAP_OWNER_EMAIL` и `DCHAT_BOOTSTRAP_OWNER_PASSWORD` из
+переменных сервиса и перезапустите контейнеры. Все последующие локальные,
+Google- и GitHub-регистрации будут ожидать одобрения в админ-панели.
 
 ## 3. Google OAuth
 
@@ -97,6 +107,10 @@ DCHAT_GITHUB_CLIENT_SECRET=...
 
 GitHub-вход использует PKCE, принимает только подтверждённый email и не
 сохраняет provider access token.
+
+Первый вход нового клиента через Google, GitHub или локальную форму создаёт
+заявку со статусом «Ожидает одобрения». До активации в админ-панели
+пользователь не получает сессию и не видит чаты или клиентские встречи.
 
 ## 4. WebRTC и TURN
 

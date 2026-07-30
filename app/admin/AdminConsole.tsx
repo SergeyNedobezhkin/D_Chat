@@ -96,6 +96,7 @@ type AdminChat = {
   id: string;
   title: string;
   kind: "direct" | "group" | "channel" | "customer";
+  roomType: "chat" | "meeting";
   status: ChatStatus;
   securityLevel: "standard" | "confidential" | "restricted";
   memberCount: number;
@@ -223,7 +224,7 @@ const roleLabels: Record<UserRole, string> = {
 
 const userStatusLabels: Record<UserStatus, string> = {
   active: "Активен",
-  invited: "Приглашён",
+  invited: "Ожидает одобрения",
   disabled: "Отключён",
 };
 
@@ -244,7 +245,7 @@ const chatKindLabels: Record<AdminChat["kind"], string> = {
   direct: "Диалог",
   group: "Группа",
   channel: "Канал",
-  customer: "Клиентский",
+  customer: "Встреча с клиентом",
 };
 
 const securityLabels: Record<AdminChat["securityLevel"], string> = {
@@ -764,14 +765,26 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   }
 
   function askUserStatusChange(user: AdminUser) {
-    const nextStatus: UserStatus = user.status === "disabled" ? "active" : "disabled";
+    const approving = user.status === "invited";
+    const nextStatus: UserStatus =
+      user.status === "disabled" || approving ? "active" : "disabled";
     setConfirmRequest({
-      title: nextStatus === "disabled" ? "Отключить пользователя?" : "Вернуть доступ?",
+      title: approving
+        ? "Одобрить заявку?"
+        : nextStatus === "disabled"
+          ? "Отключить пользователя?"
+          : "Вернуть доступ?",
       description:
-        nextStatus === "disabled"
+        approving
+          ? `${user.displayName} получит доступ к разрешённым клиентским встречам. Решение будет записано в журнале аудита.`
+          : nextStatus === "disabled"
           ? `${user.displayName} потеряет доступ ко всем рабочим пространствам. Активные сессии будут отозваны.`
           : `${user.displayName} снова сможет авторизоваться и работать в доступных чатах.`,
-      confirmLabel: nextStatus === "disabled" ? "Отключить доступ" : "Активировать",
+      confirmLabel: approving
+        ? "Одобрить доступ"
+        : nextStatus === "disabled"
+          ? "Отключить доступ"
+          : "Активировать",
       tone: nextStatus === "disabled" ? "danger" : "default",
       action: () =>
         runMutation(
@@ -781,7 +794,11 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             method: "PATCH",
             body: JSON.stringify({ status: nextStatus }),
           },
-          nextStatus === "disabled" ? "Доступ отключён" : "Доступ восстановлен",
+          approving
+            ? "Заявка одобрена"
+            : nextStatus === "disabled"
+              ? "Доступ отключён"
+              : "Доступ восстановлен",
         ),
     });
   }
@@ -1624,24 +1641,29 @@ function UsersSection(props: {
               <button
                 type="button"
                 className={
-                  user.status === "disabled" ? styles.actionRestore : styles.actionDanger
+                  user.status === "disabled" || user.status === "invited"
+                    ? styles.actionRestore
+                    : styles.actionDanger
                 }
                 onClick={() => props.onStatusChange(user)}
                 disabled={
                   Boolean(props.busyKey) ||
-                  user.status === "invited" ||
                   (props.viewerRole !== "owner" &&
                     (user.role === "owner" || user.role === "admin"))
                 }
               >
                 {props.busyKey === `user-status-${user.id}` ? (
                   <LoaderCircle className={styles.spin} size={14} />
-                ) : user.status === "disabled" ? (
+                ) : user.status === "disabled" || user.status === "invited" ? (
                   <BadgeCheck size={14} />
                 ) : (
                   <Ban size={14} />
                 )}
-                {user.status === "disabled" ? "Активировать" : "Отключить"}
+                {user.status === "invited"
+                  ? "Одобрить"
+                  : user.status === "disabled"
+                    ? "Активировать"
+                    : "Отключить"}
               </button>
             </div>
           ))}
@@ -1670,9 +1692,9 @@ function ChatsSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Conversation governance"
+        eyebrow="Управление пространствами"
         title="Пространства общения"
-        description="Контролируйте жизненный цикл чатов, каналов и изолированных клиентских комнат."
+        description="Управляйте рабочими чатами, каналами и отдельными встречами с клиентами."
       />
       <FilterBar
         search={props.searchDraft}
@@ -1689,7 +1711,7 @@ function ChatsSection(props: {
             ["direct", "Диалоги"],
             ["group", "Группы"],
             ["channel", "Каналы"],
-            ["customer", "Клиентские"],
+            ["customer", "Клиентские встречи"],
           ]}
         />
         <FilterSelect
@@ -1723,7 +1745,11 @@ function ChatsSection(props: {
                 </span>
                 <div>
                   <strong>{chat.title}</strong>
-                  <small>{chatKindLabels[chat.kind]}</small>
+                  <small>
+                    {chat.roomType === "meeting"
+                      ? "Встреча с клиентом"
+                      : chatKindLabels[chat.kind]}
+                  </small>
                 </div>
                 <StatusPill
                   label={chatStatusLabels[chat.status]}

@@ -70,6 +70,7 @@ export type PublicMessage = {
 export type PublicConversation = {
   id: string;
   kind: "direct" | "group" | "channel" | "customer";
+  roomType: "chat" | "meeting";
   title: string;
   avatarUrl: string | null;
   status: "active" | "archived" | "locked";
@@ -194,6 +195,7 @@ export async function loadWorkspace(viewer: User): Promise<{
     return {
       id: conversation.id,
       kind: conversation.kind,
+      roomType: conversation.roomType,
       title: conversation.title,
       avatarUrl: conversation.avatarUrl,
       status: conversation.status,

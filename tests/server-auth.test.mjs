@@ -107,3 +107,58 @@ test("logout revokes server state and clears the browser cookie", async () => {
   assert.match(logoutRoute, /revokeAppSession\(request\)/);
   assert.match(logoutRoute, /clearSessionCookie/);
 });
+
+test("self-registration and first OAuth login require administrator approval", async () => {
+  const [registration, localAuth, registerRoute, oauth, callbackRoute, admin] =
+    await Promise.all([
+      source("lib/server/registration.ts"),
+      source("lib/server/local-auth.ts"),
+      source("app/api/auth/register/route.ts"),
+      source("lib/server/oauth.ts"),
+      source("app/api/auth/oauth/[provider]/callback/route.ts"),
+      source("lib/server/admin.ts"),
+    ]);
+
+  assert.match(registration, /DCHAT_REGISTRATION_TENANT_ID/);
+  assert.match(registration, /owner\.role IN \('owner','admin'\)/);
+  assert.match(registration, /owner\.account_type = 'internal'/);
+  assert.match(registration, /owner\.status = 'active'/);
+  assert.match(registration, /DCHAT_BOOTSTRAP_OWNER_EMAIL/);
+  assert.match(registration, /DCHAT_BOOTSTRAP_OWNER_PASSWORD/);
+  assert.match(registration, /SELECT COUNT\(\*\) AS value FROM tenants/);
+  assert.match(registration, /timingSafeTextEqual/);
+  assert.match(localAuth, /resolveRegistrationTenant\(\)/);
+  assert.match(localAuth, /resolveOwnerBootstrap\(email, password\)/);
+  assert.match(localAuth, /\("guest" as const\)/);
+  assert.match(localAuth, /\("customer" as const\)/);
+  assert.match(localAuth, /\("invited" as const\)/);
+  assert.match(localAuth, /lastLoginAt:\s*ownerBootstrap \? now : null/);
+  assert.match(localAuth, /auth\.local\.access_requested/);
+  assert.match(localAuth, /ACCOUNT_PENDING_APPROVAL/);
+  assert.match(localAuth, /auth\.local\.owner_bootstrap/);
+  assert.match(localAuth, /db\.insert\(tenants\)/);
+
+  const pendingPosition = registerRoute.indexOf(
+    'result.viewer.status !== "active"',
+  );
+  const sessionPosition = registerRoute.indexOf(
+    "const token = await createAppSession",
+  );
+  assert.ok(pendingPosition > 0 && sessionPosition > pendingPosition);
+  assert.match(registerRoute, /status:\s*"pending"/);
+  assert.match(registerRoute, /status:\s*result\.deduplicated \? 200 : 202/);
+
+  assert.match(oauth, /resolveRegistrationTenant\(\)/);
+  assert.match(oauth, /status:\s*"invited"/);
+  assert.match(oauth, /auth\.oauth\.\$\{provider\}\.access_requested/);
+  assert.match(oauth, /ACCOUNT_PENDING_APPROVAL/);
+  assert.match(callbackRoute, /result\.viewer\.status !== "active"/);
+  assert.match(
+    callbackRoute,
+    /pendingLocation\.searchParams\.set\("access", "pending"\)/,
+  );
+
+  assert.match(admin, /const USER_STATUSES = \["active", "disabled"\]/);
+  assert.match(admin, /admin\.user\.update/);
+  assert.match(admin, /authSessions/);
+});
