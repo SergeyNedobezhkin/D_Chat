@@ -119,6 +119,7 @@ test("D1 baseline upgrades fresh, pre-product and schema-init databases idempote
     fresh.exec(baseline);
     assert.deepEqual(appliedNames(fresh), []);
     applyPending(fresh, migrations);
+    applyRuntimeConversationCompatibility(fresh);
     assert.deepEqual(appliedNames(fresh), migrationNames);
     assertSchemaCurrent(fresh);
   } finally {
@@ -135,6 +136,7 @@ test("D1 baseline upgrades fresh, pre-product and schema-init databases idempote
     legacy.exec(baseline);
     assert.deepEqual(appliedNames(legacy), migrationNames.slice(0, 4));
     applyPending(legacy, migrations);
+    applyRuntimeConversationCompatibility(legacy);
     assert.deepEqual(appliedNames(legacy), migrationNames);
     assertSchemaCurrent(legacy);
     assertMessagingDataPreserved(legacy);
@@ -145,9 +147,14 @@ test("D1 baseline upgrades fresh, pre-product and schema-init databases idempote
   const schemaInitEquivalent = new DatabaseSync(":memory:");
   try {
     schemaInitEquivalent.exec("PRAGMA foreign_keys = ON");
-    for (const name of migrationNames) {
+    for (const name of migrationNames.slice(0, -1)) {
       executeMigration(schemaInitEquivalent, migrations.get(name));
     }
+    applyRuntimeConversationCompatibility(schemaInitEquivalent);
+    executeMigration(
+      schemaInitEquivalent,
+      migrations.get("0008_dapper_sunset_bain.sql"),
+    );
     schemaInitEquivalent.exec(baseline);
     schemaInitEquivalent.exec(baseline);
     assert.deepEqual(appliedNames(schemaInitEquivalent), migrationNames);
@@ -233,6 +240,20 @@ function applyPending(database, migrations) {
       .prepare("INSERT INTO d1_migrations (name) VALUES (?)")
       .run(name);
   }
+}
+
+function applyRuntimeConversationCompatibility(database) {
+  const columns = database
+    .prepare("PRAGMA table_info(conversations)")
+    .all()
+    .map((row) => row.name);
+  if (columns.includes("room_type")) return;
+  database.exec(
+    "ALTER TABLE conversations ADD COLUMN room_type TEXT NOT NULL DEFAULT 'chat' CHECK (room_type IN ('chat','meeting'))",
+  );
+  database.exec(
+    "UPDATE conversations SET room_type = 'meeting' WHERE kind = 'customer'",
+  );
 }
 
 function executeMigration(database, sql) {

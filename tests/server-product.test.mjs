@@ -295,12 +295,13 @@ test("working chats and customer meetings are persisted and governed separately"
   assert.match(chat, /roomType:\s*conversation\.roomType/);
   assert.match(admin, /c\.room_type AS roomType/);
   assert.match(demo, /roomType:\s*"meeting"/);
-  assert.match(migration, /ADD COLUMN `room_type`/);
-  assert.match(
-    migration,
-    /SET `room_type` = 'meeting'[\s\S]+WHERE `kind` = 'customer'/,
-  );
+  assert.match(migration, /initializeSchema\(\)/);
+  assert.doesNotMatch(migration, /ADD COLUMN `room_type`/);
   assert.doesNotMatch(migration, /DROP TABLE `conversations`/);
   assert.match(schemaInit, /PRAGMA table_info\(conversations\)/);
   assert.match(schemaInit, /ADD COLUMN room_type/);
+  assert.match(
+    schemaInit,
+    /UPDATE conversations SET room_type = 'meeting' WHERE kind = 'customer'/,
+  );
 });
