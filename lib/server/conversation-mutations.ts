@@ -9,7 +9,7 @@ import {
   users,
   type User,
 } from "@/db/schema";
-import { validateResourceId } from "./access";
+import { requireConversationAccess, validateResourceId } from "./access";
 import { requireTenantRole } from "./auth";
 import type { PublicConversation, PublicUser } from "./chat";
 import { isFeatureEnabled } from "./feature-access";
@@ -301,6 +301,173 @@ export async function createConversation(
   return {
     conversation: await loadConversation(viewer, conversationId),
     outboxEventId,
+    deduplicated: false,
+  };
+}
+
+export async function addConversationMember(
+  viewer: User,
+  conversationId: string,
+  input: Record<string, unknown>,
+  requestId: string,
+): Promise<{
+  conversation: PublicConversation;
+  member: PublicUser & {
+    conversationRole: "member" | "guest";
+    canPost: boolean;
+  };
+  deduplicated: boolean;
+}> {
+  if (viewer.accountType !== "internal") {
+    throw new ApiError(
+      403,
+      "CONTOUR_FORBIDDEN",
+      "Customer accounts cannot manage conversation membership.",
+    );
+  }
+
+  const access = await requireConversationAccess(viewer, conversationId, "read");
+  const canManageMembers =
+    hasRole(viewer, ["owner", "admin", "manager"]) ||
+    access.membership.role === "owner" ||
+    access.membership.role === "admin";
+  if (!canManageMembers) {
+    throw new ApiError(
+      403,
+      "MEMBERSHIP_FORBIDDEN",
+      "You cannot add participants to this conversation.",
+    );
+  }
+  if (access.conversation.kind === "direct") {
+    throw new ApiError(
+      409,
+      "DIRECT_MEMBERSHIP_FIXED",
+      "Direct conversations cannot accept additional participants.",
+    );
+  }
+  if (access.conversation.status !== "active") {
+    throw new ApiError(
+      409,
+      "CONVERSATION_READ_ONLY",
+      "This conversation is currently read-only.",
+    );
+  }
+
+  const userId = validateResourceId(
+    requiredString(input.userId, "userId", { min: 1, max: 100 }),
+    "userId",
+  );
+  if (userId === viewer.id) {
+    throw new ApiError(
+      409,
+      "MEMBER_ALREADY_EXISTS",
+      "The current user already belongs to this conversation.",
+    );
+  }
+
+  const db = getDb();
+  const [target] = await db
+    .select()
+    .from(users)
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.tenantId, viewer.tenantId),
+        eq(users.status, "active"),
+      ),
+    )
+    .limit(1);
+  if (!target) {
+    throw new ApiError(
+      404,
+      "USER_NOT_FOUND",
+      "The requested active user is unavailable in this workspace.",
+    );
+  }
+  if (
+    access.conversation.kind !== "customer" &&
+    target.accountType === "customer"
+  ) {
+    throw new ApiError(
+      400,
+      "CONTOUR_FORBIDDEN",
+      "Customer users can only join client meetings.",
+    );
+  }
+
+  const conversationRole =
+    target.accountType === "customer" ? ("guest" as const) : ("member" as const);
+  const canPost = access.conversation.kind !== "channel";
+  const existing = await db
+    .select({ userId: members.userId })
+    .from(members)
+    .where(
+      and(
+        eq(members.tenantId, viewer.tenantId),
+        eq(members.conversationId, conversationId),
+        eq(members.userId, target.id),
+      ),
+    )
+    .limit(1);
+  if (existing.length > 0) {
+    return {
+      conversation: await loadConversation(viewer, conversationId),
+      member: {
+        ...toPublicUser(target),
+        conversationRole,
+        canPost,
+      },
+      deduplicated: true,
+    };
+  }
+
+  const now = new Date().toISOString();
+  try {
+    await db.batch([
+      db.insert(members).values({
+        tenantId: viewer.tenantId,
+        conversationId,
+        userId: target.id,
+        role: conversationRole,
+        canPost,
+        joinedAt: now,
+      }),
+      db
+        .update(conversations)
+        .set({ updatedAt: now })
+        .where(
+          and(
+            eq(conversations.id, conversationId),
+            eq(conversations.tenantId, viewer.tenantId),
+          ),
+        ),
+      db.insert(auditLog).values({
+        id: `audit_${crypto.randomUUID()}`,
+        tenantId: viewer.tenantId,
+        actorId: viewer.id,
+        action: "conversation.member.add",
+        entityType: "conversation_member",
+        entityId: `${conversationId}:${target.id}`,
+        conversationId,
+        metadataJson: JSON.stringify({
+          requestId,
+          userId: target.id,
+          conversationRole,
+        }),
+        occurredAt: now,
+      }),
+    ]);
+  } catch (error) {
+    if (!isUniqueConstraintError(error)) throw error;
+  }
+
+  return {
+    conversation: await loadConversation(viewer, conversationId),
+    member: {
+      ...toPublicUser(target),
+      conversationRole,
+      canPost,
+    },
     deduplicated: false,
   };
 }

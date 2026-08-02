@@ -5,6 +5,55 @@ import test from "node:test";
 const root = new URL("../", import.meta.url);
 const source = (path) => readFile(new URL(path, root), "utf8");
 
+test("active conversations refresh new messages without a page reload", async () => {
+  const shell = await source("app/DChatShell.tsx");
+
+  assert.match(shell, /refreshLatestMessages/);
+  assert.match(shell, /setInterval\(refreshLatestMessages, 1_500\)/);
+  assert.match(shell, /visibilitychange/);
+  assert.match(shell, /navigator\.onLine/);
+  assert.match(
+    shell,
+    /loadConversationMessagePage\(selected\.id, null, false, true\)/,
+  );
+});
+
+test("an owner can create an empty chat and add participants later", async () => {
+  const [shell, mutations, route] = await Promise.all([
+    source("app/DChatShell.tsx"),
+    source("lib/server/conversation-mutations.ts"),
+    source("app/api/conversations/[conversationId]/members/route.ts"),
+  ]);
+
+  assert.match(shell, /Участников можно выбрать сейчас или добавить после создания/);
+  assert.match(shell, /memberTargetConversationId/);
+  assert.match(shell, /\/members`/);
+  assert.match(shell, /Добавить участников/);
+  assert.doesNotMatch(
+    shell,
+    /Добавьте существующего клиента или email гостя для встречи/,
+  );
+  assert.match(mutations, /export async function addConversationMember/);
+  assert.match(mutations, /requireConversationAccess\(viewer, conversationId, "read"\)/);
+  assert.match(mutations, /DIRECT_MEMBERSHIP_FIXED/);
+  assert.match(mutations, /conversation\.member\.add/);
+  assert.match(route, /requireSameOriginMutation\(request\)/);
+  assert.match(route, /requireViewer\(request\)/);
+});
+
+test("the authenticated administrator role reaches the admin navigation immediately", async () => {
+  const [experience, shell] = await Promise.all([
+    source("app/DChatExperience.tsx"),
+    source("app/DChatShell.tsx"),
+  ]);
+
+  assert.match(experience, /role: payload\.viewer\.role/);
+  assert.match(experience, /role: auth\.viewer\.role/);
+  assert.match(shell, /\["owner", "admin", "super_admin"\]/);
+  assert.match(shell, /viewerIsAdmin &&/);
+  assert.match(shell, /href="\/admin"/);
+});
+
 test("directory search and chat membership remain tenant scoped", async () => {
   const [directory, conversations, route] = await Promise.all([
     source("lib/server/directory.ts"),

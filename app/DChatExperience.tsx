@@ -21,6 +21,7 @@ type ViewerIdentity = {
   id?: string;
   displayName: string;
   email: string;
+  role?: string;
 };
 
 type AuthMethod = "sites" | "session";
@@ -44,6 +45,7 @@ type AuthResponse = {
     id?: string;
     displayName?: string;
     email?: string;
+    role?: string;
     status?: "active" | "invited" | "disabled";
   };
   auth?: {
@@ -263,6 +265,7 @@ export function DChatExperience({
               id: payload.viewer.id,
               displayName: payload.viewer.displayName,
               email: payload.viewer.email,
+              role: payload.viewer.role,
             },
             method: payload.auth?.method === "sites" ? "sites" : "session",
           });
@@ -371,6 +374,7 @@ export function DChatExperience({
           id: payload.viewer.id,
           displayName: payload.viewer.displayName,
           email: payload.viewer.email,
+          role: payload.viewer.role,
         },
         method: payload.auth?.method === "sites" ? "sites" : "session",
       });
@@ -419,6 +423,7 @@ export function DChatExperience({
           currentUser={{
             name: auth.viewer.displayName,
             email: auth.viewer.email,
+            role: auth.viewer.role,
           }}
           authMethod={auth.method}
           onRequestSignOut={() => void signOut()}

@@ -852,7 +852,7 @@ export function DChatShell({
   authMethod = "sites",
   onRequestSignOut,
 }: {
-  currentUser: { name: string; email: string };
+  currentUser: { name: string; email: string; role?: string };
   authMethod?: "sites" | "session";
   onRequestSignOut?: () => void;
 }) {
@@ -884,6 +884,9 @@ export function DChatShell({
   const [messageSearchOpen, setMessageSearchOpen] = useState(false);
   const [messageQuery, setMessageQuery] = useState("");
   const [newChatOpen, setNewChatOpen] = useState(false);
+  const [memberTargetConversationId, setMemberTargetConversationId] = useState<
+    string | null
+  >(null);
   const [newChatTitle, setNewChatTitle] = useState("");
   const [newChatContour, setNewChatContour] = useState<Contour>("internal");
   const [creatingChat, setCreatingChat] = useState(false);
@@ -957,7 +960,9 @@ export function DChatShell({
   const [mediaUploading, setMediaUploading] = useState(false);
   const [mediaError, setMediaError] = useState("");
   const [apiViewerId, setApiViewerId] = useState<string | null>(null);
-  const [viewerIsAdmin, setViewerIsAdmin] = useState(false);
+  const [viewerIsAdmin, setViewerIsAdmin] = useState(() =>
+    ["owner", "admin", "super_admin"].includes(currentUser.role ?? ""),
+  );
   const [loadedMessageChatIds, setLoadedMessageChatIds] = useState<string[]>([]);
   const [messageCursorsByChat, setMessageCursorsByChat] = useState<
     Record<string, string | null | undefined>
@@ -1284,6 +1289,12 @@ export function DChatShell({
     if (!newChatOpen) return;
     const normalizedQuery = newChatUserQuery.trim();
     if (normalizedQuery.length < 2) return;
+    const unavailableUserIds = new Set([
+      ...selectedNewChatUsers.map((user) => user.id),
+      ...(memberTargetConversationId === selected.id
+        ? (selected.members ?? []).map((member) => member.id)
+        : []),
+    ]);
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
@@ -1316,10 +1327,12 @@ export function DChatShell({
           ];
           const needle = normalizedQuery.toLocaleLowerCase("ru");
           setUserSearchResults(
-            demoDirectory.filter((user) =>
-              `${user.displayName} ${user.email ?? ""}`
-                .toLocaleLowerCase("ru")
-                .includes(needle),
+            demoDirectory.filter(
+              (user) =>
+                !unavailableUserIds.has(user.id) &&
+                `${user.displayName} ${user.email ?? ""}`
+                  .toLocaleLowerCase("ru")
+                  .includes(needle),
             ),
           );
           return;
@@ -1343,7 +1356,7 @@ export function DChatShell({
               user.id &&
               user.displayName &&
               user.id !== apiViewerId &&
-              !selectedNewChatUsers.some((selectedUser) => selectedUser.id === user.id),
+              !unavailableUserIds.has(user.id),
           ),
         );
       } catch (error) {
@@ -1364,8 +1377,11 @@ export function DChatShell({
   }, [
     apiViewerId,
     dataMode,
+    memberTargetConversationId,
     newChatOpen,
     newChatUserQuery,
+    selected.id,
+    selected.members,
     selectedNewChatUsers,
   ]);
 
@@ -1664,6 +1680,7 @@ export function DChatShell({
       }
       if (event.key === "Escape") {
         setNewChatOpen(false);
+        setMemberTargetConversationId(null);
         setCreatedInvitations([]);
         endCallRef.current();
         setForwardingMessage(null);
@@ -3264,13 +3281,16 @@ export function DChatShell({
       conversationId: string,
       cursor: string | null = null,
       prepend = false,
+      silent = false,
     ) => {
       if (!apiViewerId) return;
-      setLoadingMessageChatIds((current) =>
-        current.includes(conversationId)
-          ? current
-          : [...current, conversationId],
-      );
+      if (!silent) {
+        setLoadingMessageChatIds((current) =>
+          current.includes(conversationId)
+            ? current
+            : [...current, conversationId],
+        );
+      }
       try {
         const cursorQuery = cursor
           ? `&cursor=${encodeURIComponent(cursor)}`
@@ -3296,27 +3316,35 @@ export function DChatShell({
         );
         setMessagesByChat((current) => {
           const existing = current[conversationId] ?? [];
-          const combined = prepend ? [...page, ...existing] : page;
+          const combined = prepend
+            ? [...page, ...existing]
+            : silent
+              ? [...existing, ...page]
+              : page;
           const deduplicated = Array.from(
             new Map(combined.map((message) => [message.id, message])).values(),
           );
           return { ...current, [conversationId]: deduplicated };
         });
-        setMessageCursorsByChat((current) => ({
-          ...current,
-          [conversationId]: payload.cursor,
-        }));
+        if (!silent) {
+          setMessageCursorsByChat((current) => ({
+            ...current,
+            [conversationId]: payload.cursor,
+          }));
+        }
         setLoadedMessageChatIds((current) =>
           current.includes(conversationId)
             ? current
             : [...current, conversationId],
         );
       } catch {
-        setToast("Не удалось загрузить историю переписки");
+        if (!silent) setToast("Не удалось загрузить историю переписки");
       } finally {
-        setLoadingMessageChatIds((current) =>
-          current.filter((id) => id !== conversationId),
-        );
+        if (!silent) {
+          setLoadingMessageChatIds((current) =>
+            current.filter((id) => id !== conversationId),
+          );
+        }
       }
     },
     [apiViewerId],
@@ -3341,6 +3369,59 @@ export function DChatShell({
     loadedMessageChatIds,
     loadConversationMessagePage,
     loadingMessageChatIds,
+    selected.id,
+    selected.source,
+  ]);
+
+  useEffect(() => {
+    if (
+      dataMode !== "api" ||
+      !apiViewerId ||
+      selected.source !== "api" ||
+      selected.id === emptyWorkspaceConversation.id
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let busy = false;
+    const refreshLatestMessages = async () => {
+      if (
+        cancelled ||
+        busy ||
+        document.visibilityState === "hidden" ||
+        !navigator.onLine
+      ) {
+        return;
+      }
+      busy = true;
+      try {
+        await loadConversationMessagePage(selected.id, null, false, true);
+      } finally {
+        busy = false;
+      }
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshLatestMessages();
+      }
+    };
+
+    const timer = window.setInterval(refreshLatestMessages, 1_500);
+    window.addEventListener("focus", refreshWhenVisible);
+    window.addEventListener("online", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshWhenVisible);
+      window.removeEventListener("online", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [
+    apiViewerId,
+    dataMode,
+    loadConversationMessagePage,
     selected.id,
     selected.source,
   ]);
@@ -3453,6 +3534,40 @@ export function DChatShell({
       });
   };
 
+  const resetConversationDialog = () => {
+    setNewChatTitle("");
+    setNewChatUserQuery("");
+    setUserSearchResults([]);
+    setSelectedNewChatUsers([]);
+    setInviteEmail("");
+    setInviteEmails([]);
+    setNewChatSearchError(null);
+  };
+
+  const closeConversationDialog = () => {
+    setNewChatOpen(false);
+    setMemberTargetConversationId(null);
+    resetConversationDialog();
+  };
+
+  const openNewConversationDialog = () => {
+    resetConversationDialog();
+    setMemberTargetConversationId(null);
+    setNewChatContour("internal");
+    setNewChatOpen(true);
+  };
+
+  const openMemberDialog = () => {
+    if (selected.kind === "direct") {
+      showToast("Личный диалог нельзя превратить в группу — создайте рабочий чат");
+      return;
+    }
+    resetConversationDialog();
+    setMemberTargetConversationId(selected.id);
+    setNewChatContour(selected.contour);
+    setNewChatOpen(true);
+  };
+
   const createConversation = async (event: FormEvent) => {
     event.preventDefault();
     if (
@@ -3462,6 +3577,148 @@ export function DChatShell({
       setNewChatSearchError(
         "Клиентские встречи отключены администратором пространства.",
       );
+      return;
+    }
+    if (memberTargetConversationId) {
+      if (
+        creatingChat ||
+        (selectedNewChatUsers.length === 0 && inviteEmails.length === 0)
+      ) {
+        return;
+      }
+      setCreatingChat(true);
+      try {
+        if (dataMode === "api") {
+          let latestConversation: ApiConversation | null = null;
+          let failedMembers = 0;
+          for (const user of selectedNewChatUsers) {
+            try {
+              const response = await fetch(
+                `/api/conversations/${encodeURIComponent(
+                  memberTargetConversationId,
+                )}/members`,
+                {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: {
+                    accept: "application/json",
+                    "content-type": "application/json",
+                  },
+                  body: JSON.stringify({ userId: user.id }),
+                },
+              );
+              if (!response.ok) {
+                throw new Error(`Members API returned ${response.status}`);
+              }
+              const payload = (await response.json()) as {
+                conversation: ApiConversation;
+              };
+              latestConversation = payload.conversation;
+            } catch {
+              failedMembers += 1;
+            }
+          }
+
+          if (latestConversation) {
+            const refreshed = mapApiConversation(
+              latestConversation,
+              apiViewerId ?? "",
+            );
+            setConversationItems((current) =>
+              current.map((conversation) =>
+                conversation.id === refreshed.id ? refreshed : conversation,
+              ),
+            );
+          }
+
+          const inviteResults = await Promise.allSettled(
+            inviteEmails.map(async (email) => {
+              const response = await fetch("/api/invitations", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({
+                  email,
+                  conversationId: memberTargetConversationId,
+                  memberRole:
+                    newChatContour === "external" ? "guest" : "member",
+                  accountType:
+                    newChatContour === "external" ? "customer" : "internal",
+                  expiresInHours: 72,
+                  clientNonce: crypto.randomUUID(),
+                }),
+              });
+              if (!response.ok) {
+                throw new Error(`Invitation API returned ${response.status}`);
+              }
+              const payload = (await response.json()) as {
+                invitation?: { inviteUrl?: string };
+                inviteUrl?: string;
+              };
+              const inviteUrl =
+                payload.inviteUrl ?? payload.invitation?.inviteUrl;
+              if (!inviteUrl) throw new Error("Invitation URL is missing");
+              return { email, inviteUrl } satisfies CreatedInvitation;
+            }),
+          );
+          const invitationLinks = inviteResults.flatMap((result) =>
+            result.status === "fulfilled" ? [result.value] : [],
+          );
+          const failedInvitations = inviteResults.filter(
+            (result) => result.status === "rejected",
+          ).length;
+          const addedCount = selectedNewChatUsers.length - failedMembers;
+          if (addedCount === 0 && invitationLinks.length === 0) {
+            throw new Error("No participant access was added");
+          }
+          setCreatedInvitations(invitationLinks);
+          showToast(
+            failedMembers + failedInvitations > 0
+              ? "Часть участников не добавлена — проверьте права и повторите"
+              : invitationLinks.length > 0
+                ? "Участники добавлены, ссылки приглашений готовы"
+                : "Участники добавлены в чат",
+          );
+        } else {
+          setConversationItems((current) =>
+            current.map((conversation) =>
+              conversation.id === memberTargetConversationId
+                ? {
+                    ...conversation,
+                    members: [
+                      ...(conversation.members ?? []),
+                      ...selectedNewChatUsers.map((user) => ({
+                        ...user,
+                        conversationRole:
+                          newChatContour === "external"
+                            ? ("guest" as const)
+                            : ("member" as const),
+                        canPost: true,
+                      })),
+                    ],
+                  }
+                : conversation,
+            ),
+          );
+          setCreatedInvitations(
+            inviteEmails.map((email) => ({
+              email,
+              inviteUrl: `${window.location.origin}/invite#demo=${encodeURIComponent(
+                email,
+              )}`,
+            })),
+          );
+          showToast("Участники добавлены в демо-чат");
+        }
+        closeConversationDialog();
+      } catch {
+        showToast("Не удалось добавить участников");
+      } finally {
+        setCreatingChat(false);
+      }
       return;
     }
     const fallbackTitle =
@@ -3489,23 +3746,8 @@ export function DChatShell({
           );
           return;
         }
-        if (
-          newChatContour === "external" &&
-          selectedCustomers.length === 0 &&
-          inviteEmails.length === 0
-        ) {
-          setNewChatSearchError(
-            "Добавьте существующего клиента или email гостя для встречи.",
-          );
-          return;
-        }
-
         let conversation: Conversation | null = null;
-        const canCreateConversation =
-          newChatContour === "external"
-            ? selectedCustomers.length > 0 || inviteEmails.length > 0
-            : selectedNewChatUsers.length > 0;
-        if (canCreateConversation) {
+        {
           const kind =
             newChatContour === "external"
               ? "customer"
@@ -3604,9 +3846,6 @@ export function DChatShell({
         const failedInvitations = inviteResults.filter(
             (result) => result.status === "rejected",
         ).length;
-        if (!conversation && invitationLinks.length === 0) {
-          throw new Error("No conversation or invitation was created");
-        }
         setCreatedInvitations(invitationLinks);
         showToast(
           failedInvitations > 0
@@ -3618,17 +3857,6 @@ export function DChatShell({
               : "Чат создан и записан в аудит",
         );
       } else {
-        if (selectedNewChatUsers.length === 0) {
-          setCreatedInvitations(
-            inviteEmails.map((email) => ({
-              email,
-              inviteUrl: `${window.location.origin}/invite#demo=${encodeURIComponent(
-                email,
-              )}`,
-            })),
-          );
-          showToast("Демо-ссылки подготовлены для показа workflow");
-        } else {
         const conversationId = `demo-${crypto.randomUUID()}`;
         const conversation: Conversation = {
           id: conversationId,
@@ -3683,17 +3911,9 @@ export function DChatShell({
             ? "Демо-чат создан, ссылки приглашений подготовлены"
             : "Демо-чат создан",
         );
-        }
       }
 
-      setNewChatOpen(false);
-      setNewChatTitle("");
-      setNewChatUserQuery("");
-      setUserSearchResults([]);
-      setSelectedNewChatUsers([]);
-      setInviteEmail("");
-      setInviteEmails([]);
-      setNewChatSearchError(null);
+      closeConversationDialog();
     } catch {
       showToast("Не удалось создать чат");
     } finally {
@@ -3912,7 +4132,7 @@ export function DChatShell({
             </div>
             <IconButton
               label="Новый чат"
-              onClick={() => setNewChatOpen(true)}
+              onClick={openNewConversationDialog}
             >
               <CirclePlus size={19} />
             </IconButton>
@@ -4350,7 +4570,7 @@ export function DChatShell({
                 <button
                   type="button"
                   className="primary-action"
-                  onClick={() => setNewChatOpen(true)}
+                  onClick={openNewConversationDialog}
                 >
                   <CirclePlus size={18} />
                   Создать чат
@@ -5282,9 +5502,7 @@ export function DChatShell({
               <button
                 type="button"
                 aria-label="Добавить участника"
-                onClick={() =>
-                  showToast("Новый доступ потребует подтверждения владельца")
-                }
+                onClick={openMemberDialog}
               >
                 <CirclePlus size={16} />
               </button>
@@ -5414,7 +5632,7 @@ export function DChatShell({
             type="button"
             className="modal-scrim"
             aria-label="Закрыть создание чата"
-            onClick={() => setNewChatOpen(false)}
+            onClick={closeConversationDialog}
           />
           <section
             ref={newChatDialogRef}
@@ -5426,62 +5644,72 @@ export function DChatShell({
           >
             <header>
               <span>
-                <small>Новое пространство</small>
+                <small>
+                  {memberTargetConversationId
+                    ? "Управление доступом"
+                    : "Новое пространство"}
+                </small>
                 <strong id="new-chat-title">
-                  {newChatContour === "external"
-                    ? "Встреча с клиентом"
-                    : "Новый чат"}
+                  {memberTargetConversationId
+                    ? "Добавить участников"
+                    : newChatContour === "external"
+                      ? "Встреча с клиентом"
+                      : "Новый чат"}
                 </strong>
               </span>
               <IconButton
                 label="Закрыть"
-                onClick={() => setNewChatOpen(false)}
+                onClick={closeConversationDialog}
               >
                 <X size={18} />
               </IconButton>
             </header>
             <form onSubmit={createConversation}>
-              <label>
-                Название
-                <input
-                  autoFocus
-                  value={newChatTitle}
-                  onChange={(event) =>
-                    setNewChatTitle(event.target.value.slice(0, 120))
-                  }
-                  placeholder="Например, Запуск мобильного приложения"
-                />
-                <small>
-                  Для одного сотрудника создадим личный диалог и используем его
-                  имя, если название пустое.
-                </small>
-              </label>
-              <fieldset>
-                <legend>Тип пространства</legend>
-                <button
-                  type="button"
-                  className={newChatContour === "internal" ? "selected" : ""}
-                  onClick={() => setNewChatContour("internal")}
-                >
-                  <MessageCircleMore size={20} />
-                  <span>
-                    <strong>Рабочий чат</strong>
-                    <small>Личные диалоги, группы и каналы команды</small>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={newChatContour === "external" ? "selected" : ""}
-                  disabled={featureFlags.external_guests === false}
-                  onClick={() => setNewChatContour("external")}
-                >
-                  <CalendarClock size={20} />
-                  <span>
-                    <strong>Клиентская встреча</strong>
-                    <small>Отдельная комната, гости, решения и файлы</small>
-                  </span>
-                </button>
-              </fieldset>
+              {!memberTargetConversationId && (
+                <>
+                  <label>
+                    Название
+                    <input
+                      autoFocus
+                      value={newChatTitle}
+                      onChange={(event) =>
+                        setNewChatTitle(event.target.value.slice(0, 120))
+                      }
+                      placeholder="Например, Запуск мобильного приложения"
+                    />
+                    <small>
+                      Участников можно выбрать сейчас или добавить после создания.
+                      Для личного диалога достаточно выбрать одного сотрудника.
+                    </small>
+                  </label>
+                  <fieldset>
+                    <legend>Тип пространства</legend>
+                    <button
+                      type="button"
+                      className={newChatContour === "internal" ? "selected" : ""}
+                      onClick={() => setNewChatContour("internal")}
+                    >
+                      <MessageCircleMore size={20} />
+                      <span>
+                        <strong>Рабочий чат</strong>
+                        <small>Личные диалоги, группы и каналы команды</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={newChatContour === "external" ? "selected" : ""}
+                      disabled={featureFlags.external_guests === false}
+                      onClick={() => setNewChatContour("external")}
+                    >
+                      <CalendarClock size={20} />
+                      <span>
+                        <strong>Клиентская встреча</strong>
+                        <small>Отдельная комната, гости, решения и файлы</small>
+                      </span>
+                    </button>
+                  </fieldset>
+                </>
+              )}
               <section className="new-chat-members">
                 <div className="member-search-heading">
                   <span>
@@ -5539,6 +5767,7 @@ export function DChatShell({
                   <span>
                     <Search size={16} />
                     <input
+                      autoFocus={Boolean(memberTargetConversationId)}
                       value={newChatUserQuery}
                       onChange={(event) => {
                         const value = event.target.value.slice(0, 120);
@@ -5631,22 +5860,30 @@ export function DChatShell({
                 <LockKeyhole size={16} />
                 {newChatContour === "external"
                   ? "Новые клиентские аккаунты подключатся после одобрения администратора"
-                  : "Доступ получат только выбранные сотрудники"}
+                  : memberTargetConversationId
+                    ? "Новые участники сразу увидят этот рабочий чат"
+                    : "Чат сначала доступен владельцу; участников можно добавить позже"}
               </div>
               <button
                 type="submit"
                 className="primary-action"
                 disabled={
-                  (selectedNewChatUsers.length === 0 &&
-                    inviteEmails.length === 0) ||
-                  creatingChat
+                  creatingChat ||
+                  (memberTargetConversationId
+                    ? selectedNewChatUsers.length === 0 &&
+                      inviteEmails.length === 0
+                    : !newChatTitle.trim() &&
+                      selectedNewChatUsers.length !== 1 &&
+                      inviteEmails.length !== 1)
                 }
               >
                 {creatingChat
                   ? "Создаём…"
-                  : newChatContour === "external"
-                    ? "Создать встречу"
-                    : "Создать чат"}
+                  : memberTargetConversationId
+                    ? "Добавить участников"
+                    : newChatContour === "external"
+                      ? "Создать встречу"
+                      : "Создать чат"}
               </button>
             </form>
           </section>
