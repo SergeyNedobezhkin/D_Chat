@@ -21,6 +21,19 @@ COPY . .
 
 RUN npm run build
 
+FROM node:22.18.0-bookworm-slim AS runtime-dependencies
+
+ENV NPM_CONFIG_AUDIT=false \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+
+WORKDIR /runtime
+
+# The application bundle has no external Node dependencies. The container only
+# needs Wrangler to host the built worker and the local D1 database.
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --omit=dev --no-package-lock --no-save wrangler@4.118.0
+
 FROM node:22.18.0-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
@@ -33,7 +46,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-COPY --from=build /workspace/node_modules ./node_modules
+COPY --from=runtime-dependencies /runtime/node_modules ./node_modules
 COPY --from=build /workspace/package.json ./package.json
 COPY --from=build /workspace/dist ./dist
 COPY --from=build /workspace/drizzle ./migrations
