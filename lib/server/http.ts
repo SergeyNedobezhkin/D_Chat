@@ -176,7 +176,13 @@ export function requireSameOriginMutation(request: Request): void {
     );
   }
 
-  if (originUrl.origin !== getCanonicalPublicOrigin(request)) {
+  const canonicalOrigin = getCanonicalPublicOrigin(request);
+  const trustedProxySameOrigin =
+    process.env.DCHAT_TRUST_PROXY_HEADERS === "enabled" &&
+    Boolean(process.env.DCHAT_PUBLIC_ORIGIN?.trim()) &&
+    fetchSite === "same-origin";
+
+  if (originUrl.origin !== canonicalOrigin && !trustedProxySameOrigin) {
     throw new ApiError(
       403,
       "ORIGIN_FORBIDDEN",

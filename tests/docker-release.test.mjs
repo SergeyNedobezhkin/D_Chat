@@ -27,6 +27,8 @@ test("trusted Caddy origin is canonical and client proxy headers are overwritten
   assert.match(http, /getCanonicalPublicOrigin\(request\)/);
   assert.match(http, /DCHAT_PUBLIC_ORIGIN/);
   assert.match(http, /DCHAT_TRUST_PROXY_HEADERS !== "enabled"/);
+  assert.match(http, /trustedProxySameOrigin/);
+  assert.match(http, /fetchSite === "same-origin"/);
   assert.match(http, /x-forwarded-proto/);
   assert.match(http, /x-forwarded-host/);
   assert.match(
