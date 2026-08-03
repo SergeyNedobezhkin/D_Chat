@@ -329,9 +329,7 @@
   overflow: hidden;
   border: 1px solid rgba(150, 166, 255, 0.52);
   border-radius: 12px;
-  background:
-    radial-gradient(circle at 75% 20%, rgba(108, 231, 234, 0.4), transparent 35%),
-    linear-gradient(145deg, #697aff, #3f4cb7);
+  background: url("/icons/dchat-mark.svg") center / cover no-repeat;
   color: white;
   font-weight: 760;
   box-shadow: 0 9px 24px rgba(83, 93, 221, 0.28);
@@ -552,8 +550,9 @@
 }
 
 .welcome-feedback-slot {
-  min-height: 8px;
-  transition: min-height 160ms ease;
+  min-height: 46px;
+  display: flex;
+  align-items: flex-end;
 }
 
 .welcome-feedback-slot.has-error {
@@ -675,7 +674,8 @@
 }
 
 .welcome-form-error {
-  margin: 8px 4px 0;
+  width: calc(100% - 8px);
+  margin: 0 4px;
   padding: 8px 10px;
   border: 1px solid rgba(255, 111, 133, 0.2);
   border-radius: 10px;
@@ -969,6 +969,8 @@
     margin-bottom: 9px;
     padding: 12px;
     border-radius: 21px;
+    animation-delay: 160ms;
+    animation-duration: 560ms;
   }
 
   .welcome-brand {

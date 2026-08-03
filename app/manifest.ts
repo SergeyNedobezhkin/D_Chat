@@ -18,6 +18,12 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ["business", "productivity", "social"],
     icons: [
       {
+        src: "/icons/dchat-mark.svg",
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
+      {
         src: "/icons/apple-touch-icon.png",
         sizes: "180x180",
         type: "image/png",

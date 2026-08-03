@@ -9,11 +9,12 @@ import {
   CalendarClock,
   Check,
   CheckCheck,
-  ChevronDown,
   ChevronRight,
   CirclePlus,
   Clock3,
   Copy,
+  Download,
+  ExternalLink,
   Flag,
   FileText,
   Forward,
@@ -119,9 +120,13 @@ type Message = {
   own?: boolean;
   system?: boolean;
   attachment?: {
+    id?: string;
+    url?: string;
     name: string;
     meta: string;
-    kind: "pdf" | "doc";
+    kind: "pdf" | "doc" | "image" | "video" | "audio" | "file";
+    mimeType?: string;
+    size?: number;
   };
   reactions?: Array<{ emoji: string; count: number; mine?: boolean }>;
   status?: "pending" | "sent" | "read" | "failed";
@@ -192,7 +197,10 @@ type ApiMessage = {
   media?: {
     id: string;
     url: string;
+    fileName?: string;
     mimeType?: string;
+    size?: number;
+    purpose?: "voice" | "video-message" | "attachment";
     durationMs?: number;
   } | null;
 };
@@ -283,6 +291,36 @@ type PendingMedia = {
   url: string;
   durationMs: number;
   mimeType: string;
+};
+
+type PendingAttachment = {
+  conversationId: string;
+  file: File;
+};
+
+type ConversationMediaResource = {
+  id: string;
+  conversationId: string;
+  url: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  purpose: "voice" | "video-message" | "attachment";
+  durationMs: number | null;
+  createdAt: string;
+  messageId: string;
+  messageBody: string;
+  senderName: string;
+  messageCreatedAt: string;
+};
+
+type ConversationLinkResource = {
+  messageId: string;
+  url: string;
+  host: string;
+  messageBody: string;
+  senderName: string;
+  createdAt: string;
 };
 
 type CreatedInvitation = {
@@ -643,11 +681,88 @@ function formatDuration(totalSeconds: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 1) return "—";
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+  const megabytes = bytes / 1024 / 1024;
+  return `${megabytes < 10 ? megabytes.toFixed(1) : Math.round(megabytes)} МБ`;
+}
+
+function attachmentKind(
+  mimeType = "",
+): NonNullable<Message["attachment"]>["kind"] {
+  if (mimeType.startsWith("image/")) return "image";
+  if (mimeType.startsWith("video/")) return "video";
+  if (mimeType.startsWith("audio/")) return "audio";
+  if (mimeType === "application/pdf") return "pdf";
+  if (mimeType.includes("word") || mimeType === "application/msword") {
+    return "doc";
+  }
+  return "file";
+}
+
+function normalizedUploadFile(file: File): File {
+  if (file.type) return file;
+  const extension = file.name.split(".").at(-1)?.toLocaleLowerCase("en") ?? "";
+  const inferredMimeType: Record<string, string> = {
+    csv: "text/csv",
+    doc: "application/msword",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    gif: "image/gif",
+    jpeg: "image/jpeg",
+    jpg: "image/jpeg",
+    mp3: "audio/mpeg",
+    mp4: "video/mp4",
+    pdf: "application/pdf",
+    png: "image/png",
+    ppt: "application/vnd.ms-powerpoint",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    txt: "text/plain",
+    webm: "video/webm",
+    webp: "image/webp",
+    xls: "application/vnd.ms-excel",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  };
+  const mimeType = inferredMimeType[extension];
+  return mimeType
+    ? new File([file], file.name, {
+        type: mimeType,
+        lastModified: file.lastModified,
+      })
+    : file;
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Some embedded browsers expose the API but deny it. Fall back to the
+      // synchronous copy command while the user gesture is still active.
+    }
+  }
+
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.inset = "-9999px auto auto -9999px";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const copied = document.execCommand("copy");
+  textarea.remove();
+  if (!copied) throw new Error("Clipboard access was rejected");
+}
+
 function preferredRecorderMime(kind: "voice" | "video"): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   const candidates =
     kind === "video"
       ? [
+          "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+          "video/mp4",
           "video/webm;codecs=vp9,opus",
           "video/webm;codecs=vp8,opus",
           "video/webm",
@@ -685,6 +800,21 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
           durationMs: message.media.durationMs,
         }
       : undefined;
+  const attachment =
+    message.kind === "file" && message.media?.url
+      ? {
+          id: message.media.id,
+          url: message.media.url,
+          name: message.media.fileName || message.body || "Вложение",
+          meta: `${formatFileSize(message.media.size ?? 0)} · ${
+            message.media.mimeType?.split("/").at(-1)?.toLocaleUpperCase("ru") ||
+            "ФАЙЛ"
+          }`,
+          kind: attachmentKind(message.media.mimeType),
+          mimeType: message.media.mimeType,
+          size: message.media.size,
+        }
+      : undefined;
   return {
     id: message.id,
     author: message.sender.displayName,
@@ -698,6 +828,7 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
     replyTo,
     forwardedFrom,
     media,
+    attachment,
     avatarUrl: message.sender.avatarUrl,
     presenceState: message.sender.presenceState,
     accentColor: message.sender.accentColor,
@@ -884,6 +1015,15 @@ export function DChatShell({
   const [messageSearchOpen, setMessageSearchOpen] = useState(false);
   const [messageQuery, setMessageQuery] = useState("");
   const [newChatOpen, setNewChatOpen] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [directoryQuery, setDirectoryQuery] = useState("");
+  const [directoryUsers, setDirectoryUsers] = useState<ApiUser[]>([]);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryError, setDirectoryError] = useState("");
+  const [directoryRestricted, setDirectoryRestricted] = useState(false);
+  const [directoryActionUserId, setDirectoryActionUserId] = useState<string | null>(
+    null,
+  );
   const [memberTargetConversationId, setMemberTargetConversationId] = useState<
     string | null
   >(null);
@@ -957,8 +1097,22 @@ export function DChatShell({
   >(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [pendingMedia, setPendingMedia] = useState<PendingMedia | null>(null);
+  const [pendingAttachment, setPendingAttachment] =
+    useState<PendingAttachment | null>(null);
+  const [attachmentUploading, setAttachmentUploading] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
   const [mediaError, setMediaError] = useState("");
+  const [resourcePanel, setResourcePanel] = useState<"files" | "links" | null>(
+    null,
+  );
+  const [resourceLoading, setResourceLoading] = useState(false);
+  const [resourceError, setResourceError] = useState("");
+  const [conversationMedia, setConversationMedia] = useState<
+    ConversationMediaResource[]
+  >([]);
+  const [conversationLinks, setConversationLinks] = useState<
+    ConversationLinkResource[]
+  >([]);
   const [apiViewerId, setApiViewerId] = useState<string | null>(null);
   const [viewerIsAdmin, setViewerIsAdmin] = useState(() =>
     ["owner", "admin", "super_admin"].includes(currentUser.role ?? ""),
@@ -980,6 +1134,8 @@ export function DChatShell({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messageEndRef = useRef<HTMLDivElement>(null);
   const newChatDialogRef = useRef<HTMLElement>(null);
+  const directoryDialogRef = useRef<HTMLElement>(null);
+  const resourceDialogRef = useRef<HTMLElement>(null);
   const inviteResultDialogRef = useRef<HTMLElement>(null);
   const callDialogRef = useRef<HTMLElement>(null);
   const messageActionDialogRef = useRef<HTMLElement>(null);
@@ -1015,6 +1171,7 @@ export function DChatShell({
   const callOfferSentRef = useRef(false);
   const callEndingRef = useRef(false);
   const callPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const callAttemptRef = useRef(0);
   const callScreenTrackRef = useRef<MediaStreamTrack | null>(null);
   const endCallRef = useRef<() => void>(() => undefined);
 
@@ -1081,6 +1238,16 @@ export function DChatShell({
           .includes(normalizedMessageQuery),
       )
     : messages;
+  const loadedMediaCount = messages.filter(
+    (message) => message.attachment || message.media,
+  ).length;
+  const loadedLinkCount = new Set(
+    messages.flatMap((message) =>
+      Array.from(message.text.matchAll(/https?:\/\/[^\s<>"']+/giu), (match) =>
+        match[0].replace(/[),.;!?\]}]+$/u, ""),
+      ),
+    ),
+  ).size;
   const normalizedPickerQuery = pickerQuery.trim().toLocaleLowerCase("ru");
   const recentStickers = recentStickerIds
     .map((id) => dchatStickers.find((sticker) => sticker.id === id))
@@ -1284,6 +1451,97 @@ export function DChatShell({
       window.setTimeout(() => messageMenuTriggerRef.current?.focus(), 0);
     };
   }, [messageMenu]);
+
+  useEffect(() => {
+    if (!directoryOpen) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setDirectoryLoading(true);
+      setDirectoryError("");
+      setDirectoryRestricted(false);
+      try {
+        if (dataMode === "demo") {
+          const needle = directoryQuery.trim().toLocaleLowerCase("ru");
+          const demoDirectory: ApiUser[] = [
+            {
+              id: "demo-maria",
+              displayName: "Мария Волкова",
+              email: "m.volkova@north.example",
+              jobTitle: "Руководитель проекта",
+              role: "customer",
+              accountType: "customer",
+              presenceState: "available",
+            },
+            {
+              id: "demo-ilya",
+              displayName: "Илья Соколов",
+              email: "i.sokolov@d-group.ru",
+              jobTitle: "Product Lead",
+              role: "member",
+              accountType: "internal",
+              presenceState: "focus",
+            },
+            {
+              id: "demo-anna",
+              displayName: "Анна Крылова",
+              email: "a.krylova@d-group.ru",
+              jobTitle: "Аккаунт-менеджер",
+              role: "manager",
+              accountType: "internal",
+              presenceState: "available",
+            },
+          ];
+          setDirectoryUsers(
+            demoDirectory.filter((user) =>
+              `${user.displayName} ${user.email ?? ""} ${user.jobTitle ?? ""}`
+                .toLocaleLowerCase("ru")
+                .includes(needle),
+            ),
+          );
+          return;
+        }
+        const response = await fetch(
+          `/api/users/search?q=${encodeURIComponent(directoryQuery.trim())}&limit=50`,
+          {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { accept: "application/json" },
+            signal: controller.signal,
+          },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          users?: ApiUser[];
+          error?: { message?: string };
+        };
+        if (!response.ok) {
+          if (response.status === 403) {
+            setDirectoryRestricted(true);
+            throw new Error(
+              "Контакты компании доступны сотрудникам. Клиенты видят участников своих встреч.",
+            );
+          }
+          throw new Error(payload.error?.message || "Каталог недоступен");
+        }
+        setDirectoryUsers(
+          (payload.users ?? []).filter(
+            (user) => user.id && user.displayName && user.id !== apiViewerId,
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          setDirectoryError(
+            error instanceof Error ? error.message : "Не удалось загрузить контакты",
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) setDirectoryLoading(false);
+      }
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [apiViewerId, dataMode, directoryOpen, directoryQuery]);
 
   useEffect(() => {
     if (!newChatOpen) return;
@@ -1535,6 +1793,18 @@ export function DChatShell({
   }, [callMode, callStatus]);
 
   useEffect(() => {
+    const remoteStream = callRemoteStreamRef.current;
+    if (!callMode || !remoteStream) return;
+    const output =
+      callMode === "video"
+        ? callRemoteVideoRef.current
+        : callRemoteAudioRef.current;
+    if (!output) return;
+    output.srcObject = remoteStream;
+    void output.play().catch(() => undefined);
+  }, [callConnected, callMode, callStatus]);
+
+  useEffect(() => {
     if (!callMode || !callConnected) return;
     const timer = window.setInterval(
       () => setCallSeconds((seconds) => seconds + 1),
@@ -1680,6 +1950,8 @@ export function DChatShell({
       }
       if (event.key === "Escape") {
         setNewChatOpen(false);
+        setDirectoryOpen(false);
+        setResourcePanel(null);
         setMemberTargetConversationId(null);
         setCreatedInvitations([]);
         endCallRef.current();
@@ -1713,6 +1985,8 @@ export function DChatShell({
   useEffect(() => {
     if (
       !newChatOpen &&
+      !directoryOpen &&
+      !resourcePanel &&
       createdInvitations.length === 0 &&
       !callMode &&
       !forwardingMessage &&
@@ -1721,7 +1995,11 @@ export function DChatShell({
       return;
 
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const dialog = newChatOpen
+    const dialog = directoryOpen
+      ? directoryDialogRef.current
+      : resourcePanel
+        ? resourceDialogRef.current
+        : newChatOpen
       ? newChatDialogRef.current
       : createdInvitations.length > 0
         ? inviteResultDialogRef.current
@@ -1758,9 +2036,11 @@ export function DChatShell({
   }, [
     callMode,
     createdInvitations.length,
+    directoryOpen,
     forwardingMessage,
     newChatOpen,
     reportingMessage,
+    resourcePanel,
   ]);
 
   useEffect(() => {
@@ -2023,7 +2303,7 @@ export function DChatShell({
       ? `${message.sticker.emoji} ${message.sticker.label}`
       : message.text;
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboardText(text);
       showToast("Сообщение скопировано");
     } catch {
       showToast("Не удалось получить доступ к буферу обмена");
@@ -2290,9 +2570,10 @@ export function DChatShell({
           kind === "video"
             ? {
                 facingMode: "user",
-                width: { ideal: 720 },
-                height: { ideal: 720 },
-                aspectRatio: { ideal: 1 },
+                width: { ideal: 1280, max: 1920 },
+                height: { ideal: 720, max: 1080 },
+                aspectRatio: { ideal: 16 / 9 },
+                frameRate: { ideal: 24, max: 30 },
               }
              : false,
       });
@@ -2309,7 +2590,7 @@ export function DChatShell({
           ? {
               mimeType,
               ...(kind === "video"
-                ? { videoBitsPerSecond: 1_600_000 }
+                ? { videoBitsPerSecond: 2_400_000 }
                 : { audioBitsPerSecond: 96_000 }),
             }
           : undefined,
@@ -2351,7 +2632,7 @@ export function DChatShell({
           mimeType: blob.type,
         });
       };
-      recorder.start(250);
+      recorder.start(1_000);
       setRecordingKind(kind);
       setRecordingRequestKind(null);
       if (kind === "video") {
@@ -2413,7 +2694,9 @@ export function DChatShell({
           ? {
               ...conversation,
               preview:
-                message.media?.kind === "video"
+                message.attachment
+                  ? `📎 ${message.attachment.name}`
+                  : message.media?.kind === "video"
                   ? "Видеосообщение"
                   : "Голосовое сообщение",
               time: message.time,
@@ -2552,6 +2835,161 @@ export function DChatShell({
       );
     } finally {
       setMediaUploading(false);
+    }
+  };
+
+  const selectAttachment = (file: File) => {
+    if (file.size < 1 || file.size > 100 * 1024 * 1024) {
+      setMediaError("Размер файла должен быть от 1 байта до 100 МБ.");
+      return;
+    }
+    setPendingMedia(null);
+    setPendingAttachment({ conversationId: selected.id, file });
+    setMediaError("");
+  };
+
+  const uploadPendingAttachment = async () => {
+    if (
+      !pendingAttachment ||
+      attachmentUploading ||
+      selected.canPost === false
+    ) {
+      return;
+    }
+    const attachment = pendingAttachment;
+    if (attachment.conversationId !== selected.id) {
+      setMediaError(
+        "Этот файл выбран в другом чате. Удалите его и прикрепите заново.",
+      );
+      return;
+    }
+    const conversationId = selected.id;
+    const clientNonce = crypto.randomUUID();
+    const caption = draft.trim();
+    let uploadedMediaId: string | null = null;
+    setAttachmentUploading(true);
+    setMediaError("");
+    try {
+      if (dataMode === "api" && selected.source === "api") {
+        const uploadFile = normalizedUploadFile(attachment.file);
+        const formData = new FormData();
+        formData.append("file", uploadFile, uploadFile.name);
+        formData.append("purpose", "attachment");
+        const uploadResponse = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/media`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+            body: formData,
+          },
+        );
+        const uploadPayload = (await uploadResponse.json().catch(() => ({}))) as {
+          upload?: {
+            id: string;
+            url: string;
+            fileName: string;
+            mimeType: string;
+            size: number;
+          };
+          error?: { message?: string };
+        };
+        if (!uploadResponse.ok || !uploadPayload.upload) {
+          throw new Error(
+            uploadPayload.error?.message ||
+              `Upload API returned ${uploadResponse.status}`,
+          );
+        }
+        uploadedMediaId = uploadPayload.upload.id;
+        const messageResponse = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              kind: "file",
+              text: caption || attachment.file.name,
+              mediaId: uploadPayload.upload.id,
+              clientNonce,
+              replyToId:
+                replyingTo && !replyingTo.id.startsWith("local-")
+                  ? replyingTo.id
+                  : undefined,
+            }),
+          },
+        );
+        const messagePayload = (await messageResponse.json().catch(() => ({}))) as {
+          message?: ApiMessage;
+          error?: { message?: string };
+        };
+        if (!messageResponse.ok || !messagePayload.message) {
+          throw new Error(
+            messagePayload.error?.message ||
+              `Media message API returned ${messageResponse.status}`,
+          );
+        }
+        appendMediaMessage(
+          conversationId,
+          mapApiMessage(messagePayload.message, apiViewerId ?? ""),
+        );
+      } else {
+        const uploadFile = normalizedUploadFile(attachment.file);
+        const url = URL.createObjectURL(uploadFile);
+        localMessageBlobUrlsRef.current.add(url);
+        appendMediaMessage(conversationId, {
+          id: `local-file-${clientNonce}`,
+          author: displayUserName,
+          initials: initialsFor(displayUserName),
+          color: "blue",
+          text: caption || attachment.file.name,
+          time: formatMessageTime(new Date().toISOString()),
+          own: true,
+          status: "read",
+          replyTo: replyingTo
+            ? {
+                id: replyingTo.id,
+                author: replyingTo.author,
+                text: replyingTo.text,
+              }
+            : undefined,
+          attachment: {
+            id: `local-file-${clientNonce}`,
+            url,
+            name: attachment.file.name,
+            meta: `${formatFileSize(uploadFile.size)} · ${
+              uploadFile.type.split("/").at(-1)?.toLocaleUpperCase("ru") ||
+              "ФАЙЛ"
+            }`,
+            kind: attachmentKind(uploadFile.type),
+            mimeType: uploadFile.type,
+            size: uploadFile.size,
+          },
+        });
+      }
+      setPendingAttachment(null);
+      setReplyingTo(null);
+      setDraft("");
+      showToast("Файл отправлен");
+    } catch (error) {
+      if (uploadedMediaId) {
+        void fetch(`/api/media/${encodeURIComponent(uploadedMediaId)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: { accept: "application/json" },
+          keepalive: true,
+        }).catch(() => undefined);
+      }
+      setMediaError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось отправить файл. Повторите попытку.",
+      );
+    } finally {
+      setAttachmentUploading(false);
     }
   };
 
@@ -2719,6 +3157,7 @@ export function DChatShell({
   };
 
   const resetCallState = useCallback(() => {
+    callAttemptRef.current += 1;
     callScreenTrackRef.current?.stop();
     callScreenTrackRef.current = null;
     callPeerRef.current?.close();
@@ -2814,9 +3253,12 @@ export function DChatShell({
     setCallCameraOff(mode !== "video");
     setCallConnected(false);
     setCallMode(mode);
+    const attemptId = callAttemptRef.current + 1;
+    callAttemptRef.current = attemptId;
 
     try {
       await prepareCallMedia(mode);
+      if (callAttemptRef.current !== attemptId) return;
       const response = await fetch(
         `/api/conversations/${encodeURIComponent(selected.id)}/calls`,
         {
@@ -2835,6 +3277,18 @@ export function DChatShell({
       const payload = (await response.json().catch(() => ({}))) as
         | ApiCallBundle
         | { error?: { message?: string } };
+      if (callAttemptRef.current !== attemptId) {
+        if ("call" in payload) {
+          void fetch(`/api/calls/${encodeURIComponent(payload.call.id)}/end`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+            keepalive: true,
+          }).catch(() => undefined);
+        }
+        return;
+      }
       if (!response.ok || !("call" in payload)) {
         throw new Error(
           "error" in payload && payload.error?.message
@@ -2905,8 +3359,11 @@ export function DChatShell({
     setCallCameraOff(bundle.call.mode !== "video");
     setCallConnected(false);
     setCallMode(bundle.call.mode);
+    const attemptId = callAttemptRef.current + 1;
+    callAttemptRef.current = attemptId;
     try {
       await prepareCallMedia(bundle.call.mode);
+      if (callAttemptRef.current !== attemptId) return;
       const response = await fetch(
         `/api/calls/${encodeURIComponent(bundle.call.id)}/join`,
         {
@@ -2922,6 +3379,7 @@ export function DChatShell({
       const payload = (await response.json().catch(() => ({}))) as
         | ApiCallBundle
         | { error?: { message?: string } };
+      if (callAttemptRef.current !== attemptId) return;
       if (!response.ok || !("call" in payload)) {
         throw new Error(
           "error" in payload && payload.error?.message
@@ -2998,7 +3456,12 @@ export function DChatShell({
     );
     if (!localStream || !activeCall || !remoteParticipant) return null;
 
-    const peer = new RTCPeerConnection(callIceConfigRef.current);
+    const peer = new RTCPeerConnection({
+      ...callIceConfigRef.current,
+      bundlePolicy: "max-bundle",
+      rtcpMuxPolicy: "require",
+      iceCandidatePoolSize: 4,
+    });
     localStream.getTracks().forEach((track) => peer.addTrack(track, localStream));
     peer.onicecandidate = (event) => {
       if (!event.candidate) return;
@@ -3557,6 +4020,223 @@ export function DChatShell({
     setNewChatOpen(true);
   };
 
+  const openDirectory = () => {
+    setDirectoryQuery("");
+    setDirectoryError("");
+    setDirectoryOpen(true);
+    setDetailsOpen(false);
+  };
+
+  const openDirectConversation = async (user: ApiUser) => {
+    if (directoryActionUserId) return;
+    const isCustomer =
+      user.accountType === "customer" || user.role === "customer";
+    if (isCustomer) {
+      resetConversationDialog();
+      setSelectedNewChatUsers([user]);
+      setNewChatTitle(user.displayName);
+      setNewChatContour("external");
+      setDirectoryOpen(false);
+      setNewChatOpen(true);
+      return;
+    }
+
+    const existing = conversationItems.find(
+      (conversation) =>
+        conversation.kind === "direct" &&
+        conversation.members?.some((member) => member.id === user.id),
+    );
+    if (existing) {
+      setSelectedId(existing.id);
+      setMobileView("chat");
+      setDirectoryOpen(false);
+      return;
+    }
+
+    setDirectoryActionUserId(user.id);
+    try {
+      if (dataMode === "api") {
+        const response = await fetch("/api/conversations", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            title: user.displayName,
+            kind: "direct",
+            roomType: "chat",
+            securityLevel: "standard",
+            memberIds: [user.id],
+            clientNonce: crypto.randomUUID(),
+          }),
+        });
+        const payload = (await response.json().catch(() => ({}))) as {
+          conversation?: ApiConversation;
+          error?: { message?: string };
+        };
+        if (!response.ok || !payload.conversation) {
+          throw new Error(payload.error?.message || "Не удалось создать диалог");
+        }
+        const conversation = mapApiConversation(
+          payload.conversation,
+          apiViewerId ?? "",
+        );
+        setConversationItems((current) => [
+          conversation,
+          ...current.filter((item) => item.id !== conversation.id),
+        ]);
+        setMessagesByChat((current) => ({
+          ...current,
+          [conversation.id]: current[conversation.id] ?? [],
+        }));
+        setSelectedId(conversation.id);
+      } else {
+        const conversationId = `demo-direct-${user.id}`;
+        const conversation: Conversation = {
+          id: conversationId,
+          title: user.displayName,
+          initials: initialsFor(user.displayName),
+          color: colorFor(user.id),
+          preview: "Начните личный диалог",
+          time: "",
+          unread: 0,
+          contour: "internal",
+          kind: "direct",
+          roomType: "chat",
+          source: "demo",
+          canPost: true,
+          securityLevel: "standard",
+          members: [
+            {
+              ...user,
+              conversationRole: "member",
+              canPost: true,
+            },
+          ],
+        };
+        setConversationItems((current) => [conversation, ...current]);
+        setMessagesByChat((current) => ({ ...current, [conversationId]: [] }));
+        setSelectedId(conversationId);
+      }
+      setMobileView("chat");
+      setDirectoryOpen(false);
+      showToast(`Диалог с ${user.displayName} открыт`);
+    } catch (error) {
+      setDirectoryError(
+        error instanceof Error ? error.message : "Не удалось открыть диалог",
+      );
+    } finally {
+      setDirectoryActionUserId(null);
+    }
+  };
+
+  const openConversationResources = async (panel: "files" | "links") => {
+    setResourcePanel(panel);
+    setResourceLoading(true);
+    setResourceError("");
+    setConversationMedia([]);
+    setConversationLinks([]);
+    try {
+      if (dataMode === "api" && selected.source === "api") {
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(selected.id)}/media`,
+          {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { accept: "application/json" },
+          },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          media?: ConversationMediaResource[];
+          links?: ConversationLinkResource[];
+          error?: { message?: string };
+        };
+        if (!response.ok) {
+          throw new Error(payload.error?.message || "Материалы недоступны");
+        }
+        setConversationMedia(payload.media ?? []);
+        setConversationLinks(payload.links ?? []);
+      } else {
+        const demoMedia: ConversationMediaResource[] = messages.flatMap(
+          (message) => {
+            const source = message.attachment?.url
+              ? {
+                  id: message.attachment.id ?? `demo-file-${message.id}`,
+                  url: message.attachment.url,
+                  fileName: message.attachment.name,
+                  mimeType:
+                    message.attachment.mimeType ?? "application/octet-stream",
+                  size: message.attachment.size ?? 0,
+                  purpose: "attachment" as const,
+                  durationMs: null,
+                }
+              : message.media
+                ? {
+                    id: message.media.id ?? `demo-media-${message.id}`,
+                    url: message.media.url,
+                    fileName:
+                      message.media.kind === "video"
+                        ? "Видеосообщение"
+                        : "Голосовое сообщение",
+                    mimeType: message.media.mimeType ?? "",
+                    size: 0,
+                    purpose:
+                      message.media.kind === "video"
+                        ? ("video-message" as const)
+                        : ("voice" as const),
+                    durationMs: message.media.durationMs ?? null,
+                  }
+                : null;
+            return source
+              ? [
+                  {
+                    ...source,
+                    conversationId: selected.id,
+                    createdAt: new Date().toISOString(),
+                    messageId: message.id,
+                    messageBody: message.text,
+                    senderName: message.author,
+                    messageCreatedAt: new Date().toISOString(),
+                  },
+                ]
+              : [];
+          },
+        );
+        const demoLinks: ConversationLinkResource[] = [];
+        const seen = new Set<string>();
+        for (const message of messages) {
+          for (const match of message.text.matchAll(/https?:\/\/[^\s<>"']+/giu)) {
+            try {
+              const parsed = new URL(match[0].replace(/[),.;!?\]}]+$/u, ""));
+              if (seen.has(parsed.href)) continue;
+              seen.add(parsed.href);
+              demoLinks.push({
+                messageId: message.id,
+                url: parsed.href,
+                host: parsed.hostname,
+                messageBody: message.text,
+                senderName: message.author,
+                createdAt: new Date().toISOString(),
+              });
+            } catch {
+              // Ignore malformed demo links.
+            }
+          }
+        }
+        setConversationMedia(demoMedia);
+        setConversationLinks(demoLinks);
+      }
+    } catch (error) {
+      setResourceError(
+        error instanceof Error ? error.message : "Не удалось загрузить материалы",
+      );
+    } finally {
+      setResourceLoading(false);
+    }
+  };
+
   const openMemberDialog = () => {
     if (selected.kind === "direct") {
       showToast("Личный диалог нельзя превратить в группу — создайте рабочий чат");
@@ -3950,6 +4630,10 @@ export function DChatShell({
 
   const sendMessage = (event?: FormEvent, overrideText?: string) => {
     event?.preventDefault();
+    if (pendingAttachment && overrideText === undefined) {
+      void uploadPendingAttachment();
+      return;
+    }
     const text = (overrideText ?? draft).trim();
     if (!text) return;
     const sticker = parseSticker(text);
@@ -4140,15 +4824,17 @@ export function DChatShell({
 
           <button
             type="button"
-            className="workspace-card"
-            onClick={() => showToast("Рабочее пространство D Group")}
+            className="sidebar-directory-button"
+            onClick={openDirectory}
           >
-            <Avatar initials="DG" color="blue" size="small" />
-            <span className="workspace-copy">
-              <strong>D Group</strong>
-              <small>Рабочее пространство</small>
+            <span className="sidebar-directory-icon">
+              <Users size={18} />
             </span>
-            <ChevronDown size={16} aria-hidden="true" />
+            <span>
+              <strong>Контакты</strong>
+              <small>Сотрудники и клиенты</small>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
           </button>
 
           <div className="sidebar-search">
@@ -4450,14 +5136,14 @@ export function DChatShell({
             <div className="header-actions">
               <IconButton
                 label={canStartCall ? "Начать видеозвонок" : callUnavailableLabel}
-                disabled={!canStartCall}
+                disabled={featureFlags.calls === false}
                 onClick={() => beginCall("video")}
               >
                 <Video size={18} />
               </IconButton>
               <IconButton
                 label={canStartCall ? "Начать аудиозвонок" : callUnavailableLabel}
-                disabled={!canStartCall}
+                disabled={featureFlags.calls === false}
                 onClick={() => beginCall("audio")}
               >
                 <Phone size={18} />
@@ -4467,7 +5153,7 @@ export function DChatShell({
                 className="mobile-call-launch"
                 aria-label="Начать аудио- или видеозвонок"
                 title={canStartCall ? "Начать видеозвонок" : callUnavailableLabel}
-                disabled={!canStartCall}
+                disabled={featureFlags.calls === false}
                 onClick={() => beginCall("video")}
               >
                 <Video size={18} />
@@ -4751,14 +5437,12 @@ export function DChatShell({
                         )}
 
                         {message.attachment && (
-                          <button
-                            type="button"
+                          <a
                             className="attachment-card"
-                            onClick={() =>
-                              showToast(
-                                "Файл проверен антивирусом. Скачивание ограничено политикой роли.",
-                              )
-                            }
+                            href={message.attachment.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Открыть файл ${message.attachment.name}`}
                           >
                             <span>
                               <FileText size={20} />
@@ -4767,8 +5451,12 @@ export function DChatShell({
                               <strong>{message.attachment.name}</strong>
                               <small>{message.attachment.meta}</small>
                             </span>
-                            <ChevronRight size={16} />
-                          </button>
+                            {message.attachment.url ? (
+                              <ExternalLink size={16} />
+                            ) : (
+                              <ChevronRight size={16} />
+                            )}
+                          </a>
                         )}
 
                         <span className="message-meta">
@@ -4885,13 +5573,11 @@ export function DChatShell({
               ref={fileInputRef}
               className="visually-hidden"
               type="file"
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.gif,.webp,.mp3,.mp4,.webm"
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;
-                const sizeMb = Math.max(file.size / 1024 / 1024, 0.01).toFixed(1);
-                setDraft(`📎 ${file.name} · ${sizeMb} МБ`);
-                showToast("Файл готов к отправке");
+                selectAttachment(file);
                 event.target.value = "";
               }}
             />
@@ -4911,6 +5597,26 @@ export function DChatShell({
                   <X size={17} />
                 </IconButton>
               </div>
+            )}
+            {pendingAttachment && (
+              <section className="pending-attachment" aria-live="polite">
+                <span className="pending-attachment-icon">
+                  <FileText size={21} />
+                </span>
+                <span>
+                  <strong>{pendingAttachment.file.name}</strong>
+                  <small>
+                    {formatFileSize(pendingAttachment.file.size)} · готов к отправке
+                  </small>
+                </span>
+                <IconButton
+                  label="Убрать вложение"
+                  disabled={attachmentUploading}
+                  onClick={() => setPendingAttachment(null)}
+                >
+                  <X size={17} />
+                </IconButton>
+              </section>
             )}
             {(recordingRequestKind || recordingKind || pendingMedia || mediaError) && (
               <section
@@ -5284,6 +5990,7 @@ export function DChatShell({
             <div className="composer">
               <IconButton
                 label="Прикрепить файл"
+                disabled={attachmentUploading || selected.canPost === false}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Paperclip size={20} />
@@ -5317,9 +6024,9 @@ export function DChatShell({
               >
                 <Smile size={20} />
               </IconButton>
-              {!draft.trim() && (
+              {!draft.trim() && !pendingAttachment && (
                 <IconButton
-                  label="Записать круглое видеосообщение"
+                  label="Записать видеосообщение"
                   active={
                     recordingKind === "video" ||
                     recordingRequestKind === "video"
@@ -5336,13 +6043,16 @@ export function DChatShell({
                   <Video size={20} />
                 </IconButton>
               )}
-              {draft.trim() ? (
+              {draft.trim() || pendingAttachment ? (
                 <button
                   type="submit"
                   className="send-button"
-                  aria-label="Отправить сообщение"
+                  disabled={attachmentUploading}
+                  aria-label={
+                    pendingAttachment ? "Отправить файл" : "Отправить сообщение"
+                  }
                 >
-                  <Send size={19} />
+                  {attachmentUploading ? <Clock3 size={19} /> : <Send size={19} />}
                 </button>
               ) : (
                 <IconButton
@@ -5564,27 +6274,35 @@ export function DChatShell({
           <section className="context-section context-links">
             <button
               type="button"
-              onClick={() => showToast("3 общих файла")}
+              onClick={() => void openConversationResources("files")}
             >
               <span className="context-icon violet">
                 <FileText size={17} />
               </span>
               <span>
                 <strong>Файлы и медиа</strong>
-                <small>3 файла</small>
+                <small>
+                  {loadedMediaCount > 0
+                    ? `${loadedMediaCount} в загруженной истории`
+                    : "Открыть материалы"}
+                </small>
               </span>
               <ChevronRight size={16} />
             </button>
             <button
               type="button"
-              onClick={() => showToast("1 ссылка приглашения")}
+              onClick={() => void openConversationResources("links")}
             >
               <span className="context-icon mint">
                 <Link2 size={17} />
               </span>
               <span>
                 <strong>Ссылки</strong>
-                <small>1 ссылка</small>
+                <small>
+                  {loadedLinkCount > 0
+                    ? `${loadedLinkCount} в загруженной истории`
+                    : "Открыть список"}
+                </small>
               </span>
               <ChevronRight size={16} />
             </button>
@@ -5625,6 +6343,312 @@ export function DChatShell({
           />
         )}
       </section>
+
+      {directoryOpen && (
+        <div className="modal-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Закрыть контакты"
+            onClick={() => setDirectoryOpen(false)}
+          />
+          <section
+            ref={directoryDialogRef}
+            className="dialog-card directory-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="directory-title"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <span className="dialog-icon">
+                  <Users size={20} />
+                </span>
+                <span>
+                  <strong id="directory-title">Контакты</strong>
+                  <small>Сотрудники и одобренные клиенты</small>
+                </span>
+              </span>
+              <IconButton
+                label="Закрыть контакты"
+                onClick={() => setDirectoryOpen(false)}
+              >
+                <X size={18} />
+              </IconButton>
+            </header>
+            <div className="directory-search">
+              <Search size={17} aria-hidden="true" />
+              <input
+                autoFocus
+                value={directoryQuery}
+                onChange={(event) => setDirectoryQuery(event.target.value.slice(0, 100))}
+                placeholder="Имя, должность или email"
+                aria-label="Поиск контактов"
+              />
+              {directoryQuery && (
+                <button
+                  type="button"
+                  aria-label="Очистить поиск контактов"
+                  onClick={() => setDirectoryQuery("")}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+            <div className="directory-list" aria-live="polite">
+              {directoryLoading ? (
+                <div className="directory-state">
+                  <Clock3 size={22} />
+                  <strong>Загружаем контакты</strong>
+                  <span>Синхронизируем корпоративный каталог</span>
+                </div>
+              ) : directoryError ? (
+                <div className="directory-state is-error" role="alert">
+                  <ShieldCheck size={22} />
+                  <strong>
+                    {directoryRestricted
+                      ? "Доступ к каталогу ограничен"
+                      : "Каталог временно недоступен"}
+                  </strong>
+                  <span>{directoryError}</span>
+                </div>
+              ) : directoryUsers.length > 0 ? (
+                directoryUsers.map((user) => (
+                  <button
+                    type="button"
+                    className="directory-contact"
+                    key={user.id}
+                    disabled={directoryActionUserId === user.id}
+                    onClick={() => void openDirectConversation(user)}
+                  >
+                    <Avatar
+                      initials={initialsFor(user.displayName)}
+                      color={colorFor(user.id)}
+                      size="medium"
+                      src={user.avatarUrl}
+                      presenceState={user.presenceState}
+                      statusEmoji={user.statusEmoji}
+                      accentColor={user.accentColor}
+                      badge={user.profileBadge}
+                    />
+                    <span>
+                      <strong>{user.displayName}</strong>
+                      <small>{user.jobTitle || user.email || "Контакт DChat"}</small>
+                      {user.statusText && <em>{user.statusText}</em>}
+                    </span>
+                    <span className="directory-contact-action">
+                      <MessageCircleMore size={17} />
+                      {directoryActionUserId === user.id
+                        ? "Открываем…"
+                        : user.accountType === "customer"
+                          ? "Встреча"
+                          : "Написать"}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="directory-state">
+                  <Users size={24} />
+                  <strong>Контакты не найдены</strong>
+                  <span>Измените запрос или пригласите нового пользователя</span>
+                </div>
+              )}
+            </div>
+            <footer className="directory-footer">
+              {directoryRestricted ? (
+                <span>Новые встречи и состав участников настраивает сотрудник компании</span>
+              ) : (
+                <>
+                  <span>Новых пользователей активирует администратор</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectoryOpen(false);
+                      openNewConversationDialog();
+                    }}
+                  >
+                    <UserPlus size={16} />
+                    Пригласить
+                  </button>
+                </>
+              )}
+            </footer>
+          </section>
+        </div>
+      )}
+
+      {resourcePanel && (
+        <div className="modal-layer">
+          <button
+            type="button"
+            className="modal-scrim"
+            aria-label="Закрыть материалы чата"
+            onClick={() => setResourcePanel(null)}
+          />
+          <section
+            ref={resourceDialogRef}
+            className="dialog-card resource-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resource-title"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <span className="dialog-icon">
+                  {resourcePanel === "files" ? (
+                    <FileText size={20} />
+                  ) : (
+                    <Link2 size={20} />
+                  )}
+                </span>
+                <span>
+                  <strong id="resource-title">Материалы · {selected.title}</strong>
+                  <small>Файлы, медиа и ссылки из истории</small>
+                </span>
+              </span>
+              <IconButton
+                label="Закрыть материалы"
+                onClick={() => setResourcePanel(null)}
+              >
+                <X size={18} />
+              </IconButton>
+            </header>
+            <nav className="resource-tabs" aria-label="Тип материалов">
+              <button
+                type="button"
+                className={resourcePanel === "files" ? "is-active" : ""}
+                onClick={() => setResourcePanel("files")}
+              >
+                <FileText size={16} />
+                Файлы и медиа
+                <b>{conversationMedia.length}</b>
+              </button>
+              <button
+                type="button"
+                className={resourcePanel === "links" ? "is-active" : ""}
+                onClick={() => setResourcePanel("links")}
+              >
+                <Link2 size={16} />
+                Ссылки
+                <b>{conversationLinks.length}</b>
+              </button>
+            </nav>
+            <div className="resource-list" aria-live="polite">
+              {resourceLoading ? (
+                <div className="directory-state">
+                  <Clock3 size={22} />
+                  <strong>Загружаем материалы</strong>
+                  <span>Собираем данные из истории чата</span>
+                </div>
+              ) : resourceError ? (
+                <div className="directory-state is-error" role="alert">
+                  <ShieldCheck size={22} />
+                  <strong>Материалы недоступны</strong>
+                  <span>{resourceError}</span>
+                </div>
+              ) : resourcePanel === "files" ? (
+                conversationMedia.length > 0 ? (
+                  conversationMedia.map((resource) => (
+                    <article className="resource-media-card" key={resource.id}>
+                      <div className="resource-preview">
+                        {resource.mimeType.startsWith("image/") ? (
+                          <Image
+                            src={resource.url}
+                            alt=""
+                            width={160}
+                            height={112}
+                            unoptimized
+                          />
+                        ) : resource.mimeType.startsWith("video/") ? (
+                          <video
+                            controls
+                            playsInline
+                            preload="metadata"
+                            src={resource.url}
+                            aria-label={`Видео ${resource.fileName}`}
+                          />
+                        ) : resource.mimeType.startsWith("audio/") ? (
+                          <span>
+                            <Mic size={24} />
+                          </span>
+                        ) : (
+                          <span>
+                            <FileText size={25} />
+                          </span>
+                        )}
+                      </div>
+                      <div className="resource-copy">
+                        <strong>{resource.fileName}</strong>
+                        <small>
+                          {formatFileSize(resource.size)} · {resource.senderName} ·{" "}
+                          {formatMessageTime(resource.messageCreatedAt)}
+                        </small>
+                        <span>{resource.messageBody}</span>
+                        {resource.mimeType.startsWith("audio/") && (
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={resource.url}
+                            aria-label={`Аудио ${resource.fileName}`}
+                          />
+                        )}
+                      </div>
+                      <a
+                        href={resource.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`Открыть ${resource.fileName}`}
+                      >
+                        {resource.purpose === "attachment" ? (
+                          <Download size={17} />
+                        ) : (
+                          <ExternalLink size={17} />
+                        )}
+                      </a>
+                    </article>
+                  ))
+                ) : (
+                  <div className="directory-state">
+                    <FileText size={24} />
+                    <strong>Материалов пока нет</strong>
+                    <span>Отправленные файлы и медиа появятся здесь</span>
+                  </div>
+                )
+              ) : conversationLinks.length > 0 ? (
+                conversationLinks.map((link) => (
+                  <a
+                    className="resource-link-card"
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    key={`${link.messageId}-${link.url}`}
+                  >
+                    <span className="resource-link-icon">
+                      <Link2 size={19} />
+                    </span>
+                    <span>
+                      <strong>{link.host}</strong>
+                      <small>{link.url}</small>
+                      <em>
+                        {link.senderName} · {formatMessageTime(link.createdAt)}
+                      </em>
+                    </span>
+                    <ExternalLink size={17} />
+                  </a>
+                ))
+              ) : (
+                <div className="directory-state">
+                  <Link2 size={24} />
+                  <strong>Ссылок пока нет</strong>
+                  <span>Ссылки из сообщений появятся здесь автоматически</span>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {newChatOpen && (
         <div className="modal-layer">
@@ -5935,8 +6959,7 @@ export function DChatShell({
                     <button
                       type="button"
                       onClick={() => {
-                        void navigator.clipboard
-                          .writeText(invitation.inviteUrl)
+                        void writeClipboardText(invitation.inviteUrl)
                           .then(() =>
                             showToast(`Ссылка для ${invitation.email} скопирована`),
                           )
@@ -5967,8 +6990,7 @@ export function DChatShell({
                         `${invitation.email}: ${invitation.inviteUrl}`,
                     )
                     .join("\n");
-                  void navigator.clipboard
-                    .writeText(bundle)
+                  void writeClipboardText(bundle)
                     .then(() => showToast("Все ссылки скопированы"))
                     .catch(() => showToast("Не удалось скопировать ссылки"));
                 }}
@@ -6634,23 +7656,28 @@ export function DChatShell({
       )}
 
       <nav className="mobile-nav" aria-label="Основная навигация">
-        <button type="button" className="active">
+        <button
+          type="button"
+          className={!directoryOpen && !callMode ? "active" : ""}
+          onClick={() => {
+            setDirectoryOpen(false);
+            setMobileView("list");
+          }}
+        >
           <MessageCircleMore size={20} />
           <span>Чаты</span>
         </button>
         <button
           type="button"
-          onClick={() => {
-            setMobileView("chat");
-            setDetailsOpen(true);
-          }}
+          className={directoryOpen ? "active" : ""}
+          onClick={openDirectory}
         >
           <Users size={20} />
           <span>Контакты</span>
         </button>
         <button
           type="button"
-          disabled={!canStartCall}
+          disabled={featureFlags.calls === false}
           title={canStartCall ? "Начать аудиозвонок" : callUnavailableLabel}
           onClick={() => beginCall("audio")}
         >

@@ -39,7 +39,14 @@ const MIME_RULES: Record<
       "image/webp",
       "image/gif",
       "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
       "text/plain",
+      "text/csv",
       "audio/webm",
       "audio/ogg",
       "audio/mpeg",
@@ -62,6 +69,144 @@ export type PublicMedia = {
   durationMs: number | null;
   createdAt: string;
 };
+
+export type ConversationMediaResource = PublicMedia & {
+  messageId: string;
+  messageBody: string;
+  senderName: string;
+  messageCreatedAt: string;
+};
+
+export type ConversationLinkResource = {
+  messageId: string;
+  url: string;
+  host: string;
+  messageBody: string;
+  senderName: string;
+  createdAt: string;
+};
+
+export async function listConversationResources(
+  viewer: User,
+  conversationId: string,
+): Promise<{
+  media: ConversationMediaResource[];
+  links: ConversationLinkResource[];
+}> {
+  await requireConversationAccess(viewer, conversationId, "read");
+
+  const [mediaResult, messageResult] = await Promise.all([
+    getD1Binding()
+      .prepare(
+        `SELECT
+           mo.id,
+           mo.conversation_id AS conversationId,
+           mo.file_name AS fileName,
+           mo.mime_type AS mimeType,
+           mo.size,
+           mo.purpose,
+           mo.duration_ms AS durationMs,
+           mo.created_at AS createdAt,
+           m.id AS messageId,
+           m.body AS messageBody,
+           m.created_at AS messageCreatedAt,
+           u.display_name AS senderName
+         FROM messages m
+         INNER JOIN media_objects mo
+           ON mo.tenant_id = m.tenant_id
+          AND mo.id = m.media_id
+         INNER JOIN users u
+           ON u.tenant_id = m.tenant_id
+          AND u.id = m.sender_id
+         WHERE m.tenant_id = ?
+           AND m.conversation_id = ?
+           AND m.status <> 'redacted'
+           AND mo.status = 'available'
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 200`,
+      )
+      .bind(viewer.tenantId, conversationId)
+      .all<{
+        id: string;
+        conversationId: string;
+        fileName: string;
+        mimeType: string;
+        size: number;
+        purpose: MediaPurpose;
+        durationMs: number | null;
+        createdAt: string;
+        messageId: string;
+        messageBody: string;
+        messageCreatedAt: string;
+        senderName: string;
+      }>(),
+    getD1Binding()
+      .prepare(
+        `SELECT
+           m.id AS messageId,
+           m.body AS messageBody,
+           m.created_at AS createdAt,
+           u.display_name AS senderName
+         FROM messages m
+         INNER JOIN users u
+           ON u.tenant_id = m.tenant_id
+          AND u.id = m.sender_id
+         WHERE m.tenant_id = ?
+           AND m.conversation_id = ?
+           AND m.kind = 'text'
+           AND m.status <> 'redacted'
+           AND instr(lower(m.body), 'http') > 0
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 500`,
+      )
+      .bind(viewer.tenantId, conversationId)
+      .all<{
+        messageId: string;
+        messageBody: string;
+        createdAt: string;
+        senderName: string;
+      }>(),
+  ]);
+
+  const media = mediaResult.results.map((row) => ({
+    ...toPublicMedia(row),
+    messageId: row.messageId,
+    messageBody: row.messageBody,
+    senderName: row.senderName,
+    messageCreatedAt: row.messageCreatedAt,
+  }));
+  const links: ConversationLinkResource[] = [];
+  const seenLinks = new Set<string>();
+  for (const message of messageResult.results) {
+    for (const match of message.messageBody.matchAll(/https?:\/\/[^\s<>"'`]+/giu)) {
+      const candidate = match[0].replace(/[),.;!?\]}]+$/u, "").slice(0, 2048);
+      try {
+        const parsed = new URL(candidate);
+        if (
+          (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+          seenLinks.has(parsed.href)
+        ) {
+          continue;
+        }
+        seenLinks.add(parsed.href);
+        links.push({
+          messageId: message.messageId,
+          url: parsed.href,
+          host: parsed.hostname,
+          messageBody: message.messageBody.slice(0, 240),
+          senderName: message.senderName,
+          createdAt: message.createdAt,
+        });
+        if (links.length >= 100) break;
+      } catch {
+        // Ignore malformed URL-looking text.
+      }
+    }
+    if (links.length >= 100) break;
+  }
+
+  return { media, links };
+}
 
 export async function uploadConversationMedia(
   viewer: User,

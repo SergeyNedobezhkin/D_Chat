@@ -96,8 +96,19 @@ test("manifest is installable and supplies any plus maskable PNG icons", async (
   assert.match(manifest, /icon-192\.png/);
   assert.match(manifest, /icon-512\.png/);
   assert.match(manifest, /icon-maskable-512\.png/);
+  assert.match(manifest, /dchat-mark\.svg/);
   assert.match(manifest, /purpose:\s*"maskable"/);
-  assert.doesNotMatch(manifest, /\.svg/);
+});
+
+test("mobile welcome uses a dedicated scene and the service worker refreshes the DChat mark", async () => {
+  const [experience, worker] = await Promise.all([
+    readFile(new URL("app/DChatExperience.tsx", root), "utf8"),
+    readFile(new URL("public/sw.js", root), "utf8"),
+  ]);
+
+  assert.match(experience, /welcome-dchat-v2-mobile\.webp/);
+  assert.match(worker, /dchat-pwa-v2/);
+  assert.match(worker, /\/icons\/dchat-mark\.svg/);
 });
 
 test("generated icons are valid PNG files with their declared dimensions", async () => {

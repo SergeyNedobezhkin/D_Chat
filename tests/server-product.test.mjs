@@ -76,6 +76,20 @@ test("directory search and chat membership remain tenant scoped", async () => {
   assert.doesNotMatch(conversations, /const candidates = await db/);
 });
 
+test("contacts open the real tenant directory and can create a direct chat", async () => {
+  const shell = await source("app/DChatShell.tsx");
+
+  assert.match(shell, /const openDirectory = \(\) =>/);
+  assert.match(shell, /\/api\/users\/search\?q=/);
+  assert.match(shell, /const openDirectConversation = async \(user: ApiUser\)/);
+  assert.match(shell, /kind: "direct"/);
+  assert.match(shell, /onClick=\{openDirectory\}/);
+  assert.match(shell, />Контакты</);
+  assert.match(shell, /Доступ к каталогу ограничен/);
+  assert.match(shell, /Клиенты видят участников своих встреч/);
+  assert.doesNotMatch(shell, /className="workspace-card"/);
+});
+
 test("invitation tokens are high entropy, stored only as hashes and audited", async () => {
   const [service, schema, migration, createRoute, acceptRoute] =
     await Promise.all([
@@ -247,6 +261,28 @@ test("voice and video media are membership gated, bounded and non-cacheable", as
   assert.match(downloadRoute, /requireViewer\(request\)/);
   assert.match(env, /MEDIA: R2Bucket/);
   assert.match(caddy, /request_body\s*\{\s*max_size 101MB\s*\}/);
+});
+
+test("files and links are uploaded, listed and opened from conversation history", async () => {
+  const [media, route, shell] = await Promise.all([
+    source("lib/server/media.ts"),
+    source("app/api/conversations/[conversationId]/media/route.ts"),
+    source("app/DChatShell.tsx"),
+  ]);
+
+  assert.match(media, /export async function listConversationResources/);
+  assert.match(media, /requireConversationAccess\(viewer, conversationId, "read"\)/);
+  assert.match(media, /INNER JOIN media_objects/);
+  assert.match(media, /m\.status <> 'redacted'/);
+  assert.match(media, /parsed\.protocol !== "http:"/);
+  assert.match(route, /export async function GET/);
+  assert.match(route, /listConversationResources\(viewer, conversationId\)/);
+  assert.match(shell, /formData\.append\("purpose", "attachment"\)/);
+  assert.match(shell, /kind: "file"/);
+  assert.match(shell, /message\.attachment\.url/);
+  assert.match(shell, /openConversationResources\("files"\)/);
+  assert.match(shell, /openConversationResources\("links"\)/);
+  assert.match(shell, /async function writeClipboardText/);
 });
 
 test("reply, forwarding and media message references are authorized server-side", async () => {

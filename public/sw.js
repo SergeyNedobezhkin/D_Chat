@@ -2,7 +2,7 @@
 
 "use strict";
 
-const SW_VERSION = "dchat-pwa-v1";
+const SW_VERSION = "dchat-pwa-v2";
 const CACHE_PREFIX = "dchat-pwa-";
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${SW_VERSION}`;
 const STATIC_CACHE = `${CACHE_PREFIX}static-${SW_VERSION}`;
@@ -11,6 +11,7 @@ const MAX_STATIC_ENTRIES = 80;
 
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  "/icons/dchat-mark.svg",
   "/icons/apple-touch-icon.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png",

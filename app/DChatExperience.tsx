@@ -451,6 +451,11 @@ export function DChatExperience({
       <section className="welcome-art" aria-label="Добро пожаловать в DChat">
         <div className="welcome-art-halo" aria-hidden="true" />
         <picture className="welcome-art-picture">
+          <source
+            media="(max-width: 540px)"
+            srcSet="/welcome-dchat-v2-mobile.webp"
+            type="image/webp"
+          />
           <Image
             className="welcome-art-image"
             src="/welcome-dchat-v2.webp"
@@ -481,7 +486,7 @@ export function DChatExperience({
         }`}
       >
         <div className="welcome-brand" aria-label="DChat">
-          <span className="welcome-brand-mark">D</span>
+          <span className="welcome-brand-mark" aria-hidden="true" />
           <span>
             <strong>DChat</strong>
             <small>BUSINESS MESSENGER</small>
