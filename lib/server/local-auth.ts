@@ -11,6 +11,7 @@ import {
 import {
   hashPassword,
   keyedFingerprint,
+  timingSafeTextEqual,
   verifyPassword,
 } from "./auth-crypto";
 import { normalizeIdentityEmail } from "./auth";
@@ -227,10 +228,18 @@ export async function authenticateLocalAccount(
     )
     .limit(1);
 
-  const passwordMatches = await verifyPassword(
+  let passwordMatches = await verifyPassword(
     password,
     account?.account.passwordHash ?? DUMMY_PASSWORD_HASH,
   );
+  if (!passwordMatches) {
+    passwordMatches = await recoverConfiguredOwnerPassword(
+      account,
+      email,
+      password,
+      requestId,
+    );
+  }
   if (!account || !passwordMatches) {
     throw new ApiError(
       401,
@@ -283,6 +292,74 @@ export async function authenticateLocalAccount(
   ]);
 
   return { ...account.viewer, lastSeenAt: now, updatedAt: now };
+}
+
+async function recoverConfiguredOwnerPassword(
+  account:
+    | {
+        account: typeof authAccounts.$inferSelect;
+        viewer: User;
+        tenantStatus: string;
+      }
+    | undefined,
+  email: string,
+  password: string,
+  requestId: string,
+): Promise<boolean> {
+  if (
+    !account ||
+    process.env.DCHAT_BOOTSTRAP_OWNER_RECOVERY !== "enabled"
+  ) {
+    return false;
+  }
+
+  const configuredEmail =
+    process.env.DCHAT_BOOTSTRAP_OWNER_EMAIL?.trim().toLowerCase() ?? "";
+  const configuredPassword = process.env.DCHAT_BOOTSTRAP_OWNER_PASSWORD ?? "";
+  const configuredTenantId =
+    process.env.DCHAT_REGISTRATION_TENANT_ID?.trim() ?? "";
+  const [emailMatches, passwordMatches] = await Promise.all([
+    timingSafeTextEqual(configuredEmail, email),
+    timingSafeTextEqual(configuredPassword, password),
+  ]);
+
+  if (
+    !configuredEmail ||
+    !configuredPassword ||
+    !emailMatches ||
+    !passwordMatches ||
+    account.tenantStatus !== "active" ||
+    account.viewer.role !== "owner" ||
+    account.viewer.status !== "active" ||
+    account.viewer.accountType !== "internal" ||
+    account.account.provider !== "local" ||
+    account.account.providerSubject !== email ||
+    (configuredTenantId && account.viewer.tenantId !== configuredTenantId)
+  ) {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  await getDb().batch([
+    getDb()
+      .update(authAccounts)
+      .set({
+        passwordHash: await hashPassword(password),
+        updatedAt: now,
+      })
+      .where(eq(authAccounts.id, account.account.id)),
+    getDb().insert(auditLog).values({
+      id: `audit_${crypto.randomUUID()}`,
+      tenantId: account.viewer.tenantId,
+      actorId: account.viewer.id,
+      action: "auth.local.owner_recovery",
+      entityType: "user",
+      entityId: account.viewer.id,
+      metadataJson: JSON.stringify({ requestId, method: "bootstrap-secret" }),
+      occurredAt: now,
+    }),
+  ]);
+  return true;
 }
 
 export function toPublicAuthViewer(viewer: User): PublicAuthViewer {

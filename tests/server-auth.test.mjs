@@ -136,6 +136,11 @@ test("self-registration and first OAuth login require administrator approval", a
   assert.match(localAuth, /auth\.local\.access_requested/);
   assert.match(localAuth, /ACCOUNT_PENDING_APPROVAL/);
   assert.match(localAuth, /auth\.local\.owner_bootstrap/);
+  assert.match(localAuth, /DCHAT_BOOTSTRAP_OWNER_RECOVERY !== "enabled"/);
+  assert.match(localAuth, /auth\.local\.owner_recovery/);
+  assert.match(localAuth, /account\.viewer\.role !== "owner"/);
+  assert.match(localAuth, /account\.viewer\.status !== "active"/);
+  assert.match(localAuth, /account\.viewer\.accountType !== "internal"/);
   assert.match(localAuth, /db\.insert\(tenants\)/);
 
   const pendingPosition = registerRoute.indexOf(

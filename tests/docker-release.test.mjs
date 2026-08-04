@@ -57,11 +57,12 @@ test("trusted Caddy origin is canonical and client proxy headers are overwritten
 });
 
 test("Docker starts only after baseline detection and pending D1 migrations", async () => {
-  const [dockerfile, entrypoint, envWriter, baseline] = await Promise.all([
+  const [dockerfile, entrypoint, envWriter, baseline, compose] = await Promise.all([
     source("Dockerfile.web"),
     source("docker/web-entrypoint.sh"),
     source("docker/write-worker-env.mjs"),
     source("docker/d1-baseline.sql"),
+    source("docker-compose.yml"),
   ]);
 
   assert.match(dockerfile, /COPY --from=build \/workspace\/drizzle \.\/migrations/);
@@ -71,6 +72,7 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
     "DCHAT_REGISTRATION_TENANT_ID",
     "DCHAT_BOOTSTRAP_OWNER_EMAIL",
     "DCHAT_BOOTSTRAP_OWNER_PASSWORD",
+    "DCHAT_BOOTSTRAP_OWNER_RECOVERY",
     "DCHAT_BOOTSTRAP_TENANT_NAME",
     "DCHAT_TURN_URLS",
     "DCHAT_TURN_USERNAME",
@@ -78,6 +80,10 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   ]) {
     assert.match(envWriter, new RegExp(`"${variable}"`));
   }
+  assert.match(
+    compose,
+    /DCHAT_BOOTSTRAP_OWNER_RECOVERY:\s*\$\{DCHAT_BOOTSTRAP_OWNER_RECOVERY:-disabled\}/,
+  );
   const baselinePosition = entrypoint.indexOf("d1 execute DB");
   const migrationsPosition = entrypoint.indexOf("d1 migrations apply DB");
   const serverPosition = entrypoint.indexOf('node "$WRANGLER" dev');
@@ -223,6 +229,7 @@ test("Docker ships a restricted TURN relay and a non-printing release env genera
       "DCHAT_BOOTSTRAP_TENANT_NAME",
       "DCHAT_BOOTSTRAP_OWNER_EMAIL",
       "DCHAT_BOOTSTRAP_OWNER_PASSWORD",
+      "DCHAT_BOOTSTRAP_OWNER_RECOVERY",
     ]) {
       assert.match(env, new RegExp(`^${key}=`, "m"));
     }
