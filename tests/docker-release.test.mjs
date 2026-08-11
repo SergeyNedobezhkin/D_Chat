@@ -150,6 +150,11 @@ test("App Platform can use persistent libSQL plus private S3 storage", async () 
   assert.match(database, /createS3R2Binding/);
   assert.match(s3Adapter, /new AwsClient/);
   assert.match(s3Adapter, /headers\.set\("range"/);
+  assert.match(s3Adapter, /crypto\.subtle\.digest\("SHA-256"/);
+  assert.doesNotMatch(
+    s3Adapter,
+    /headers\.set\("x-amz-content-sha256",\s*"UNSIGNED-PAYLOAD"/,
+  );
   assert.match(envExample, /DCHAT_REQUIRE_DURABLE_STORAGE=disabled/);
 });
 

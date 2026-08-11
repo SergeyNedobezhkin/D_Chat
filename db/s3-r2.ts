@@ -15,9 +15,6 @@ function encodeObjectKey(key: string): string {
 
 function metadataHeaders(options?: R2PutOptions): Headers {
   const headers = new Headers();
-  // Streaming uploads cannot be buffered in the Worker. S3-compatible HTTPS
-  // endpoints accept an explicitly signed UNSIGNED-PAYLOAD marker.
-  headers.set("x-amz-content-sha256", "UNSIGNED-PAYLOAD");
   const httpMetadata = options?.httpMetadata;
   const contentType =
     httpMetadata instanceof Headers
@@ -31,6 +28,25 @@ function metadataHeaders(options?: R2PutOptions): Headers {
     headers.set(`x-amz-meta-${safeKey}`, value);
   }
   return headers;
+}
+
+async function materializeUpload(value: unknown): Promise<ArrayBuffer> {
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    const copy = new Uint8Array(value.byteLength);
+    copy.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return copy.buffer;
+  }
+  if (value instanceof Blob) return value.arrayBuffer();
+  if (typeof value === "string") return new TextEncoder().encode(value).buffer;
+  return new Response(value as BodyInit).arrayBuffer();
+}
+
+async function sha256Hex(value: ArrayBuffer): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", value));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
 }
 
 /**
@@ -70,10 +86,15 @@ export function createS3R2Binding(options: S3R2Options): R2Bucket {
 
   const binding = {
     async put(key: string, value: unknown, putOptions?: R2PutOptions) {
+      // Timeweb's Signature V4 implementation requires a real payload digest;
+      // unlike AWS/R2 it rejects UNSIGNED-PAYLOAD for PutObject.
+      const body = await materializeUpload(value);
+      const headers = metadataHeaders(putOptions);
+      headers.set("x-amz-content-sha256", await sha256Hex(body));
       const response = await signedFetch(objectUrl(key), {
         method: "PUT",
-        headers: metadataHeaders(putOptions),
-        body: value as BodyInit,
+        headers,
+        body,
       });
       if (!response.ok) {
         throw new Error(`S3 put failed with status ${response.status}.`);
