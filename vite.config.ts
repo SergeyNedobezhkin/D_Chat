@@ -5,6 +5,7 @@ import { sites } from "./build/sites-vite-plugin.ts";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
+const TIMEWEB_WORKER_COMPATIBILITY_DATE = "2026-08-06";
 
 const { d1, r2 } = hostingConfig;
 
@@ -13,6 +14,9 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
 const localBindingConfig = {
   main: "./worker/index.ts",
+  // Timeweb App Platform currently runs a workerd build capped at this date.
+  // Pin it so a build performed on a newer day remains deployable there.
+  compatibility_date: TIMEWEB_WORKER_COMPATIBILITY_DATE,
   compatibility_flags: ["nodejs_compat"],
   triggers: {
     crons: ["*/5 * * * *"],

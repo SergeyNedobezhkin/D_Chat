@@ -231,6 +231,14 @@ test("call expiry cleanup is scheduled, indexed and removed from every signal po
   assert.match(worker, /async scheduled\(/);
   assert.match(worker, /cleanupExpiredCallState\(env\.DB/);
   assert.match(vite, /crons:\s*\["\*\/5 \* \* \* \*"\]/);
+  assert.match(
+    vite,
+    /TIMEWEB_WORKER_COMPATIBILITY_DATE = "2026-08-06"/,
+  );
+  assert.match(
+    vite,
+    /compatibility_date:\s*TIMEWEB_WORKER_COMPATIBILITY_DATE/,
+  );
   for (const index of [
     "calls_active_expiry_idx",
     "calls_tenant_active_expiry_idx",
