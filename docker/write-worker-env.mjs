@@ -31,9 +31,18 @@ const allowedEnvironment = [
   "DCHAT_TURN_CREDENTIAL",
 ];
 
-const payload = allowedEnvironment
+const workerEnvironment = Object.fromEntries(
+  allowedEnvironment
   .filter((name) => Object.hasOwn(process.env, name))
-  .map((name) => `${name}=${JSON.stringify(process.env[name] ?? "")}`)
+  .map((name) => [name, process.env[name] ?? ""]),
+);
+
+if (workerEnvironment.DCHAT_LIBSQL_URL) {
+  workerEnvironment.DCHAT_LIBSQL_URL = "http://127.0.0.1:3334";
+}
+
+const payload = Object.entries(workerEnvironment)
+  .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
   .join("\n");
 
 writeFileSync("/tmp/dchat-worker.env", `${payload}\n`, {

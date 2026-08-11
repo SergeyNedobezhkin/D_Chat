@@ -67,6 +67,22 @@ if [ "$MIGRATIONS_STATUS" -ne 0 ]; then
 fi
 
 else
+  rm -f /tmp/dchat-libsql-proxy.ready
+  node /usr/local/lib/dchat/libsql-proxy.mjs &
+  LIBSQL_PROXY_PID=$!
+  LIBSQL_PROXY_ATTEMPT=0
+  while [ ! -f /tmp/dchat-libsql-proxy.ready ]; do
+    if ! kill -0 "$LIBSQL_PROXY_PID" 2>/dev/null; then
+      wait "$LIBSQL_PROXY_PID"
+      exit $?
+    fi
+    LIBSQL_PROXY_ATTEMPT=$((LIBSQL_PROXY_ATTEMPT + 1))
+    if [ "$LIBSQL_PROXY_ATTEMPT" -ge 100 ]; then
+      echo "libSQL transport proxy did not become ready." >&2
+      exit 78
+    fi
+    sleep 0.1
+  done
   echo "DCHAT_LIBSQL_URL is configured; remote durable schema will be verified by DChat."
 fi
 
