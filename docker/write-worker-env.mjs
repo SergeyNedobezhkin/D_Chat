@@ -41,6 +41,10 @@ if (workerEnvironment.DCHAT_LIBSQL_URL) {
   workerEnvironment.DCHAT_LIBSQL_URL = "http://127.0.0.1:3334";
 }
 
+if (workerEnvironment.DCHAT_S3_ENDPOINT) {
+  workerEnvironment.DCHAT_S3_TRANSPORT_ENDPOINT = "http://127.0.0.1:3335";
+}
+
 const payload = Object.entries(workerEnvironment)
   .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
   .join("\n");

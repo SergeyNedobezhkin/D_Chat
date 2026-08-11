@@ -86,6 +86,19 @@ export function getMediaBinding(): R2Bucket {
     const bucket = process.env.DCHAT_S3_BUCKET?.trim() ?? "";
     const accessKeyId = process.env.DCHAT_S3_ACCESS_KEY_ID?.trim() ?? "";
     const secretAccessKey = process.env.DCHAT_S3_SECRET_ACCESS_KEY?.trim() ?? "";
+    const transportEndpoint =
+      process.env.DCHAT_S3_TRANSPORT_ENDPOINT?.trim() || undefined;
+    if (transportEndpoint) {
+      const transport = new URL(transportEndpoint);
+      if (
+        transport.protocol !== "http:" ||
+        !["localhost", "127.0.0.1", "::1"].includes(transport.hostname)
+      ) {
+        throw new Error(
+          "DCHAT_S3_TRANSPORT_ENDPOINT must use an HTTP loopback address.",
+        );
+      }
+    }
     if (!bucket || !accessKeyId || !secretAccessKey) {
       throw new Error(
         "DCHAT_S3_BUCKET, DCHAT_S3_ACCESS_KEY_ID and DCHAT_S3_SECRET_ACCESS_KEY are required with DCHAT_S3_ENDPOINT.",
@@ -93,6 +106,7 @@ export function getMediaBinding(): R2Bucket {
     }
     remoteMediaBinding = createS3R2Binding({
       endpoint,
+      transportEndpoint,
       bucket,
       accessKeyId,
       secretAccessKey,

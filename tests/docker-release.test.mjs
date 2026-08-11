@@ -58,13 +58,14 @@ test("trusted Caddy origin is canonical and client proxy headers are overwritten
 });
 
 test("Docker starts only after baseline detection and pending D1 migrations", async () => {
-  const [dockerfile, timewebDockerfile, entrypoint, envWriter, baseline, compose] = await Promise.all([
+  const [dockerfile, timewebDockerfile, entrypoint, envWriter, baseline, compose, s3Proxy] = await Promise.all([
     source("Dockerfile.web"),
     source("Dockerfile"),
     source("docker/web-entrypoint.sh"),
     source("docker/write-worker-env.mjs"),
     source("docker/d1-baseline.sql"),
     source("docker-compose.yml"),
+    source("docker/s3-proxy.mjs"),
   ]);
 
   assert.match(dockerfile, /COPY --from=build \/workspace\/drizzle \.\/migrations/);
@@ -119,6 +120,12 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(entrypoint, /DCHAT_REQUIRE_DURABLE_STORAGE/);
   assert.match(entrypoint, /DCHAT_LIBSQL_URL/);
   assert.match(entrypoint, /DCHAT_S3_ENDPOINT/);
+  assert.match(entrypoint, /s3-proxy\.mjs/);
+  assert.match(envWriter, /DCHAT_S3_TRANSPORT_ENDPOINT/);
+  assert.match(s3Proxy, /outside the configured bucket/);
+  for (const runtimeDockerfile of [dockerfile, timewebDockerfile]) {
+    assert.match(runtimeDockerfile, /docker\/s3-proxy\.mjs/);
+  }
   assert.match(entrypoint, /remote durable schema/);
   assert.match(baseline, /CREATE TABLE IF NOT EXISTS d1_migrations/);
   for (const name of migrationNames) {

@@ -2,6 +2,7 @@ import { AwsClient } from "aws4fetch";
 
 type S3R2Options = {
   endpoint: string;
+  transportEndpoint?: string;
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
@@ -38,6 +39,7 @@ function metadataHeaders(options?: R2PutOptions): Headers {
  */
 export function createS3R2Binding(options: S3R2Options): R2Bucket {
   const endpoint = options.endpoint.replace(/\/+$/u, "");
+  const transportEndpoint = options.transportEndpoint?.replace(/\/+$/u, "");
   const bucket = encodeURIComponent(options.bucket);
   const client = new AwsClient({
     accessKeyId: options.accessKeyId,
@@ -48,10 +50,27 @@ export function createS3R2Binding(options: S3R2Options): R2Bucket {
   });
   const objectUrl = (key: string) =>
     `${endpoint}/${bucket}/${encodeObjectKey(key)}`;
+  const signedFetch = async (url: string, init: RequestInit) => {
+    if (!transportEndpoint) return client.fetch(url, init);
+    const signed = await client.sign(url, init);
+    const target = new URL(signed.url);
+    const transport = new URL(transportEndpoint);
+    target.protocol = transport.protocol;
+    target.host = transport.host;
+    const method = signed.method.toUpperCase();
+    return fetch(target, {
+      method,
+      headers: signed.headers,
+      body: method === "GET" || method === "HEAD" ? undefined : signed.body,
+      redirect: "manual",
+      // Required when the signed request carries a streaming upload body.
+      duplex: "half",
+    } as RequestInit);
+  };
 
   const binding = {
     async put(key: string, value: unknown, putOptions?: R2PutOptions) {
-      const response = await client.fetch(objectUrl(key), {
+      const response = await signedFetch(objectUrl(key), {
         method: "PUT",
         headers: metadataHeaders(putOptions),
         body: value as BodyInit,
@@ -80,7 +99,7 @@ export function createS3R2Binding(options: S3R2Options): R2Bucket {
       } else if (range && "suffix" in range) {
         headers.set("range", `bytes=-${range.suffix}`);
       }
-      const response = await client.fetch(objectUrl(key), {
+      const response = await signedFetch(objectUrl(key), {
         method: "GET",
         headers,
       });
@@ -127,7 +146,7 @@ export function createS3R2Binding(options: S3R2Options): R2Bucket {
     async delete(keys: string | string[]) {
       const targets = Array.isArray(keys) ? keys : [keys];
       for (const key of targets) {
-        const response = await client.fetch(objectUrl(key), { method: "DELETE" });
+        const response = await signedFetch(objectUrl(key), { method: "DELETE" });
         if (!response.ok && response.status !== 404) {
           throw new Error(`S3 delete failed with status ${response.status}.`);
         }
