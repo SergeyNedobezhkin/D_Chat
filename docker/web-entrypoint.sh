@@ -3,10 +3,22 @@ set -eu
 
 node /usr/local/lib/dchat/write-worker-env.mjs
 
+if [ "${DCHAT_REQUIRE_DURABLE_STORAGE:-disabled}" = "enabled" ]; then
+  if [ -z "${DCHAT_LIBSQL_URL:-}" ] || \
+    [ -z "${DCHAT_S3_ENDPOINT:-}" ] || \
+    [ -z "${DCHAT_S3_BUCKET:-}" ] || \
+    [ -z "${DCHAT_S3_ACCESS_KEY_ID:-}" ] || \
+    [ -z "${DCHAT_S3_SECRET_ACCESS_KEY:-}" ]; then
+    echo "Durable storage is required, but libSQL or S3 configuration is incomplete." >&2
+    exit 78
+  fi
+fi
+
 WRANGLER="./node_modules/wrangler/bin/wrangler.js"
 MIGRATION_CONFIG="/tmp/dchat-migrations-wrangler.json"
 PERSISTENCE_ROOT="/data/wrangler"
 
+if [ -z "${DCHAT_LIBSQL_URL:-}" ]; then
 # schema-init predates Wrangler-managed migrations. The baseline only records a
 # migration when all of its durable schema is already present, so old volumes
 # receive just the missing migrations and fresh volumes still start at 0000.
@@ -52,6 +64,10 @@ if [ "$MIGRATIONS_STATUS" -ne 0 ]; then
     ! grep -F "$LAST_MIGRATION.sql" "$MIGRATIONS_LOG" | grep -q '✅'; then
     exit "$MIGRATIONS_STATUS"
   fi
+fi
+
+else
+  echo "DCHAT_LIBSQL_URL is configured; remote durable schema will be verified by DChat."
 fi
 
 set -- \

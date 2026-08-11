@@ -2931,9 +2931,9 @@
   --admin-line: rgba(35, 53, 78, 0.1);
   --admin-line-strong: rgba(35, 53, 78, 0.17);
   --admin-text: #172033;
-  --admin-muted: #748096;
-  --admin-muted-strong: #526078;
-  --admin-violet: #4e78d8;
+  --admin-muted: #5f6c80;
+  --admin-muted-strong: #46546b;
+  --admin-violet: #315fbd;
   --admin-violet-soft: rgba(78, 120, 216, 0.1);
   --admin-cyan: #268daf;
   --admin-mint: #279d7f;
@@ -3030,4 +3030,139 @@
   background: linear-gradient(135deg, #4d83df, #356ecb);
   color: #ffffff;
   box-shadow: 0 9px 22px rgba(53, 110, 203, 0.2);
+}
+
+.viewport :where(input, textarea, select)::placeholder {
+  color: #718096;
+}
+
+.viewport :where(p, small, time) {
+  color: var(--admin-muted);
+}
+
+.viewport :where(label, th) {
+  color: var(--admin-muted-strong);
+}
+
+.navigation > button,
+.dataRow,
+.userRow,
+.inviteRow,
+.chatCard,
+.reportCard,
+.auditEvent {
+  color: var(--admin-text);
+}
+
+.navigation > button:hover,
+.navigation > button[aria-current="page"] {
+  color: #174ea6;
+}
+
+.dangerButton {
+  color: #a61f36;
+}
+
+/* The legacy console declared dark-theme colors on many descendants after the
+   component structure. These final rules keep every light surface readable. */
+.viewport :where(h1, h2, h3, h4, h5, h6, strong, b) {
+  color: var(--admin-text) !important;
+}
+
+.viewport :where(p, small, time) {
+  color: var(--admin-muted) !important;
+}
+
+.viewport :where(span, label, legend, th, td) {
+  color: var(--admin-muted-strong) !important;
+}
+
+.viewport :where(button, a) {
+  color: var(--admin-text) !important;
+}
+
+.viewport :where(input, textarea, select) {
+  border-color: var(--admin-line-strong) !important;
+  background: #ffffff !important;
+  color: var(--admin-text) !important;
+  color-scheme: light;
+}
+
+.primaryButton,
+.primarySmall,
+.primaryButton *,
+.primarySmall * {
+  color: #ffffff !important;
+}
+
+.dangerButton,
+.dangerButton * {
+  color: #a61f36 !important;
+}
+
+.navigation > button[aria-current="page"],
+.navigation > button[aria-current="page"] * {
+  color: #174ea6 !important;
+}
+
+.userHeader,
+.inviteHeader {
+  border-bottom-color: var(--admin-line-strong);
+  background: #e8edf4;
+  color: #344258;
+}
+
+.userHeader *,
+.inviteHeader * {
+  color: #344258 !important;
+}
+
+.chatStats span {
+  border-color: var(--admin-line);
+  background: #f4f7fa;
+  color: #46546b !important;
+}
+
+.chatStats strong {
+  color: var(--admin-text) !important;
+}
+
+.segmented {
+  border-color: var(--admin-line-strong);
+  background: #eef2f7;
+}
+
+.segmented button,
+.segmented button:hover {
+  color: #344258 !important;
+}
+
+.segmented button.segmentActive {
+  border-color: rgba(49, 95, 189, 0.2);
+  background: #dce8fa;
+  color: #174ea6 !important;
+}
+
+.filterSelect option,
+.inlineSelect option,
+.inviteForm option {
+  background: #ffffff;
+  color: var(--admin-text);
+}
+
+@media (max-width: 720px) {
+  .mobileSectionTitle {
+    border-bottom-color: var(--admin-line-strong);
+    background: #ffffff;
+    color: #315fbd;
+    box-shadow: 0 8px 22px rgba(45, 63, 88, 0.06);
+  }
+
+  .mobileSectionTitle strong {
+    color: var(--admin-text) !important;
+  }
+
+  .mobileSectionTitle small {
+    color: var(--admin-muted) !important;
+  }
 }

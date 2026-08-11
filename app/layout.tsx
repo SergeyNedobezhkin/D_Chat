@@ -16,8 +16,8 @@ const geistMono = Geist_Mono({
 });
 
 export const viewport = {
-  colorScheme: "dark",
-  themeColor: "#07101c",
+  colorScheme: "light",
+  themeColor: "#f7f9fc",
 };
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -57,7 +57,7 @@ export async function generateMetadata(): Promise<Metadata> {
     manifest: "/manifest.webmanifest",
     appleWebApp: {
       capable: true,
-      statusBarStyle: "black-translucent",
+      statusBarStyle: "default",
       title: "DChat",
     },
     formatDetection: {

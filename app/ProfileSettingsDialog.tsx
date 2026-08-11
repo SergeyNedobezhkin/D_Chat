@@ -879,12 +879,24 @@ export function ProfileSettingsDialog({
           )}
 
           <footer className="settings-footer">
-            <span className={error ? "is-error" : saved ? "is-saved" : ""}>
-              {error
-                ? error
-                : saved
-                  ? "Настройки сохранены"
-                  : "Изменения синхронизируются с профилем"}
+            <span
+              className={error ? "is-error" : saved ? "is-saved" : ""}
+              aria-label={
+                error
+                  ? error
+                  : saved
+                    ? "Настройки сохранены"
+                    : "Настройки профиля защищены"
+              }
+              title={
+                error
+                  ? error
+                  : saved
+                    ? "Настройки сохранены"
+                    : "Настройки профиля защищены"
+              }
+            >
+              {error ? error : saved ? <Check size={17} /> : <ShieldCheck size={17} />}
             </span>
             <button type="button" onClick={onClose}>
               Отмена

@@ -75,6 +75,14 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
     "DCHAT_BOOTSTRAP_OWNER_PASSWORD",
     "DCHAT_BOOTSTRAP_OWNER_RECOVERY",
     "DCHAT_BOOTSTRAP_TENANT_NAME",
+    "DCHAT_LIBSQL_URL",
+    "DCHAT_LIBSQL_AUTH_TOKEN",
+    "DCHAT_S3_ENDPOINT",
+    "DCHAT_S3_BUCKET",
+    "DCHAT_S3_REGION",
+    "DCHAT_S3_ACCESS_KEY_ID",
+    "DCHAT_S3_SECRET_ACCESS_KEY",
+    "DCHAT_REQUIRE_DURABLE_STORAGE",
     "DCHAT_TURN_URLS",
     "DCHAT_TURN_USERNAME",
     "DCHAT_TURN_CREDENTIAL",
@@ -102,10 +110,34 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(entrypoint, /No migrations to apply/);
   assert.match(entrypoint, /grep -q '✅'/);
   assert.match(entrypoint, /tail -n 1 .*grep -q '\^\]\$'/);
+  assert.match(entrypoint, /DCHAT_REQUIRE_DURABLE_STORAGE/);
+  assert.match(entrypoint, /DCHAT_LIBSQL_URL/);
+  assert.match(entrypoint, /DCHAT_S3_ENDPOINT/);
+  assert.match(entrypoint, /remote durable schema/);
   assert.match(baseline, /CREATE TABLE IF NOT EXISTS d1_migrations/);
   for (const name of migrationNames) {
     assert.match(baseline, new RegExp(name.replaceAll(".", "\\.")));
   }
+});
+
+test("App Platform can use persistent libSQL plus private S3 storage", async () => {
+  const [database, libsqlAdapter, s3Adapter, envExample] = await Promise.all([
+    source("db/index.ts"),
+    source("db/libsql-d1.ts"),
+    source("db/s3-r2.ts"),
+    source(".env.example"),
+  ]);
+
+  assert.match(database, /DCHAT_LIBSQL_URL/);
+  assert.match(database, /createLibSqlD1Binding/);
+  assert.match(database, /drizzleLibSql/);
+  assert.match(libsqlAdapter, /createLibSqlD1Binding/);
+  assert.match(libsqlAdapter, /client\.batch/);
+  assert.match(database, /DCHAT_S3_ENDPOINT/);
+  assert.match(database, /createS3R2Binding/);
+  assert.match(s3Adapter, /new AwsClient/);
+  assert.match(s3Adapter, /headers\.set\("range"/);
+  assert.match(envExample, /DCHAT_REQUIRE_DURABLE_STORAGE=disabled/);
 });
 
 test("D1 baseline upgrades fresh, pre-product and schema-init databases idempotently", async () => {

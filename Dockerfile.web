@@ -12,8 +12,8 @@ COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
 
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci
+RUN --mount=type=cache,id=dchat-web-npm-v2,target=/root/.npm,sharing=locked \
+    npm ci --workspaces=false --prefer-offline --no-audit --no-fund
 
 FROM dependencies AS build
 
@@ -31,8 +31,8 @@ WORKDIR /runtime
 
 # The application bundle has no external Node dependencies. The container only
 # needs Wrangler to host the built worker and the local D1 database.
-RUN --mount=type=cache,target=/root/.npm \
-    npm install --omit=dev --no-package-lock --no-save wrangler@4.118.0
+RUN --mount=type=cache,id=dchat-web-npm-v2,target=/root/.npm,sharing=locked \
+    npm install --omit=dev --no-package-lock --no-save --prefer-offline --no-audit --no-fund wrangler@4.120.1
 
 FROM node:22.18.0-bookworm-slim AS runtime
 

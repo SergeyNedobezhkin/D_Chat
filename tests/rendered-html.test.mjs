@@ -41,6 +41,12 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(shell, /Сохранённые контакты/);
   assert.match(shell, /Группы/);
   assert.match(shell, /function VideoNote/);
+  assert.match(shell, /recorderVideoRef\.current/);
+  assert.match(shell, /video\.srcObject = stream/);
+  assert.match(shell, /recorder\.requestData\(\)/);
+  assert.match(shell, /videoBitsPerSecond:\s*1_400_000/);
+  assert.match(shell, /compact/);
+  assert.match(shell, /uploadResponse\.json\(\)\.catch/);
   assert.match(shell, /Сжатое/);
   assert.doesNotMatch(shell, /Клиентская встреча/);
   assert.match(shell, /Контекст разговора/);

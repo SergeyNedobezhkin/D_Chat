@@ -32,6 +32,8 @@
     "build:all": "npm run contracts:build && npm run api:prisma:generate && npm run api:build && npm run build"
   },
   "dependencies": {
+    "@libsql/client": "^0.15.15",
+    "aws4fetch": "^1.0.20",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.26.0",
     "next": "16.2.12",
@@ -40,8 +42,8 @@
     "rxjs": "7.8.2"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.50.0",
-    "@cloudflare/workers-types": "5.20260801.1",
+    "@cloudflare/vite-plugin": "1.51.2",
+    "@cloudflare/workers-types": "5.20260811.1",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
@@ -57,11 +59,13 @@
     "typescript": "5.9.3",
     "vinext": "0.0.50",
     "vite": "8.2.0",
-    "wrangler": "4.118.0"
+    "wrangler": "4.120.1"
   },
   "overrides": {
     "find-my-way": "9.7.0",
     "postcss": "8.5.25",
+    "undici": "7.29.0",
+    "image-size": "2.0.2",
     "next": {
       "sharp": "0.35.3"
     }

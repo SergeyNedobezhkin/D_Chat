@@ -794,11 +794,11 @@ function preferredRecorderMime(kind: "voice" | "video"): string | undefined {
   const candidates =
     kind === "video"
       ? [
-          "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-          "video/mp4",
           "video/webm;codecs=vp9,opus",
           "video/webm;codecs=vp8,opus",
           "video/webm",
+          "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+          "video/mp4",
         ]
       : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
   return candidates.find((value) => MediaRecorder.isTypeSupported(value));
@@ -952,10 +952,12 @@ function VideoNote({
   src,
   durationMs = 0,
   author,
+  compact = false,
 }: {
   src: string;
   durationMs?: number;
   author: string;
+  compact?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -973,7 +975,11 @@ function VideoNote({
   };
 
   return (
-    <div className={`video-note ${playing ? "is-playing" : ""}`}>
+    <div
+      className={`video-note ${playing ? "is-playing" : ""} ${
+        compact ? "is-compact" : ""
+      }`}
+    >
       <video
         ref={videoRef}
         src={src}
@@ -1794,6 +1800,19 @@ export function DChatShell({
     updateTimer();
     const timer = window.setInterval(updateTimer, 250);
     return () => window.clearInterval(timer);
+  }, [recordingKind]);
+
+  useEffect(() => {
+    if (recordingKind !== "video") return;
+    const video = recorderVideoRef.current;
+    const stream = mediaStreamRef.current;
+    if (!video || !stream) return;
+    video.srcObject = stream;
+    video.muted = true;
+    void video.play().catch(() => undefined);
+    return () => {
+      if (video.srcObject === stream) video.srcObject = null;
+    };
   }, [recordingKind]);
 
   useEffect(() => {
@@ -2691,9 +2710,9 @@ export function DChatShell({
           kind === "video"
             ? {
                 facingMode: "user",
-                width: { ideal: 1280, max: 1920 },
+                width: { ideal: 720, max: 1080 },
                 height: { ideal: 720, max: 1080 },
-                aspectRatio: { ideal: 16 / 9 },
+                aspectRatio: { ideal: 1 },
                 frameRate: { ideal: 24, max: 30 },
               }
              : false,
@@ -2711,7 +2730,7 @@ export function DChatShell({
           ? {
               mimeType,
               ...(kind === "video"
-                ? { videoBitsPerSecond: 2_400_000 }
+                ? { videoBitsPerSecond: 1_400_000 }
                 : { audioBitsPerSecond: 96_000 }),
             }
           : undefined,
@@ -2734,7 +2753,7 @@ export function DChatShell({
         closeRecorderStream();
         setRecordingKind(null);
         recordingConversationIdRef.current = null;
-        if (discardRecordingRef.current || chunks.length === 0) {
+        if (discardRecordingRef.current) {
           discardRecordingRef.current = false;
           return;
         }
@@ -2744,6 +2763,12 @@ export function DChatShell({
             mimeType ||
             (kind === "voice" ? "audio/webm" : "video/webm"),
         });
+        if (blob.size === 0) {
+          setMediaError(
+            "Камера не передала данные. Проверьте разрешение на запись и повторите.",
+          );
+          return;
+        }
         setPendingMedia({
           conversationId,
           kind,
@@ -2756,14 +2781,6 @@ export function DChatShell({
       recorder.start(1_000);
       setRecordingKind(kind);
       setRecordingRequestKind(null);
-      if (kind === "video") {
-        window.setTimeout(() => {
-          if (recorderVideoRef.current) {
-            recorderVideoRef.current.srcObject = stream;
-            void recorderVideoRef.current.play().catch(() => undefined);
-          }
-        }, 0);
-      }
     } catch (error) {
       if (mediaCaptureRequestRef.current !== captureRequestId) return;
       mediaRecorderRef.current = null;
@@ -2787,7 +2804,14 @@ export function DChatShell({
 
   const stopMediaRecording = () => {
     const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") recorder.stop();
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.requestData();
+      } catch {
+        // Safari can reject requestData while it is already flushing on stop.
+      }
+      recorder.stop();
+    }
   };
 
   const cancelMediaRecording = () => {
@@ -2864,16 +2888,20 @@ export function DChatShell({
             body: formData,
           },
         );
-        if (!uploadResponse.ok) {
-          throw new Error(`Upload API returned ${uploadResponse.status}`);
-        }
-        const uploadPayload = (await uploadResponse.json()) as {
-          upload: {
+        const uploadPayload = (await uploadResponse.json().catch(() => ({}))) as {
+          upload?: {
             id: string;
             url: string;
             mimeType?: string;
           };
+          error?: { message?: string };
         };
+        if (!uploadResponse.ok || !uploadPayload.upload) {
+          throw new Error(
+            uploadPayload.error?.message ||
+              `Upload API returned ${uploadResponse.status}`,
+          );
+        }
         uploadedMediaId = uploadPayload.upload.id;
         const messageResponse = await fetch(
           `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
@@ -2895,10 +2923,16 @@ export function DChatShell({
             }),
           },
         );
-        if (!messageResponse.ok) {
-          throw new Error(`Media message API returned ${messageResponse.status}`);
+        const payload = (await messageResponse.json().catch(() => ({}))) as {
+          message?: ApiMessage;
+          error?: { message?: string };
+        };
+        if (!messageResponse.ok || !payload.message) {
+          throw new Error(
+            payload.error?.message ||
+              `Media message API returned ${messageResponse.status}`,
+          );
         }
-        const payload = (await messageResponse.json()) as { message: ApiMessage };
         appendMediaMessage(
           conversationId,
           mapApiMessage(payload.message, apiViewerId ?? ""),
@@ -2942,7 +2976,7 @@ export function DChatShell({
           ? "Видеосообщение отправлено"
           : "Голосовое сообщение отправлено",
       );
-    } catch {
+    } catch (error) {
       if (uploadedMediaId) {
         void fetch(`/api/media/${encodeURIComponent(uploadedMediaId)}`, {
           method: "DELETE",
@@ -2951,8 +2985,12 @@ export function DChatShell({
           keepalive: true,
         }).catch(() => undefined);
       }
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Не удалось загрузить запись";
       setMediaError(
-        "Медиа не загрузилось. Запись сохранена в предпросмотре — можно повторить.",
+        `${message}. Запись сохранена в предпросмотре — отправку можно повторить.`,
       );
     } finally {
       setMediaUploading(false);
@@ -5971,12 +6009,11 @@ export function DChatShell({
                 )}
                 {pendingMedia?.kind === "video" && (
                   <div className="pending-video">
-                    <video
-                      controls
-                      playsInline
-                      preload="metadata"
+                    <VideoNote
                       src={pendingMedia.url}
-                      aria-label="Предпросмотр видеосообщения"
+                      durationMs={pendingMedia.durationMs}
+                      author={displayUserName}
+                      compact
                     />
                   </div>
                 )}

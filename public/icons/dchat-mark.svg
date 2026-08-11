@@ -1,26 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
-  <title id="title">DChat</title>
-  <defs>
-    <linearGradient id="background" x1="56" y1="32" x2="456" y2="480" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#071426"/>
-      <stop offset="0.48" stop-color="#122f68"/>
-      <stop offset="1" stop-color="#705fe5"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(386 102) rotate(132) scale(276)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#48d7c0" stop-opacity="0.5"/>
-      <stop offset="1" stop-color="#48d7c0" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="mark" x1="116" y1="92" x2="418" y2="430" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#dce4ff"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" fill="url(#background)"/>
-  <rect width="512" height="512" fill="url(#glow)"/>
-  <circle cx="394" cy="112" r="126" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="2"/>
-  <circle cx="394" cy="112" r="82" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
-  <path d="M120 88h132c112 0 184 65 184 168S364 424 252 424H120V88Z" fill="url(#mark)"/>
-  <path d="M198 164h52c65 0 106 34 106 92s-41 92-106 92h-52V164Z" fill="#142f65"/>
-  <path d="m142 374-42 74 100-40-58-34Z" fill="url(#mark)"/>
-  <circle cx="414" cy="402" r="18" fill="#52dec8"/>
+  <title id="title">DIMARK DChat</title>
+  <rect width="512" height="512" fill="#fcfcfd"/>
+  <path fill="#ff3b44" d="M116 132h157a124 124 0 0 1 0 248H116v-56h157a68 68 0 0 0 0-136H116v-56Z"/>
 </svg>

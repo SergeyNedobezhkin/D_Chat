@@ -4930,10 +4930,10 @@ button,
   --line: rgba(32, 48, 72, 0.1);
   --line-strong: rgba(32, 48, 72, 0.17);
   --text: #172033;
-  --muted: #748096;
-  --muted-strong: #526078;
-  --accent: #3578e5;
-  --accent-bright: #2168d4;
+  --muted: #5f6c80;
+  --muted-strong: #46546b;
+  --accent: #2563c7;
+  --accent-bright: #174ea6;
   --accent-soft: rgba(53, 120, 229, 0.1);
   --mint: #27a786;
   --amber: #ca7b28;
@@ -4980,6 +4980,59 @@ body {
   background: rgba(250, 252, 255, 0.98);
   border-color: var(--line);
   color: var(--text);
+}
+
+.directory-footer {
+  border-color: rgba(35, 54, 81, 0.1);
+  background: #f8fafc;
+  color: var(--muted);
+}
+
+.directory-footer button {
+  border-color: rgba(15, 134, 111, 0.2);
+  background: #eaf7f3;
+  color: #0c715f;
+}
+
+.new-chat-members {
+  border-color: rgba(35, 54, 81, 0.12);
+  background: #f4f7fb;
+}
+
+.member-search-heading > span {
+  color: #344258;
+}
+
+.member-search-heading svg {
+  color: #0c715f;
+}
+
+.directory-search > span,
+.invite-entry {
+  border-color: rgba(35, 54, 81, 0.14);
+  background: #ffffff;
+  color: var(--muted);
+}
+
+.directory-results > button,
+.selected-member-chips > button {
+  color: #344258;
+}
+
+.directory-results > button:hover,
+.directory-results > button:focus-visible {
+  background: #eaf1fb;
+}
+
+.invite-entry button {
+  background: #e3edfd;
+  color: #174ea6;
+}
+
+.dialog-security {
+  border-color: rgba(15, 134, 111, 0.18);
+  background: #eef9f6;
+  color: #0c715f;
 }
 
 .brand-lockup small,
@@ -5400,6 +5453,10 @@ body {
   border-color: var(--line);
   background: #f5f8fc;
   color: var(--text);
+}
+
+.composer-reply strong {
+  color: #0c715f;
 }
 
 .photo-send-mode {
@@ -6647,6 +6704,13 @@ body {
   white-space: nowrap;
 }
 
+.settings-footer > span:not(.is-error) {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  color: #0c715f;
+}
+
 .settings-footer > span.is-error {
   color: #ef8c9d;
 }
@@ -7126,4 +7190,726 @@ body {
   border-color: rgba(53, 120, 229, 0.24);
   background: #e7f0ff;
   color: #2565c5;
+}
+
+/* Authoritative light surfaces and controls. Keep this block last: profile,
+   recorder and call-studio styles are declared after the base theme above. */
+
+.brand-lockup strong,
+.conversation-name,
+.conversation-meta,
+.chat-identity strong,
+.context-panel strong,
+.pinned-message strong,
+.dialog-card strong,
+.directory-contact strong,
+.new-chat-dialog legend,
+.new-chat-dialog label,
+.composer-picker,
+.profile-popover,
+.media-recorder {
+  color: var(--text);
+}
+
+.brand-lockup small,
+.conversation-preview,
+.chat-identity small,
+.context-panel small,
+.pinned-message small,
+.dialog-card small,
+.directory-contact small,
+.new-chat-dialog p,
+.picker-empty,
+.recorder-copy span,
+.pending-voice small {
+  color: var(--muted);
+}
+
+.classification-watermark {
+  color: #52647f;
+  opacity: 0.055;
+}
+
+.icon-button,
+.mobile-call-launch,
+.sidebar-collapse,
+.context-close,
+.picker-close {
+  border-color: transparent;
+  background: transparent;
+  color: #53627a;
+}
+
+.icon-button:hover:not(:disabled),
+.mobile-call-launch:hover:not(:disabled),
+.sidebar-collapse:hover,
+.context-close:hover,
+.picker-close:hover {
+  background: #eaf1fb;
+  color: #174ea6;
+}
+
+.icon-button.is-active {
+  border-color: rgba(37, 99, 199, 0.18);
+  background: #e5efff;
+  color: #174ea6;
+}
+
+.header-security,
+.status-pill,
+.member-role,
+.member-presence,
+.message-meta,
+.message-meta time {
+  color: var(--muted-strong);
+}
+
+.profile-popover {
+  background:
+    radial-gradient(circle at 92% 0, rgba(37, 99, 199, 0.09), transparent 12rem),
+    #ffffff;
+}
+
+.profile-auth-method,
+.settings-security,
+.access-security-copy {
+  border-color: rgba(15, 134, 111, 0.18);
+  background: #eef9f6;
+  color: #0c715f;
+}
+
+.profile-auth-method strong,
+.settings-security strong,
+.access-security-copy strong {
+  color: #125e51;
+}
+
+.profile-auth-method small,
+.settings-security small,
+.access-security-copy small {
+  color: #456b64;
+}
+
+.profile-settings,
+.profile-popover nav button,
+.profile-popover > button {
+  border-color: rgba(35, 54, 81, 0.1);
+  background: transparent;
+  color: #344258;
+}
+
+.profile-settings:hover,
+.profile-popover nav button:hover,
+.profile-popover > button:hover {
+  background: #eef4fc;
+  color: #174ea6;
+}
+
+.profile-admin {
+  border-color: rgba(37, 99, 199, 0.16);
+  background: #edf3ff;
+  color: #174ea6;
+}
+
+.composer-picker {
+  border-color: rgba(35, 54, 81, 0.14);
+  background:
+    radial-gradient(circle at 90% -10%, rgba(37, 99, 199, 0.08), transparent 16rem),
+    #ffffff;
+}
+
+.picker-header,
+.picker-footer {
+  border-color: rgba(35, 54, 81, 0.1);
+}
+
+.picker-header > div button,
+.picker-category button,
+.sticker-pack-row button {
+  color: var(--muted-strong);
+}
+
+.picker-header > div button.is-active,
+.picker-category button.is-active,
+.sticker-pack-row button.is-active {
+  border-color: rgba(37, 99, 199, 0.18);
+  background: #e6efff;
+  color: #174ea6;
+}
+
+.picker-search,
+.new-chat-dialog label input,
+.dialog-card input,
+.dialog-card textarea,
+.dialog-card select {
+  border-color: rgba(35, 54, 81, 0.14);
+  background: #f7f9fc;
+  color: var(--text);
+  color-scheme: light;
+}
+
+.picker-search input::placeholder,
+.new-chat-dialog input::placeholder,
+.dialog-card input::placeholder,
+.dialog-card textarea::placeholder {
+  color: #718096;
+}
+
+.message-context-menu {
+  border-color: rgba(35, 54, 81, 0.14);
+  background:
+    radial-gradient(circle at 100% 0, rgba(37, 99, 199, 0.08), transparent 10rem),
+    #ffffff;
+}
+
+.message-context-menu > button,
+.message-context-menu > button:disabled:hover {
+  color: #344258;
+}
+
+.message-context-menu > button:hover:not(:disabled),
+.message-context-menu > button:focus-visible:not(:disabled) {
+  background: #eaf1fb;
+  color: #174ea6;
+}
+
+.message-context-menu > button.is-danger {
+  color: #b4233a;
+}
+
+.media-recorder {
+  border-color: rgba(15, 134, 111, 0.18);
+  background:
+    linear-gradient(90deg, rgba(15, 134, 111, 0.055), transparent 52%),
+    #f8fbfd;
+  box-shadow: 0 10px 28px rgba(43, 60, 84, 0.09);
+}
+
+.recorder-copy strong {
+  color: #223049;
+}
+
+.media-error strong {
+  color: #b4233a;
+}
+
+.media-error span {
+  color: #7d3442;
+}
+
+.recorder-actions .recorder-cancel,
+.recorder-actions .recorder-stop,
+.recorder-actions .recorder-send {
+  border-color: rgba(35, 54, 81, 0.13);
+  background: #ffffff;
+  color: #344258;
+}
+
+.recorder-actions .recorder-stop {
+  border-color: rgba(180, 35, 58, 0.2);
+  background: #fff0f3;
+  color: #b4233a;
+}
+
+.recorder-actions .recorder-send {
+  border-color: #174ea6;
+  background: linear-gradient(145deg, #2f73d9, #1d58b3);
+  color: #ffffff;
+}
+
+.recorder-video-live,
+.pending-video {
+  width: min(220px, 42vw);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: #dfe7f1;
+  box-shadow:
+    0 0 0 2px rgba(37, 99, 199, 0.22),
+    0 14px 34px rgba(43, 60, 84, 0.17);
+}
+
+.recorder-video-live video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.recorder-video-live > span {
+  right: 50%;
+  bottom: 11px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #c9344d;
+  transform: translateX(50%);
+  font-size: 8px;
+}
+
+.pending-video {
+  display: grid;
+  place-items: center;
+}
+
+.pending-video .video-note.is-compact {
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+}
+
+.video-note.is-compact .video-note-play {
+  width: 48px;
+  height: 48px;
+}
+
+.settings-scrim {
+  background: rgba(45, 59, 80, 0.34);
+}
+
+.settings-dialog {
+  border-color: rgba(35, 54, 81, 0.14);
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: 0 28px 90px rgba(31, 45, 66, 0.24);
+}
+
+.settings-nav,
+.settings-content,
+.settings-footer {
+  border-color: rgba(35, 54, 81, 0.1);
+  background: #ffffff;
+  color: var(--text);
+}
+
+.settings-nav {
+  background: #f5f8fc;
+}
+
+.settings-nav > header small,
+.settings-content-head small,
+.profile-editor-hero > span > small,
+.profile-editor-hero > span > em,
+.settings-section-title small,
+.presence-grid small,
+.call-settings-hero small,
+.settings-note,
+.access-account-card small,
+.provider-row small,
+.settings-switch small,
+.settings-footer > span {
+  color: var(--muted);
+}
+
+.settings-nav nav button {
+  background: transparent;
+  color: #46546b;
+}
+
+.settings-nav nav button:hover {
+  background: #eaf1fb;
+  color: #174ea6;
+}
+
+.settings-nav nav button.is-active {
+  border-color: rgba(37, 99, 199, 0.18);
+  background: #e3edfd;
+  color: #174ea6;
+}
+
+.settings-content-head > button,
+.settings-footer > button,
+.avatar-actions button,
+.settings-signout {
+  border-color: rgba(35, 54, 81, 0.14);
+  background: #f5f8fc;
+  color: #344258;
+}
+
+.avatar-actions button.is-danger,
+.settings-signout {
+  border-color: rgba(180, 35, 58, 0.18);
+  background: #fff2f4;
+  color: #b4233a;
+}
+
+.settings-section,
+.profile-editor-hero,
+.call-settings-hero,
+.access-account-card,
+.provider-row,
+.settings-switch {
+  border-color: rgba(35, 54, 81, 0.11);
+  background: #f7f9fc;
+  color: var(--text);
+}
+
+.settings-fields label,
+.settings-textarea {
+  color: #46546b;
+}
+
+.settings-fields input,
+.settings-fields select,
+.settings-textarea textarea {
+  border-color: rgba(35, 54, 81, 0.15);
+  background: #ffffff;
+  color: #172033;
+  color-scheme: light;
+}
+
+.presence-grid > button,
+.wallpaper-grid button {
+  border-color: rgba(35, 54, 81, 0.12);
+  background: #ffffff;
+  color: #46546b;
+}
+
+.presence-grid > button.is-active,
+.wallpaper-grid button.is-active {
+  border-color: rgba(37, 99, 199, 0.25);
+  background: #e6efff;
+  color: #174ea6;
+}
+
+.provider-row > span:first-child,
+.settings-switch > span:first-child {
+  background: #e8effa;
+  color: #2459ad;
+}
+
+.provider-row strong,
+.settings-switch strong,
+.settings-section-title strong,
+.call-settings-hero strong,
+.access-account-card strong {
+  color: #172033;
+}
+
+.provider-row > a,
+.provider-row > b {
+  border-color: rgba(37, 99, 199, 0.18);
+  color: #174ea6;
+}
+
+.provider-row > b {
+  border-color: rgba(35, 54, 81, 0.12);
+  color: #53627a;
+}
+
+.provider-row > b.is-ready,
+.access-account-card em,
+.access-account-card > svg {
+  color: #0c715f;
+}
+
+.settings-switch > i {
+  border-color: rgba(35, 54, 81, 0.18);
+  background: #ccd5e2;
+}
+
+.settings-switch > i::after {
+  background: #ffffff;
+}
+
+.settings-switch input:checked + i {
+  border-color: #2563c7;
+  background: #2563c7;
+}
+
+.settings-switch input:checked + i::after {
+  background: #ffffff;
+}
+
+.settings-footer > button.settings-save,
+.primary-action,
+.recorder-send {
+  border-color: #174ea6;
+  background: linear-gradient(145deg, #2f73d9, #1d58b3);
+  color: #ffffff;
+}
+
+.sticker-tile {
+  color: #ffffff;
+}
+
+.context-hero > div button {
+  border-color: rgba(35, 54, 81, 0.12);
+  background: #f2f5f9;
+  color: #344258;
+}
+
+.context-hero > div button:hover,
+.context-hero > div button:focus-visible,
+.context-hero > div button.is-active {
+  border-color: rgba(37, 99, 199, 0.2);
+  background: #e6efff;
+  color: #174ea6;
+}
+
+.deal-card,
+.context-section {
+  border-color: rgba(35, 54, 81, 0.11);
+  background: #f4f7fb;
+  color: var(--text);
+}
+
+.section-title > span,
+.member-list > button,
+.context-links > button {
+  color: #344258;
+}
+
+.member-list > button,
+.context-links > button {
+  border-bottom-color: rgba(35, 54, 81, 0.09);
+}
+
+.member-list > button:hover,
+.member-list > button:focus-visible,
+.context-links > button:hover,
+.context-links > button:focus-visible {
+  background: #eaf1fb;
+}
+
+.context-security {
+  border-color: rgba(12, 113, 95, 0.18);
+  background: #eef9f6;
+  color: #0c715f;
+}
+
+.context-security strong {
+  color: #0c715f;
+}
+
+.context-security small {
+  color: #346e63;
+}
+
+.resource-tabs > button {
+  color: #46546b;
+}
+
+.resource-tabs > button:hover,
+.resource-tabs > button:focus-visible {
+  background: #eef3fa;
+  color: #174ea6;
+}
+
+.resource-tabs > button.is-active {
+  border-color: rgba(37, 99, 199, 0.2);
+  background: #e3edfd;
+  color: #174ea6;
+}
+
+.resource-tabs b {
+  background: #ffffff;
+  color: inherit;
+}
+
+.resource-media-card,
+.resource-link-card {
+  border-color: rgba(35, 54, 81, 0.11);
+  background: #f4f7fb;
+  color: #344258;
+}
+
+.resource-media-card:hover,
+.resource-link-card:hover,
+.resource-link-card:focus-visible {
+  border-color: rgba(37, 99, 199, 0.2);
+  background: #eaf1fb;
+}
+
+.resource-preview {
+  background: #e7edf6;
+  color: #2459ad;
+}
+
+.resource-copy strong,
+.resource-link-card strong {
+  color: var(--text);
+}
+
+.resource-copy small,
+.resource-link-card small {
+  color: var(--muted);
+}
+
+.resource-copy > span,
+.resource-link-card em {
+  color: #46546b;
+}
+
+.resource-copy audio {
+  color-scheme: light;
+}
+
+.resource-media-card > a {
+  border-color: rgba(37, 99, 199, 0.18);
+  background: #e3edfd;
+  color: #174ea6;
+}
+
+.message-search-panel input {
+  border-color: rgba(35, 54, 81, 0.15);
+  background: #ffffff;
+  color: var(--text);
+  color-scheme: light;
+}
+
+.message-search-panel input::placeholder {
+  color: #65758c;
+}
+
+.message-search-panel input:focus {
+  border-color: rgba(37, 99, 199, 0.45);
+  box-shadow: 0 0 0 3px rgba(37, 99, 199, 0.1);
+}
+
+.call-card {
+  color: #edf3ff;
+  color-scheme: dark;
+}
+
+.call-card > strong {
+  color: #edf3ff;
+}
+
+.call-card .call-state,
+.call-card > small {
+  color: #aab7ca;
+}
+
+.call-card .call-controls button {
+  color: #c3cedd;
+}
+
+.call-card .call-controls button:disabled {
+  color: #b6c2d3;
+  opacity: 0.62;
+}
+
+.call-card .call-controls button.is-active {
+  color: #82e0c6;
+}
+
+.call-card .call-controls button.is-off,
+.call-card .call-controls button.hangup {
+  color: #ffadba;
+}
+
+.call-card .call-device-panel,
+.call-card .call-device-panel label,
+.call-card .call-device-panel label > span {
+  color: #b9c6d8;
+}
+
+.report-dialog fieldset label {
+  color: #344258;
+}
+
+.report-dialog fieldset label:hover,
+.report-dialog fieldset label:focus-within {
+  background: #eef3fa;
+  color: #172033;
+}
+
+.report-dialog input[type="radio"] {
+  accent-color: #2563c7;
+}
+
+.report-dialog textarea {
+  border-color: rgba(35, 54, 81, 0.15);
+  background: #ffffff;
+  color: #172033;
+  color-scheme: light;
+}
+
+.report-dialog textarea::placeholder {
+  color: #65758c;
+}
+
+.report-submit {
+  border-color: rgba(166, 31, 54, 0.2);
+  background: #fff0f3;
+  color: #a61f36;
+}
+
+.report-submit:hover,
+.report-submit:focus-visible {
+  border-color: rgba(166, 31, 54, 0.32);
+  background: #ffe5ea;
+  color: #8f172b;
+}
+
+.forward-dialog blockquote {
+  border-left-color: #0f8670;
+  background: #eef9f6;
+}
+
+.forward-dialog blockquote strong {
+  color: #0c715f;
+}
+
+.forward-dialog blockquote span {
+  color: #46546b;
+}
+
+.forward-chat-list > button {
+  color: #172033;
+}
+
+.forward-chat-list > button:hover,
+.forward-chat-list > button:focus-visible {
+  border-color: rgba(37, 99, 199, 0.16);
+  background: #eaf1fb;
+}
+
+.forward-chat-list strong {
+  color: #172033;
+}
+
+.forward-chat-list small {
+  color: #5f6c80;
+}
+
+.forward-chat-list > button > svg {
+  color: #2459ad;
+}
+
+@media (max-width: 720px) {
+  .recorder-video-live,
+  .pending-video {
+    width: min(190px, 52vw);
+  }
+}
+
+@media (max-width: 767px) {
+  .mobile-nav {
+    border-top-color: #d8e0ec;
+    background: rgba(255, 255, 255, 0.97);
+    box-shadow: 0 -10px 28px rgba(31, 45, 66, 0.08);
+    color-scheme: light;
+  }
+
+  .mobile-nav button {
+    color: #53627a;
+  }
+
+  .mobile-nav button:hover,
+  .mobile-nav button:focus-visible {
+    background: #eef4fc;
+    color: #174ea6;
+  }
+
+  .mobile-nav button.active {
+    background: #e6efff;
+    color: #174ea6;
+  }
+
+  .mobile-nav button svg,
+  .mobile-nav button span {
+    color: inherit;
+  }
 }

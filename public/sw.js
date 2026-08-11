@@ -2,7 +2,7 @@
 
 "use strict";
 
-const SW_VERSION = "dchat-pwa-v2";
+const SW_VERSION = "dchat-pwa-v3";
 const CACHE_PREFIX = "dchat-pwa-";
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${SW_VERSION}`;
 const STATIC_CACHE = `${CACHE_PREFIX}static-${SW_VERSION}`;

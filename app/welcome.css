@@ -1039,7 +1039,7 @@
 
 .welcome-screen {
   --welcome-ink: #172033;
-  --welcome-muted: #748096;
+  --welcome-muted: #5f6c80;
   --welcome-line: rgba(36, 54, 80, 0.12);
   color: var(--welcome-ink);
   background:
@@ -1106,5 +1106,70 @@
 .welcome-auth-copy p,
 .welcome-returning p,
 .welcome-brand small {
-  color: #748096;
+  color: var(--welcome-muted);
+}
+
+.welcome-auth h1,
+.welcome-returning h1 {
+  color: var(--welcome-ink);
+}
+
+.welcome-kicker {
+  color: #2459ad;
+}
+
+.welcome-auth-tabs button {
+  color: #46546b;
+}
+
+.welcome-auth-tabs button.is-active {
+  background: #e3edfd;
+  color: #174ea6;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 199, 0.16);
+}
+
+.welcome-provider strong {
+  color: #172033;
+}
+
+.welcome-provider small,
+.welcome-divider,
+.welcome-security-note {
+  color: var(--welcome-muted);
+}
+
+.welcome-field > span:first-child {
+  color: #46546b;
+}
+
+.welcome-input-wrap {
+  color: #53627a;
+}
+
+.welcome-input-wrap input::placeholder {
+  color: #718096;
+}
+
+.welcome-password-toggle {
+  color: #53627a;
+}
+
+.welcome-password-toggle:hover {
+  background: #eaf1fb;
+  color: #174ea6;
+}
+
+.welcome-auth-unavailable,
+.welcome-provider-loading {
+  border-color: rgba(36, 54, 80, 0.12);
+  background: #f5f7fa;
+  color: var(--welcome-muted);
+}
+
+.welcome-auth-unavailable strong {
+  color: var(--welcome-ink);
+}
+
+.welcome-auth-unavailable small {
+  color: var(--welcome-muted);
 }

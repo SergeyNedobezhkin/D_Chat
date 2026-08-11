@@ -107,7 +107,7 @@ test("mobile welcome uses a dedicated scene and the service worker refreshes the
   ]);
 
   assert.match(experience, /welcome-dchat-v2-mobile\.webp/);
-  assert.match(worker, /dchat-pwa-v2/);
+  assert.match(worker, /dchat-pwa-v3/);
   assert.match(worker, /\/icons\/dchat-mark\.svg/);
 });
 
