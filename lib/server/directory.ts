@@ -25,14 +25,6 @@ export async function searchTenantUsers(
   query: string,
   limit: number,
 ): Promise<DirectoryUser[]> {
-  if (viewer.accountType !== "internal") {
-    throw new ApiError(
-      403,
-      "DIRECTORY_FORBIDDEN",
-      "Customer accounts cannot browse the corporate directory.",
-    );
-  }
-
   const normalized = query.trim().toLocaleLowerCase("en-US");
   if (normalized.length > 100) {
     throw new ApiError(400, "INVALID_QUERY", "q must not exceed 100 characters.");

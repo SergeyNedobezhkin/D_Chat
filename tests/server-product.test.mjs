@@ -42,16 +42,20 @@ test("an owner can create an empty chat and add participants later", async () =>
 });
 
 test("the authenticated administrator role reaches the admin navigation immediately", async () => {
-  const [experience, shell] = await Promise.all([
+  const [experience, shell, page] = await Promise.all([
     source("app/DChatExperience.tsx"),
     source("app/DChatShell.tsx"),
+    source("app/admin/page.tsx"),
   ]);
 
   assert.match(experience, /role: payload\.viewer\.role/);
   assert.match(experience, /role: auth\.viewer\.role/);
-  assert.match(shell, /\["owner", "admin", "super_admin"\]/);
+  assert.match(shell, /\["owner", "admin"\]/);
   assert.match(shell, /viewerIsAdmin &&/);
   assert.match(shell, /href="\/admin"/);
+  assert.match(page, /viewer\.role === "owner" \|\| viewer\.role === "admin"/);
+  assert.match(page, /viewer\.accountType === "internal"/);
+  assert.match(page, /redirect\("\/"\)/);
 });
 
 test("directory search and chat membership remain tenant scoped", async () => {
@@ -63,7 +67,7 @@ test("directory search and chat membership remain tenant scoped", async () => {
 
   assert.match(directory, /tenant_id = \?/);
   assert.match(directory, /status = 'active'/);
-  assert.match(directory, /Customer accounts cannot browse/);
+  assert.doesNotMatch(directory, /Customer accounts cannot browse/);
   assert.match(directory, /LIKE \? ESCAPE/);
   assert.match(route, /requireViewer\(request\)/);
   assert.match(route, /ensureD1Schema\(\)/);
@@ -76,17 +80,26 @@ test("directory search and chat membership remain tenant scoped", async () => {
   assert.doesNotMatch(conversations, /const candidates = await db/);
 });
 
-test("contacts open the real tenant directory and can create a direct chat", async () => {
-  const shell = await source("app/DChatShell.tsx");
+test("contacts are persisted, searchable and can create a direct chat", async () => {
+  const [shell, contacts, route] = await Promise.all([
+    source("app/DChatShell.tsx"),
+    source("lib/server/contacts.ts"),
+    source("app/api/contacts/route.ts"),
+  ]);
 
   assert.match(shell, /const openDirectory = \(\) =>/);
   assert.match(shell, /\/api\/users\/search\?q=/);
+  assert.match(shell, /\/api\/contacts\?limit=100/);
+  assert.match(shell, /const toggleContact = async/);
   assert.match(shell, /const openDirectConversation = async \(user: ApiUser\)/);
   assert.match(shell, /kind: "direct"/);
   assert.match(shell, /onClick=\{openDirectory\}/);
   assert.match(shell, />Контакты</);
-  assert.match(shell, /Доступ к каталогу ограничен/);
-  assert.match(shell, /Клиенты видят участников своих встреч/);
+  assert.match(contacts, /owner_user_id = \?/);
+  assert.match(contacts, /INSERT OR IGNORE INTO contacts/);
+  assert.match(contacts, /DELETE FROM contacts/);
+  assert.match(route, /requireSameOriginMutation\(request\)/);
+  assert.match(route, /export async function DELETE/);
   assert.doesNotMatch(shell, /className="workspace-card"/);
 });
 
@@ -164,20 +177,21 @@ test("invite onboarding keeps the bearer secret out of navigation state and crea
   assert.match(session, /HttpOnly; SameSite=Lax/);
 });
 
-test("customer contour is enforced for reads and empty chat membership is never guessed", async () => {
+test("approved users share normal chats and empty chat membership is never guessed", async () => {
   const [access, conversations] = await Promise.all([
     source("lib/server/access.ts"),
     source("lib/server/conversation-mutations.ts"),
   ]);
-  const contourPosition = access.indexOf('viewer.accountType === "customer"');
-  const postPosition = access.indexOf('if (capability === "post")');
-  assert.ok(contourPosition > 0 && contourPosition < postPosition);
+  assert.doesNotMatch(access, /viewer\.accountType === "customer"/);
+  assert.match(access, /eq\(members\.userId, viewer\.id\)/);
+  assert.match(access, /eq\(members\.tenantId, viewer\.tenantId\)/);
   assert.match(access, /CONVERSATION_NOT_FOUND/);
+  assert.doesNotMatch(conversations, /Customer users can only join/);
   assert.match(conversations, /requestedIds\.length > 0[\s\S]+:\s*\[\]/);
   assert.doesNotMatch(conversations, /const candidates = await db/);
 });
 
-test("customer invitations stay guest-only and admin invitation routes require internal admins", async () => {
+test("legacy external invitations stay constrained while the admin UI issues normal DChat invites", async () => {
   const [service, adminListRoute, adminRevokeRoute, adminConsole] =
     await Promise.all([
       source("lib/server/invitations.ts"),
@@ -205,14 +219,10 @@ test("customer invitations stay guest-only and admin invitation routes require i
     assert.match(route, /requireAdmin\(viewer\)/);
   }
 
-  assert.match(
-    adminConsole,
-    /accountType === "customer"[\s\S]{0,80}\? \["guest"\]/,
-  );
-  assert.match(
-    adminConsole,
-    /nextAccountType === "customer"[\s\S]{0,100}setRole\("guest"\)/,
-  );
+  assert.match(adminConsole, /const accountType = "internal" as const/);
+  assert.match(adminConsole, /option !== "guest"/);
+  assert.doesNotMatch(adminConsole, /nextAccountType === "customer"/);
+  assert.doesNotMatch(adminConsole, /<option value="customer">/);
 });
 
 test("invitation acceptance revalidates target governance and channel posting rights", async () => {
@@ -356,7 +366,7 @@ test("message reporting and admin mutations enforce RBAC, owner safety and audit
   }
 });
 
-test("working chats and customer meetings are persisted and governed separately", async () => {
+test("legacy meeting records remain migration-compatible without shaping the new chat UI", async () => {
   const [schema, mutation, chat, admin, demo, migration, schemaInit] =
     await Promise.all([
       source("db/schema.ts"),
@@ -389,4 +399,30 @@ test("working chats and customer meetings are persisted and governed separately"
     schemaInit,
     /UPDATE conversations SET room_type = 'meeting' WHERE kind = 'customer'/,
   );
+});
+
+test("chat owners can remove participants and delete a conversation through guarded APIs", async () => {
+  const [shell, mutations, memberRoute, conversationRoute] = await Promise.all([
+    source("app/DChatShell.tsx"),
+    source("lib/server/conversation-mutations.ts"),
+    source("app/api/conversations/[conversationId]/members/route.ts"),
+    source("app/api/conversations/[conversationId]/route.ts"),
+  ]);
+
+  assert.match(mutations, /export async function removeConversationMember/);
+  assert.match(mutations, /conversation\.member\.remove/);
+  assert.match(mutations, /export async function deleteConversation/);
+  assert.match(mutations, /conversation\.delete/);
+  assert.match(mutations, /access\.membership\.role === "owner"/);
+  assert.doesNotMatch(mutations, /participant\.accountType === "customer"/);
+  assert.doesNotMatch(mutations, /target\.accountType === "customer"/);
+  assert.match(memberRoute, /export async function DELETE/);
+  assert.match(conversationRoute, /export async function DELETE/);
+  for (const route of [memberRoute, conversationRoute]) {
+    assert.match(route, /requireSameOriginMutation\(request\)/);
+    assert.match(route, /requireViewer\(request\)/);
+    assert.match(route, /ensureD1Schema\(\)/);
+  }
+  assert.match(shell, /deleteSelectedConversation/);
+  assert.match(shell, /removeSelectedMember/);
 });

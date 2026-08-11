@@ -10,16 +10,49 @@ PERSISTENCE_ROOT="/data/wrangler"
 # schema-init predates Wrangler-managed migrations. The baseline only records a
 # migration when all of its durable schema is already present, so old volumes
 # receive just the missing migrations and fresh volumes still start at 0000.
-CI=1 node "$WRANGLER" d1 execute DB \
+BASELINE_LOG="/tmp/dchat-baseline.log"
+set +e
+CI=1 timeout --signal=TERM --kill-after=2s 15s node "$WRANGLER" d1 execute DB \
   --local \
   --config "$MIGRATION_CONFIG" \
   --persist-to "$PERSISTENCE_ROOT" \
-  --file /usr/local/lib/dchat/d1-baseline.sql
+  --file /usr/local/lib/dchat/d1-baseline.sql >"$BASELINE_LOG" 2>&1
+BASELINE_STATUS=$?
+set -e
+cat "$BASELINE_LOG"
 
-CI=1 node "$WRANGLER" d1 migrations apply DB \
+# Wrangler can keep its local Miniflare process alive after printing the complete
+# successful D1 result. Accept only that known timeout shape; incomplete or failed
+# output still stops the container before the application is exposed.
+if [ "$BASELINE_STATUS" -ne 0 ]; then
+  if [ "$BASELINE_STATUS" -ne 124 ] || \
+    ! grep -q '"success": true' "$BASELINE_LOG" || \
+    grep -q '"success": false' "$BASELINE_LOG" || \
+    ! tail -n 1 "$BASELINE_LOG" | grep -q '^]$'; then
+    exit "$BASELINE_STATUS"
+  fi
+fi
+
+MIGRATIONS_LOG="/tmp/dchat-migrations.log"
+LAST_MIGRATION="$(node -e 'const fs=require("node:fs");const j=JSON.parse(fs.readFileSync("/app/migrations/meta/_journal.json","utf8"));process.stdout.write(j.entries.at(-1)?.tag||"")')"
+set +e
+CI=1 timeout --signal=TERM --kill-after=2s 15s node "$WRANGLER" d1 migrations apply DB \
   --local \
   --config "$MIGRATION_CONFIG" \
-  --persist-to "$PERSISTENCE_ROOT"
+  --persist-to "$PERSISTENCE_ROOT" >"$MIGRATIONS_LOG" 2>&1
+MIGRATIONS_STATUS=$?
+set -e
+cat "$MIGRATIONS_LOG"
+
+if [ "$MIGRATIONS_STATUS" -ne 0 ]; then
+  if [ "$MIGRATIONS_STATUS" -ne 124 ]; then
+    exit "$MIGRATIONS_STATUS"
+  fi
+  if ! grep -q 'No migrations to apply' "$MIGRATIONS_LOG" && \
+    ! grep -F "$LAST_MIGRATION.sql" "$MIGRATIONS_LOG" | grep -q '✅'; then
+    exit "$MIGRATIONS_STATUS"
+  fi
+fi
 
 set -- \
   node "$WRANGLER" dev \

@@ -5,8 +5,6 @@ import {
   Archive,
   ArrowLeft,
   Bell,
-  BriefcaseBusiness,
-  CalendarClock,
   Check,
   CheckCheck,
   ChevronRight,
@@ -27,14 +25,14 @@ import {
   MessageCircleMore,
   Mic,
   MicOff,
-  MoreHorizontal,
   MonitorUp,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Pause,
   Phone,
   PhoneOff,
-  Pin,
+  Play,
   Reply,
   Search,
   Send,
@@ -71,7 +69,7 @@ import {
 } from "./ProfileSettingsDialog";
 
 type Contour = "internal" | "external";
-type ChatFilter = "all" | "unread" | "meetings";
+type ChatFilter = "all" | "unread" | "groups";
 type ComposerPickerTab = "emoji" | "stickers";
 type StickerCategory = "recent" | "work" | "emotion" | "status" | "seasonal";
 
@@ -171,6 +169,7 @@ type ApiUser = {
   statusExpiresAt?: string | null;
   accentColor?: "sapphire" | "emerald" | "amethyst" | "coral" | "champagne";
   profileBadge?: "none" | "expert" | "leader" | "creator" | "trusted";
+  isContact?: boolean;
 };
 
 type ApiMessage = {
@@ -296,6 +295,9 @@ type PendingMedia = {
 type PendingAttachment = {
   conversationId: string;
   file: File;
+  originalFile: File;
+  compressedFile?: File;
+  sendMode: "compressed" | "original";
 };
 
 type ConversationMediaResource = {
@@ -343,7 +345,7 @@ type ReportReason =
 
 const emptyWorkspaceConversation: Conversation = {
   id: "empty-workspace",
-  title: "Рабочее пространство готово",
+  title: "DChat",
   initials: "D",
   color: "blue",
   preview: "Создайте первый рабочий чат",
@@ -367,10 +369,9 @@ const demoConversations: Conversation[] = [
     preview: "Мария: Подтверждаем встречу на 15:30",
     time: "12:44",
     unread: 3,
-    contour: "external",
+    contour: "internal",
     kind: "group",
-    roomType: "meeting",
-    verified: true,
+    roomType: "chat",
   },
   {
     id: "product",
@@ -442,7 +443,7 @@ const northMessages: Message[] = [
     author: "DChat",
     initials: "D",
     color: "system",
-    text: "Мария Волкова присоединилась к чату. Гостевой доступ действует 7 дней.",
+    text: "Мария Волкова присоединилась к чату.",
     time: "09:14",
     system: true,
   },
@@ -501,7 +502,7 @@ const fallbackMessages: Record<string, Message[]> = {
       author: "Илья Соколов",
       initials: "ИС",
       color: "mint",
-      text: "Макеты основного чата готовы к просмотру. Добавил гостевые состояния и offline-режим.",
+      text: "Макеты основного чата готовы к просмотру. Добавил мобильные состояния и offline-режим.",
       time: "11:58",
       reactions: [{ emoji: "🔥", count: 4 }],
     },
@@ -512,7 +513,7 @@ const fallbackMessages: Record<string, Message[]> = {
       author: "Анна Крылова",
       initials: "АК",
       color: "rose",
-      text: "Давайте синхронизируемся после обеда. Хочу сверить роли для гостевого доступа.",
+      text: "Давайте синхронизируемся после обеда. Хочу сверить роли доступа.",
       time: "10:21",
     },
   ],
@@ -536,7 +537,7 @@ const conversationRoleLabel: Record<
   owner: "Владелец",
   admin: "Администратор",
   member: "Участник",
-  guest: "Гость",
+  guest: "Участник",
 };
 
 const avatarColors = ["blue", "mint", "rose", "violet", "amber", "slate"];
@@ -733,6 +734,38 @@ function normalizedUploadFile(file: File): File {
     : file;
 }
 
+async function compressedChatImage(file: File): Promise<File | undefined> {
+  if (!file.type.startsWith("image/") || /image\/(gif|svg\+xml)/i.test(file.type)) {
+    return undefined;
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const maxSide = 1920;
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) return undefined;
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.82),
+    );
+    if (!blob || blob.size >= file.size) return undefined;
+    const baseName = file.name.replace(/\.[^.]+$/u, "") || "photo";
+    return new File([blob], `${baseName}.jpg`, {
+      type: "image/jpeg",
+      lastModified: Date.now(),
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
 async function writeClipboardText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
     try {
@@ -863,13 +896,11 @@ function mapApiConversation(
       : (conversation.lastMessagePreview ?? "Рабочая переписка"),
     time: formatMessageTime(conversation.lastMessageAt),
     unread: conversation.unreadCount,
-    contour: conversation.kind === "customer" ? "external" : "internal",
+    contour: "internal",
     kind: conversation.kind === "customer" ? "group" : conversation.kind,
-    roomType:
-      conversation.roomType ??
-      (conversation.kind === "customer" ? "meeting" : "chat"),
+    roomType: "chat",
     source: "api",
-    verified: conversation.kind === "customer",
+    verified: false,
     securityLevel: conversation.securityLevel,
     canPost: conversation.canPost,
     crm: conversation.crm,
@@ -914,6 +945,79 @@ function IconButton({
     >
       {children}
     </button>
+  );
+}
+
+function VideoNote({
+  src,
+  durationMs = 0,
+  author,
+}: {
+  src: string;
+  durationMs?: number;
+  author: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [seconds, setSeconds] = useState(durationMs / 1000);
+
+  const togglePlayback = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      await video.play().catch(() => undefined);
+    } else {
+      video.pause();
+    }
+  };
+
+  return (
+    <div className={`video-note ${playing ? "is-playing" : ""}`}>
+      <video
+        ref={videoRef}
+        src={src}
+        playsInline
+        preload="metadata"
+        aria-label={`Видеосообщение от ${author}`}
+        onClick={() => void togglePlayback()}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setProgress(0);
+        }}
+        onLoadedMetadata={(event) => {
+          if (Number.isFinite(event.currentTarget.duration)) {
+            setSeconds(event.currentTarget.duration);
+          }
+        }}
+        onTimeUpdate={(event) => {
+          const video = event.currentTarget;
+          setProgress(video.duration ? video.currentTime / video.duration : 0);
+          setSeconds(Math.max(0, video.duration - video.currentTime));
+        }}
+      />
+      <svg className="video-note-progress" viewBox="0 0 120 120" aria-hidden="true">
+        <circle cx="60" cy="60" r="56" />
+        <circle
+          className="video-note-progress-value"
+          cx="60"
+          cy="60"
+          r="56"
+          style={{ strokeDashoffset: 351.86 * (1 - progress) }}
+        />
+      </svg>
+      <button
+        type="button"
+        className="video-note-play"
+        onClick={() => void togglePlayback()}
+        aria-label={playing ? "Пауза" : "Воспроизвести видеосообщение"}
+      >
+        {playing ? <Pause size={22} /> : <Play size={23} fill="currentColor" />}
+      </button>
+      <span className="video-note-duration">{formatDuration(seconds)}</span>
+    </div>
   );
 }
 
@@ -1018,6 +1122,7 @@ export function DChatShell({
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [directoryQuery, setDirectoryQuery] = useState("");
   const [directoryUsers, setDirectoryUsers] = useState<ApiUser[]>([]);
+  const [contactIds, setContactIds] = useState<string[]>([]);
   const [directoryLoading, setDirectoryLoading] = useState(false);
   const [directoryError, setDirectoryError] = useState("");
   const [directoryRestricted, setDirectoryRestricted] = useState(false);
@@ -1028,7 +1133,6 @@ export function DChatShell({
     string | null
   >(null);
   const [newChatTitle, setNewChatTitle] = useState("");
-  const [newChatContour, setNewChatContour] = useState<Contour>("internal");
   const [creatingChat, setCreatingChat] = useState(false);
   const [newChatUserQuery, setNewChatUserQuery] = useState("");
   const [userSearchResults, setUserSearchResults] = useState<ApiUser[]>([]);
@@ -1099,6 +1203,11 @@ export function DChatShell({
   const [pendingMedia, setPendingMedia] = useState<PendingMedia | null>(null);
   const [pendingAttachment, setPendingAttachment] =
     useState<PendingAttachment | null>(null);
+  const [attachmentProcessing, setAttachmentProcessing] = useState(false);
+  const [mediaPreview, setMediaPreview] = useState<{
+    url: string;
+    name: string;
+  } | null>(null);
   const [attachmentUploading, setAttachmentUploading] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
   const [mediaError, setMediaError] = useState("");
@@ -1115,7 +1224,7 @@ export function DChatShell({
   >([]);
   const [apiViewerId, setApiViewerId] = useState<string | null>(null);
   const [viewerIsAdmin, setViewerIsAdmin] = useState(() =>
-    ["owner", "admin", "super_admin"].includes(currentUser.role ?? ""),
+    ["owner", "admin"].includes(currentUser.role ?? ""),
   );
   const [loadedMessageChatIds, setLoadedMessageChatIds] = useState<string[]>([]);
   const [messageCursorsByChat, setMessageCursorsByChat] = useState<
@@ -1169,6 +1278,7 @@ export function DChatShell({
   });
   const callCursorRef = useRef("");
   const callOfferSentRef = useRef(false);
+  const callIceRestartedRef = useRef(false);
   const callEndingRef = useRef(false);
   const callPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const callAttemptRef = useRef(0);
@@ -1183,6 +1293,15 @@ export function DChatShell({
     emptyWorkspaceConversation;
   const selectedActiveMembers =
     selected.members?.filter((member) => member.status !== "disabled") ?? [];
+  const selectedViewerMembership = selected.members?.find(
+    (member) => member.id === apiViewerId,
+  );
+  const canManageSelectedConversation =
+    viewerIsAdmin ||
+    selectedViewerMembership?.conversationRole === "owner" ||
+    selectedViewerMembership?.conversationRole === "admin";
+  const canDeleteSelectedConversation =
+    viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner";
   const canStartCall =
     featureFlags.calls !== false &&
     dataMode === "api" &&
@@ -1199,7 +1318,7 @@ export function DChatShell({
           : selectedActiveMembers.length !== 2
             ? "Для звонка нужен ровно один активный собеседник"
             : "";
-  const messages = messagesByChat[selected.id] ?? [
+  const messages = selected.id === emptyWorkspaceConversation.id ? [] : messagesByChat[selected.id] ?? [
     {
       id: `empty-${selected.id}`,
       author: "DChat",
@@ -1222,8 +1341,7 @@ export function DChatShell({
     (selected.securityLevel ?? "standard") === "standard" ||
     (selected.securityLevel === "confidential" && viewerIsAdmin);
   const canForwardFromSelectedConversation =
-    (selected.securityLevel ?? "standard") === "standard" &&
-    selected.contour === "internal";
+    (selected.securityLevel ?? "standard") === "standard";
   const unreadTotal = conversationItems.reduce(
     (total, conversation) => total + conversation.unread,
     0,
@@ -1277,7 +1395,8 @@ export function DChatShell({
   const selectedMembers =
     selected.members && selected.members.length > 0
       ? selected.members
-      : [
+      : dataMode === "demo"
+        ? [
           {
             id: "demo-owner",
             displayName: viewerProfile?.displayName ?? currentUser.name,
@@ -1285,13 +1404,9 @@ export function DChatShell({
             canPost: true,
           },
           {
-            id: "demo-customer",
-            displayName:
-              selected.contour === "external" ? "Мария Волкова" : "Илья Соколов",
-            conversationRole:
-              selected.contour === "external"
-                ? ("guest" as const)
-                : ("member" as const),
+            id: "demo-maria",
+            displayName: "Мария Волкова",
+            conversationRole: "member" as const,
             canPost: true,
           },
           {
@@ -1300,7 +1415,8 @@ export function DChatShell({
             conversationRole: "member" as const,
             canPost: true,
           },
-        ];
+          ]
+        : [];
 
   const visibleConversations = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("ru");
@@ -1309,7 +1425,7 @@ export function DChatShell({
       const matchesFilter =
         filter === "all" ||
         (filter === "unread" && conversation.unread > 0) ||
-        (filter === "meetings" && conversation.roomType === "meeting");
+        (filter === "groups" && conversation.kind === "group");
       const matchesQuery =
         !normalizedQuery ||
         `${conversation.title} ${conversation.preview}`
@@ -1468,8 +1584,8 @@ export function DChatShell({
               displayName: "Мария Волкова",
               email: "m.volkova@north.example",
               jobTitle: "Руководитель проекта",
-              role: "customer",
-              accountType: "customer",
+              role: "member",
+              accountType: "internal",
               presenceState: "available",
             },
             {
@@ -1500,6 +1616,29 @@ export function DChatShell({
           );
           return;
         }
+        const contactsResponse = await fetch("/api/contacts?limit=100", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { accept: "application/json" },
+          signal: controller.signal,
+        });
+        const contactsPayload = (await contactsResponse.json().catch(() => ({}))) as {
+          contacts?: ApiUser[];
+          error?: { message?: string };
+        };
+        if (!contactsResponse.ok) {
+          throw new Error(contactsPayload.error?.message || "Контакты недоступны");
+        }
+        const savedContacts = (contactsPayload.contacts ?? []).filter(
+          (user) => user.id && user.displayName && user.id !== apiViewerId,
+        );
+        const savedIds = savedContacts.map((user) => user.id);
+        setContactIds(savedIds);
+        if (!directoryQuery.trim()) {
+          setDirectoryUsers(savedContacts.map((user) => ({ ...user, isContact: true })));
+          return;
+        }
+
         const response = await fetch(
           `/api/users/search?q=${encodeURIComponent(directoryQuery.trim())}&limit=50`,
           {
@@ -1513,19 +1652,12 @@ export function DChatShell({
           users?: ApiUser[];
           error?: { message?: string };
         };
-        if (!response.ok) {
-          if (response.status === 403) {
-            setDirectoryRestricted(true);
-            throw new Error(
-              "Контакты компании доступны сотрудникам. Клиенты видят участников своих встреч.",
-            );
-          }
-          throw new Error(payload.error?.message || "Каталог недоступен");
-        }
+        if (!response.ok) throw new Error(payload.error?.message || "Поиск недоступен");
+        const savedSet = new Set(savedIds);
         setDirectoryUsers(
-          (payload.users ?? []).filter(
-            (user) => user.id && user.displayName && user.id !== apiViewerId,
-          ),
+          (payload.users ?? [])
+            .filter((user) => user.id && user.displayName && user.id !== apiViewerId)
+            .map((user) => ({ ...user, isContact: savedSet.has(user.id) })),
         );
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
@@ -1565,8 +1697,8 @@ export function DChatShell({
               id: "demo-maria",
               displayName: "Мария Волкова",
               email: "m.volkova@north.example",
-              role: "customer",
-              accountType: "customer",
+              role: "member",
+              accountType: "internal",
             },
             {
               id: "demo-ilya",
@@ -2100,7 +2232,7 @@ export function DChatShell({
             workspace.viewer.role === "admin" ||
             workspace.viewer.role === "owner" ||
             workspace.viewer.roles?.some((role) =>
-              ["admin", "owner", "super_admin"].includes(role),
+              ["admin", "owner"].includes(role),
             ) === true,
         );
         if (workspace.featureFlags) {
@@ -2503,17 +2635,6 @@ export function DChatShell({
   };
 
   const toggleNewChatUser = (user: ApiUser) => {
-    const alreadySelected = selectedNewChatUsers.some(
-      (selectedUser) => selectedUser.id === user.id,
-    );
-    const isCustomer =
-      user.accountType === "customer" || user.role === "customer";
-    if (!alreadySelected && newChatContour === "internal" && isCustomer) {
-      setNewChatSearchError(
-        "Клиента можно добавить только во встречу с клиентом.",
-      );
-      return;
-    }
     setSelectedNewChatUsers((current) =>
       current.some((selectedUser) => selectedUser.id === user.id)
         ? current.filter((selectedUser) => selectedUser.id !== user.id)
@@ -2838,14 +2959,42 @@ export function DChatShell({
     }
   };
 
-  const selectAttachment = (file: File) => {
+  const selectAttachment = async (file: File) => {
     if (file.size < 1 || file.size > 100 * 1024 * 1024) {
       setMediaError("Размер файла должен быть от 1 байта до 100 МБ.");
       return;
     }
     setPendingMedia(null);
-    setPendingAttachment({ conversationId: selected.id, file });
+    setAttachmentProcessing(file.type.startsWith("image/"));
+    setPendingAttachment({
+      conversationId: selected.id,
+      file,
+      originalFile: file,
+      sendMode: "original",
+    });
     setMediaError("");
+    if (file.type.startsWith("image/")) {
+      try {
+        const compressedFile = await compressedChatImage(file);
+        if (compressedFile) {
+          setPendingAttachment((current) =>
+            current?.originalFile === file
+              ? {
+                  ...current,
+                  file: compressedFile,
+                  compressedFile,
+                  sendMode: "compressed",
+                }
+              : current,
+          );
+        }
+      } catch {
+        // An original upload remains available when this browser cannot decode
+        // the source image for client-side compression.
+      } finally {
+        setAttachmentProcessing(false);
+      }
+    }
   };
 
   const uploadPendingAttachment = async () => {
@@ -3173,6 +3322,7 @@ export function DChatShell({
     callParticipantsRef.current = [];
     callCursorRef.current = "";
     callOfferSentRef.current = false;
+    callIceRestartedRef.current = false;
     callPendingIceRef.current = [];
     callEndingRef.current = false;
     setCallSession(null);
@@ -3497,17 +3647,38 @@ export function DChatShell({
       if (peer.connectionState === "connected") {
         setCallConnected(true);
         setCallError("");
-      } else if (
-        peer.connectionState === "failed" ||
-        peer.connectionState === "closed"
-      ) {
+      } else if (peer.connectionState === "failed") {
         setCallConnected(false);
-        if (peer.connectionState === "failed") {
+        if (
+          activeCall.createdBy === apiViewerId &&
+          !callIceRestartedRef.current &&
+          remoteParticipant.state === "joined"
+        ) {
+          callIceRestartedRef.current = true;
+          setCallError("Переподключаем защищённый медиаканал…");
+          void (async () => {
+            peer.restartIce();
+            const offer = await peer.createOffer({ iceRestart: true });
+            await peer.setLocalDescription(offer);
+            await postCallSignal(
+              "offer",
+              { sdp: offer.sdp ?? "" },
+              remoteParticipant.userId,
+            );
+          })().catch(() => {
+            setCallStatus("error");
+            setCallError(
+              "Медиаканал не установлен. Проверьте TURN и доступ браузера к сети.",
+            );
+          });
+        } else {
           setCallStatus("error");
           setCallError(
-            "P2P-соединение не установлено. Для этой сети может потребоваться TURN.",
+            "Медиаканал не установлен. Проверьте TURN и доступ браузера к сети.",
           );
         }
+      } else if (peer.connectionState === "closed") {
+        setCallConnected(false);
       } else if (peer.connectionState === "disconnected") {
         setCallConnected(false);
       }
@@ -3976,7 +4147,7 @@ export function DChatShell({
             reactions: payload.reactions,
           }));
         }
-        showToast(`Реакция ${emoji} синхронизирована`);
+        showToast(`Реакция ${emoji} добавлена`);
       })
       .catch(() => {
         updateLocalMessage(conversationId, messageId, (message) => {
@@ -4016,7 +4187,6 @@ export function DChatShell({
   const openNewConversationDialog = () => {
     resetConversationDialog();
     setMemberTargetConversationId(null);
-    setNewChatContour("internal");
     setNewChatOpen(true);
   };
 
@@ -4029,18 +4199,6 @@ export function DChatShell({
 
   const openDirectConversation = async (user: ApiUser) => {
     if (directoryActionUserId) return;
-    const isCustomer =
-      user.accountType === "customer" || user.role === "customer";
-    if (isCustomer) {
-      resetConversationDialog();
-      setSelectedNewChatUsers([user]);
-      setNewChatTitle(user.displayName);
-      setNewChatContour("external");
-      setDirectoryOpen(false);
-      setNewChatOpen(true);
-      return;
-    }
-
     const existing = conversationItems.find(
       (conversation) =>
         conversation.kind === "direct" &&
@@ -4126,6 +4284,59 @@ export function DChatShell({
     } catch (error) {
       setDirectoryError(
         error instanceof Error ? error.message : "Не удалось открыть диалог",
+      );
+    } finally {
+      setDirectoryActionUserId(null);
+    }
+  };
+
+  const toggleContact = async (user: ApiUser) => {
+    if (directoryActionUserId) return;
+    const isContact = contactIds.includes(user.id) || user.isContact === true;
+    setDirectoryActionUserId(user.id);
+    try {
+      if (dataMode === "api") {
+        const response = await fetch(
+          isContact
+            ? `/api/contacts?userId=${encodeURIComponent(user.id)}`
+            : "/api/contacts",
+          {
+            method: isContact ? "DELETE" : "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              ...(isContact ? {} : { "content-type": "application/json" }),
+            },
+            ...(isContact ? {} : { body: JSON.stringify({ userId: user.id }) }),
+          },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        if (!response.ok) {
+          throw new Error(payload.error?.message || "Не удалось изменить контакт");
+        }
+      }
+      setContactIds((current) =>
+        isContact
+          ? current.filter((id) => id !== user.id)
+          : [...new Set([...current, user.id])],
+      );
+      setDirectoryUsers((current) =>
+        directoryQuery.trim()
+          ? current.map((item) =>
+              item.id === user.id ? { ...item, isContact: !isContact } : item,
+            )
+          : isContact
+            ? current.filter((item) => item.id !== user.id)
+            : current.map((item) =>
+                item.id === user.id ? { ...item, isContact: true } : item,
+              ),
+      );
+      showToast(isContact ? "Контакт удалён" : "Контакт добавлен");
+    } catch (error) {
+      setDirectoryError(
+        error instanceof Error ? error.message : "Не удалось изменить контакт",
       );
     } finally {
       setDirectoryActionUserId(null);
@@ -4244,21 +4455,11 @@ export function DChatShell({
     }
     resetConversationDialog();
     setMemberTargetConversationId(selected.id);
-    setNewChatContour(selected.contour);
     setNewChatOpen(true);
   };
 
   const createConversation = async (event: FormEvent) => {
     event.preventDefault();
-    if (
-      newChatContour === "external" &&
-      featureFlags.external_guests === false
-    ) {
-      setNewChatSearchError(
-        "Клиентские встречи отключены администратором пространства.",
-      );
-      return;
-    }
     if (memberTargetConversationId) {
       if (
         creatingChat ||
@@ -4323,10 +4524,8 @@ export function DChatShell({
                 body: JSON.stringify({
                   email,
                   conversationId: memberTargetConversationId,
-                  memberRole:
-                    newChatContour === "external" ? "guest" : "member",
-                  accountType:
-                    newChatContour === "external" ? "customer" : "internal",
+                  memberRole: "member",
+                  accountType: "internal",
                   expiresInHours: 72,
                   clientNonce: crypto.randomUUID(),
                 }),
@@ -4372,10 +4571,7 @@ export function DChatShell({
                       ...(conversation.members ?? []),
                       ...selectedNewChatUsers.map((user) => ({
                         ...user,
-                        conversationRole:
-                          newChatContour === "external"
-                            ? ("guest" as const)
-                            : ("member" as const),
+                        conversationRole: "member" as const,
                         canPost: true,
                       })),
                     ],
@@ -4413,27 +4609,9 @@ export function DChatShell({
 
     try {
       if (dataMode === "api") {
-        const selectedCustomers = selectedNewChatUsers.filter(
-          (user) =>
-            user.accountType === "customer" || user.role === "customer",
-        );
-        if (
-          newChatContour === "internal" &&
-          selectedCustomers.length > 0
-        ) {
-          setNewChatSearchError(
-            "Клиентов можно добавлять только во встречу с клиентом.",
-          );
-          return;
-        }
         let conversation: Conversation | null = null;
         {
-          const kind =
-            newChatContour === "external"
-              ? "customer"
-              : selectedNewChatUsers.length === 1
-                ? "direct"
-                : "group";
+          const kind = selectedNewChatUsers.length === 1 ? "direct" : "group";
           const response = await fetch("/api/conversations", {
             method: "POST",
             credentials: "same-origin",
@@ -4444,10 +4622,8 @@ export function DChatShell({
             body: JSON.stringify({
               title,
               kind,
-              securityLevel:
-                newChatContour === "external" ? "confidential" : "standard",
-              roomType:
-                newChatContour === "external" ? "meeting" : "chat",
+              securityLevel: "standard",
+              roomType: "chat",
               memberIds: selectedNewChatUsers.map((user) => user.id),
               clientNonce: crypto.randomUUID(),
             }),
@@ -4495,10 +4671,8 @@ export function DChatShell({
                 body: JSON.stringify({
                   email,
                   ...(conversation ? { conversationId: conversation.id } : {}),
-                  memberRole:
-                    newChatContour === "external" ? "guest" : "member",
-                  accountType:
-                    newChatContour === "external" ? "customer" : "internal",
+                  memberRole: "member",
+                  accountType: "internal",
                   expiresInHours: 72,
                   clientNonce: crypto.randomUUID(),
                 }),
@@ -4533,7 +4707,7 @@ export function DChatShell({
             : invitationLinks.length > 0
               ? conversation
                 ? "Чат создан — передайте одноразовые ссылки приглашённым"
-                : "Одноразовые ссылки готовы; чат создайте после входа гостей"
+                : "Одноразовые ссылки готовы; чат создайте после входа приглашённых"
               : "Чат создан и записан в аудит",
         );
       } else {
@@ -4546,23 +4720,16 @@ export function DChatShell({
           preview: "Новый личный диалог",
           time: "сейчас",
           unread: 0,
-          contour: newChatContour,
-          roomType:
-            newChatContour === "external" ? "meeting" : "chat",
-          kind:
-            newChatContour === "internal" &&
-            selectedNewChatUsers.length === 1
-              ? "direct"
-              : "group",
+          contour: "internal",
+          roomType: "chat",
+          kind: selectedNewChatUsers.length === 1 ? "direct" : "group",
           source: "demo",
-          verified: newChatContour === "external",
+          verified: false,
           canPost: true,
-          securityLevel:
-            newChatContour === "external" ? "confidential" : "standard",
+          securityLevel: "standard",
           members: selectedNewChatUsers.map((user) => ({
             ...user,
-            conversationRole:
-              newChatContour === "external" ? "guest" : "member",
+            conversationRole: "member",
             canPost: true,
           })),
         };
@@ -4575,10 +4742,7 @@ export function DChatShell({
               author: "DChat",
               initials: "D",
               color: "system",
-              text:
-                newChatContour === "external"
-                  ? "Клиентская встреча создана. Новые гости подключатся после одобрения."
-                  : "Внутренний чат создан. Доступ ограничен участниками D Group.",
+              text: "Группа создана. Добавляйте участников и начинайте обсуждение.",
               time: "сейчас",
               system: true,
             },
@@ -4626,6 +4790,92 @@ export function DChatShell({
     }
     setDetailsOpen(false);
     showToast("Чат перемещён в архив");
+  };
+
+  const deleteSelectedConversation = async () => {
+    if (!canDeleteSelectedConversation) return;
+    if (!window.confirm(`Удалить «${selected.title}» и всю историю безвозвратно?`)) {
+      return;
+    }
+    try {
+      if (dataMode === "api" && selected.source === "api") {
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(selected.id)}`,
+          {
+            method: "DELETE",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+          },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        if (!response.ok) {
+          throw new Error(payload.error?.message || "Не удалось удалить чат");
+        }
+      }
+      const remaining = conversationItems.filter((item) => item.id !== selected.id);
+      setConversationItems(remaining);
+      setMessagesByChat((current) => {
+        const next = { ...current };
+        delete next[selected.id];
+        return next;
+      });
+      setSelectedId(remaining[0]?.id ?? "");
+      setDetailsOpen(false);
+      if (remaining.length === 0) setMobileView("list");
+      showToast("Чат удалён");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Не удалось удалить чат");
+    }
+  };
+
+  const removeSelectedMember = async (member: ApiConversationMember) => {
+    if (
+      !canManageSelectedConversation ||
+      member.id === apiViewerId ||
+      member.conversationRole === "owner"
+    ) {
+      return;
+    }
+    if (!window.confirm(`Удалить ${member.displayName} из чата?`)) return;
+    try {
+      if (dataMode === "api" && selected.source === "api") {
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(selected.id)}/members?userId=${encodeURIComponent(member.id)}`,
+          {
+            method: "DELETE",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+          },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          conversation?: ApiConversation;
+          error?: { message?: string };
+        };
+        if (!response.ok || !payload.conversation) {
+          throw new Error(payload.error?.message || "Не удалось удалить участника");
+        }
+        const refreshed = mapApiConversation(payload.conversation, apiViewerId ?? "");
+        setConversationItems((current) =>
+          current.map((item) => (item.id === refreshed.id ? refreshed : item)),
+        );
+      } else {
+        setConversationItems((current) =>
+          current.map((item) =>
+            item.id === selected.id
+              ? {
+                  ...item,
+                  members: item.members?.filter((currentMember) => currentMember.id !== member.id),
+                }
+              : item,
+          ),
+        );
+      }
+      showToast(`${member.displayName} удалён из чата`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Не удалось удалить участника");
+    }
   };
 
   const sendMessage = (event?: FormEvent, overrideText?: string) => {
@@ -4832,10 +5082,21 @@ export function DChatShell({
             </span>
             <span>
               <strong>Контакты</strong>
-              <small>Сотрудники и клиенты</small>
+              <small>Сохранённые контакты</small>
             </span>
             <ChevronRight size={16} aria-hidden="true" />
           </button>
+
+          {viewerIsAdmin && (
+            <a className="sidebar-admin-button" href="/admin">
+              <Settings2 size={18} />
+              <span>
+                <strong>Управление</strong>
+                <small>Пользователи, чаты и доступ</small>
+              </span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </a>
+          )}
 
           <div className="sidebar-search">
             <Search size={17} aria-hidden="true" />
@@ -4864,7 +5125,7 @@ export function DChatShell({
               [
                 ["all", "Все"],
                 ["unread", "Новые"],
-                ["meetings", "Встречи"],
+                ["groups", "Группы"],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -4905,13 +5166,6 @@ export function DChatShell({
                   <span className="conversation-content">
                     <span className="conversation-heading">
                       <strong>{conversation.title}</strong>
-                      {conversation.verified && (
-                        <ShieldCheck
-                          className="verified-icon"
-                          size={14}
-                          aria-label="Проверенный клиент"
-                        />
-                      )}
                       <time>{conversation.time}</time>
                     </span>
                     <span className="conversation-preview">
@@ -4927,11 +5181,6 @@ export function DChatShell({
                         <b>{conversation.unread}</b>
                       )}
                     </span>
-                    {conversation.roomType === "meeting" && (
-                      <span className="contour-dot contour-external">
-                        Встреча с клиентом
-                      </span>
-                    )}
                   </span>
                 </button>
               ))
@@ -5111,13 +5360,10 @@ export function DChatShell({
             >
               <span>
                 <strong>{selected.title}</strong>
-                {selected.verified && (
-                  <ShieldCheck size={14} aria-label="Проверенный клиент" />
-                )}
               </span>
               <small>
-                {selected.contour === "external"
-                  ? `${selectedMembers.length} участника · встреча`
+                {selected.kind === "group"
+                  ? `${selectedMembers.length} участника`
                   : selected.statusEmoji && selected.statusEmoji.trim()
                     ? `${selected.statusEmoji} ${selected.online ? "в сети" : "недавно"}`
                     : selected.online
@@ -5128,9 +5374,7 @@ export function DChatShell({
 
             <div className="header-security">
               <LockKeyhole size={13} />
-              {selected.contour === "external"
-                ? "Клиентская встреча"
-                : "Доступ по ролям"}
+              {selected.kind === "direct" ? "Личный диалог" : "Группа"}
             </div>
 
             <div className="header-actions">
@@ -5211,34 +5455,10 @@ export function DChatShell({
             </div>
           )}
 
-          <button
-            type="button"
-            className="pinned-message"
-            onClick={() => showToast("Закреплено Артёмом Петровым")}
-          >
-            <span className="pin-icon">
-              <Pin size={15} />
-            </span>
-            <span>
-              <strong>
-                {selected.contour === "external"
-                  ? "Материалы встречи и контекст клиента"
-                  : "История доступна участникам чата"}
-              </strong>
-              <small>
-                {selected.contour === "external"
-                  ? "Решения и файлы собраны в одном пространстве"
-                  : "История доступна участникам чата"}
-              </small>
-            </span>
-            <ChevronRight size={17} />
-          </button>
-
           <div className="message-scroll">
             <div className="classification-watermark" aria-hidden="true">
               <span>
-                DChat ·{" "}
-                {selected.contour === "external" ? "GUEST" : "TEAM"}
+                DChat
               </span>
               <span>{displayUserName}</span>
             </div>
@@ -5250,8 +5470,7 @@ export function DChatShell({
                 </span>
                 <strong>Начните первый рабочий диалог</strong>
                 <small>
-                  Рабочие чаты остаются внутри команды, а встречи с клиентами
-                  создаются отдельно.
+                  Создайте личный диалог или группу и добавьте участников.
                 </small>
                 <button
                   type="button"
@@ -5284,11 +5503,13 @@ export function DChatShell({
               )
             )}
 
-            <div className="day-divider">
-              <span>Сегодня</span>
-            </div>
+            {selected.id !== emptyWorkspaceConversation.id && (
+              <>
+                <div className="day-divider">
+                  <span>Сегодня</span>
+                </div>
 
-            <div className="message-stack">
+                <div className="message-stack">
               {visibleMessages.length > 0 ? (
                 visibleMessages.map((message) =>
                   message.system ? (
@@ -5420,23 +5641,37 @@ export function DChatShell({
                         )}
 
                         {message.media?.kind === "video" && (
-                          <div className="video-message">
-                            <video
-                              controls
-                              playsInline
-                              preload="metadata"
-                              src={message.media.url}
-                              aria-label={`Видеосообщение от ${message.author}`}
-                            />
-                            <span>
-                              {formatDuration(
-                                (message.media.durationMs ?? 0) / 1000,
-                              )}
-                            </span>
-                          </div>
+                          <VideoNote
+                            src={message.media.url}
+                            durationMs={message.media.durationMs}
+                            author={message.author}
+                          />
                         )}
 
-                        {message.attachment && (
+                        {message.attachment?.kind === "image" &&
+                        message.attachment.url ? (
+                          <button
+                            type="button"
+                            className="photo-message"
+                            onClick={() =>
+                              setMediaPreview({
+                                url: message.attachment!.url!,
+                                name: message.attachment!.name,
+                              })
+                            }
+                            aria-label={`Открыть фото ${message.attachment.name}`}
+                          >
+                            <Image
+                              src={message.attachment.url}
+                              alt={message.attachment.name}
+                              width={640}
+                              height={480}
+                              sizes="(max-width: 640px) 78vw, 420px"
+                              unoptimized
+                            />
+                            <span>{message.attachment.meta}</span>
+                          </button>
+                        ) : message.attachment ? (
                           <a
                             className="attachment-card"
                             href={message.attachment.url}
@@ -5457,7 +5692,7 @@ export function DChatShell({
                               <ChevronRight size={16} />
                             )}
                           </a>
-                        )}
+                        ) : null}
 
                         <span className="message-meta">
                           <time>{message.time}</time>
@@ -5560,8 +5795,10 @@ export function DChatShell({
                   )}
                 </div>
               )}
-              <div ref={messageEndRef} />
-            </div>
+                  <div ref={messageEndRef} />
+                </div>
+              </>
+            )}
           </div>
 
           <form
@@ -5577,7 +5814,7 @@ export function DChatShell({
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;
-                selectAttachment(file);
+                void selectAttachment(file);
                 event.target.value = "";
               }}
             />
@@ -5604,15 +5841,60 @@ export function DChatShell({
                   <FileText size={21} />
                 </span>
                 <span>
-                  <strong>{pendingAttachment.file.name}</strong>
+                  <strong>{pendingAttachment.originalFile.name}</strong>
                   <small>
-                    {formatFileSize(pendingAttachment.file.size)} · готов к отправке
+                    {attachmentProcessing
+                      ? "Подготавливаем фото…"
+                      : `${formatFileSize(pendingAttachment.file.size)} · готово к отправке`}
                   </small>
                 </span>
+                {pendingAttachment.originalFile.type.startsWith("image/") && (
+                  <span className="photo-send-mode" role="group" aria-label="Качество фото">
+                    <button
+                      type="button"
+                      className={pendingAttachment.sendMode === "compressed" ? "active" : ""}
+                      disabled={!pendingAttachment.compressedFile || attachmentUploading}
+                      onClick={() =>
+                        setPendingAttachment((current) =>
+                          current?.compressedFile
+                            ? {
+                                ...current,
+                                file: current.compressedFile,
+                                sendMode: "compressed",
+                              }
+                            : current,
+                        )
+                      }
+                    >
+                      Сжатое
+                    </button>
+                    <button
+                      type="button"
+                      className={pendingAttachment.sendMode === "original" ? "active" : ""}
+                      disabled={attachmentUploading}
+                      onClick={() =>
+                        setPendingAttachment((current) =>
+                          current
+                            ? {
+                                ...current,
+                                file: current.originalFile,
+                                sendMode: "original",
+                              }
+                            : current,
+                        )
+                      }
+                    >
+                      Оригинал
+                    </button>
+                  </span>
+                )}
                 <IconButton
                   label="Убрать вложение"
                   disabled={attachmentUploading}
-                  onClick={() => setPendingAttachment(null)}
+                  onClick={() => {
+                    setPendingAttachment(null);
+                    setAttachmentProcessing(false);
+                  }}
                 >
                   <X size={17} />
                 </IconButton>
@@ -5990,7 +6272,9 @@ export function DChatShell({
             <div className="composer">
               <IconButton
                 label="Прикрепить файл"
-                disabled={attachmentUploading || selected.canPost === false}
+                disabled={
+                  attachmentUploading || attachmentProcessing || selected.canPost === false
+                }
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Paperclip size={20} />
@@ -6047,7 +6331,7 @@ export function DChatShell({
                 <button
                   type="submit"
                   className="send-button"
-                  disabled={attachmentUploading}
+                  disabled={attachmentUploading || attachmentProcessing}
                   aria-label={
                     pendingAttachment ? "Отправить файл" : "Отправить сообщение"
                   }
@@ -6103,12 +6387,15 @@ export function DChatShell({
             >
               <X size={18} />
             </IconButton>
-            <IconButton
-              label="Меню контекста"
-              onClick={() => showToast("Действия с контекстом")}
-            >
-              <MoreHorizontal size={18} />
-            </IconButton>
+            {canDeleteSelectedConversation && (
+              <IconButton
+                label="Удалить чат"
+                className="danger-icon"
+                onClick={() => void deleteSelectedConversation()}
+              >
+                <Trash2 size={18} />
+              </IconButton>
+            )}
           </header>
 
           <div className="context-hero">
@@ -6125,9 +6412,9 @@ export function DChatShell({
             />
             <strong>{selected.title}</strong>
             <span>
-              {selected.contour === "external"
-                ? `Клиентская встреча · ${selectedMembers.length} участника`
-                : `${selectedMembers.length} участника · команда`}
+              {selected.kind === "direct"
+                ? "Личный диалог"
+                : `${selectedMembers.length} участника · группа`}
             </span>
             <div>
               <button
@@ -6140,7 +6427,10 @@ export function DChatShell({
               </button>
               <button
                 type="button"
-                onClick={() => showToast("Поиск по вложениям")}
+                onClick={() => {
+                  setMessageSearchOpen(true);
+                  setDetailsOpen(false);
+                }}
               >
                 <Search size={17} />
                 <small>Поиск</small>
@@ -6155,78 +6445,30 @@ export function DChatShell({
             </div>
           </div>
 
-          <section className="deal-card">
-            <div className="section-title">
-              <span>
-                <BriefcaseBusiness size={16} />
-                {selected.contour === "external"
-                  ? "Сделка в CRM"
-                  : "Контекст проекта"}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  showToast(
-                    selected.crm
-                      ? `${selected.crm.entityType}: ${selected.crm.entityId}`
-                      : "Демо-карточка проекта открыта",
-                  )
-                }
-              >
-                Открыть
-              </button>
-            </div>
-            <strong>
-              {selected.contour === "external"
-                ? "Внедрение корпоративного портала"
-                : selected.title}
-            </strong>
-            <span className="deal-number">
-              {selected.crm
-                ? `${selected.crm.entityType} · ${selected.crm.entityId}`
-                : selected.contour === "external"
-                  ? "D-2408 · 4 800 000 ₽"
-                  : "D Group · внутренний проект"}
-            </span>
-            <div className="deal-progress">
-              <span style={{ width: "68%" }} />
-            </div>
-            <div className="deal-meta">
-              <span>
-                <small>Этап</small>
-                <strong>Согласование</strong>
-              </span>
-              <span>
-                <small>Ответственный</small>
-                <strong>Артём Петров</strong>
-              </span>
-            </div>
-          </section>
-
           <section className="context-section">
             <div className="section-title">
               <span>
                 <Users size={16} />
                 Участники
               </span>
-              <button
-                type="button"
-                aria-label="Добавить участника"
-                onClick={openMemberDialog}
-              >
-                <CirclePlus size={16} />
-              </button>
+              {canManageSelectedConversation && selected.kind !== "direct" && (
+                <button
+                  type="button"
+                  aria-label="Добавить участника"
+                  onClick={openMemberDialog}
+                >
+                  <CirclePlus size={16} />
+                </button>
+              )}
             </div>
             <div className="member-list">
               {[
                 ...selectedMembers.map((member) => ({
                   initials: initialsFor(member.displayName),
                   name: member.displayName,
-                  role:
-                    member.conversationRole === "guest" &&
-                    selected.contour === "external"
-                      ? "Заказчик"
-                      : conversationRoleLabel[member.conversationRole],
+                  id: member.id,
+                  member,
+                  role: conversationRoleLabel[member.conversationRole],
                   color: colorFor(member.id),
                   avatarUrl: member.avatarUrl,
                   presenceState: member.presenceState,
@@ -6236,6 +6478,8 @@ export function DChatShell({
                 })),
               ].map(
                 ({
+                  id,
+                  member,
                   initials,
                   name,
                   role,
@@ -6248,8 +6492,21 @@ export function DChatShell({
                 }) => (
                 <button
                   type="button"
-                  key={name}
-                  onClick={() => showToast(`${name} · ${role}`)}
+                  key={id}
+                  className={
+                    canManageSelectedConversation &&
+                    id !== apiViewerId &&
+                    member.conversationRole !== "owner"
+                      ? "can-remove"
+                      : ""
+                  }
+                  onClick={() =>
+                    canManageSelectedConversation &&
+                    id !== apiViewerId &&
+                    member.conversationRole !== "owner"
+                      ? void removeSelectedMember(member)
+                      : showToast(`${name} · ${role}`)
+                  }
                 >
                   <Avatar
                     initials={initials}
@@ -6265,7 +6522,13 @@ export function DChatShell({
                     <strong>{name}</strong>
                     <small>{role}</small>
                   </span>
-                  <ChevronRight size={15} />
+                  {canManageSelectedConversation &&
+                  id !== apiViewerId &&
+                  member.conversationRole !== "owner" ? (
+                    <Trash2 size={15} />
+                  ) : (
+                    <ChevronRight size={15} />
+                  )}
                 </button>
               ))}
             </div>
@@ -6326,9 +6589,7 @@ export function DChatShell({
             <span>
               <strong>Контроль доступа активен</strong>
               <small>
-                {selected.contour === "external"
-                  ? "Гостевой доступ ограничен сроком и журналируется"
-                  : `Уровень: ${selected.securityLevel ?? "standard"} · аудит включён`}
+                {`Уровень: ${selected.securityLevel ?? "standard"} · аудит включён`}
               </small>
             </span>
           </footer>
@@ -6367,7 +6628,7 @@ export function DChatShell({
                 </span>
                 <span>
                   <strong id="directory-title">Контакты</strong>
-                  <small>Сотрудники и одобренные клиенты</small>
+                  <small>Люди, которых вы сохранили</small>
                 </span>
               </span>
               <IconButton
@@ -6401,7 +6662,7 @@ export function DChatShell({
                 <div className="directory-state">
                   <Clock3 size={22} />
                   <strong>Загружаем контакты</strong>
-                  <span>Синхронизируем корпоративный каталог</span>
+                  <span>Обновляем список пользователей</span>
                 </div>
               ) : directoryError ? (
                 <div className="directory-state is-error" role="alert">
@@ -6415,13 +6676,13 @@ export function DChatShell({
                 </div>
               ) : directoryUsers.length > 0 ? (
                 directoryUsers.map((user) => (
-                  <button
-                    type="button"
-                    className="directory-contact"
-                    key={user.id}
-                    disabled={directoryActionUserId === user.id}
-                    onClick={() => void openDirectConversation(user)}
-                  >
+                  <div className="directory-contact" key={user.id}>
+                    <button
+                      type="button"
+                      className="directory-contact-main"
+                      disabled={directoryActionUserId === user.id}
+                      onClick={() => void openDirectConversation(user)}
+                    >
                     <Avatar
                       initials={initialsFor(user.displayName)}
                       color={colorFor(user.id)}
@@ -6441,39 +6702,96 @@ export function DChatShell({
                       <MessageCircleMore size={17} />
                       {directoryActionUserId === user.id
                         ? "Открываем…"
-                        : user.accountType === "customer"
-                          ? "Встреча"
-                          : "Написать"}
+                        : "Написать"}
                     </span>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      className={`contact-toggle ${
+                        contactIds.includes(user.id) || user.isContact ? "is-saved" : ""
+                      }`}
+                      disabled={directoryActionUserId === user.id}
+                      onClick={() => void toggleContact(user)}
+                      aria-label={
+                        contactIds.includes(user.id) || user.isContact
+                          ? `Удалить ${user.displayName} из контактов`
+                          : `Добавить ${user.displayName} в контакты`
+                      }
+                      title={
+                        contactIds.includes(user.id) || user.isContact
+                          ? "Удалить из контактов"
+                          : "Добавить в контакты"
+                      }
+                    >
+                      {contactIds.includes(user.id) || user.isContact ? (
+                        <Check size={17} />
+                      ) : (
+                        <UserPlus size={17} />
+                      )}
+                    </button>
+                  </div>
                 ))
               ) : (
                 <div className="directory-state">
                   <Users size={24} />
-                  <strong>Контакты не найдены</strong>
-                  <span>Измените запрос или пригласите нового пользователя</span>
+                  <strong>{directoryQuery ? "Пользователи не найдены" : "Контактов пока нет"}</strong>
+                  <span>
+                    {directoryQuery
+                      ? "Измените запрос"
+                      : "Начните вводить имя или email, чтобы добавить человека"}
+                  </span>
                 </div>
               )}
             </div>
             <footer className="directory-footer">
-              {directoryRestricted ? (
-                <span>Новые встречи и состав участников настраивает сотрудник компании</span>
-              ) : (
-                <>
-                  <span>Новых пользователей активирует администратор</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDirectoryOpen(false);
-                      openNewConversationDialog();
-                    }}
-                  >
-                    <UserPlus size={16} />
-                    Пригласить
-                  </button>
-                </>
-              )}
+              <span>Регистрации активирует администратор</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDirectoryOpen(false);
+                  openNewConversationDialog();
+                }}
+              >
+                <UserPlus size={16} />
+                Пригласить
+              </button>
             </footer>
+          </section>
+        </div>
+      )}
+
+      {mediaPreview && (
+        <div className="media-lightbox" role="dialog" aria-modal="true" aria-label={mediaPreview.name}>
+          <button
+            type="button"
+            className="media-lightbox-scrim"
+            aria-label="Закрыть фото"
+            onClick={() => setMediaPreview(null)}
+          />
+          <section>
+            <header>
+              <strong>{mediaPreview.name}</strong>
+              <span>
+                <a href={mediaPreview.url} download target="_blank" rel="noreferrer">
+                  <Download size={18} />
+                  Скачать
+                </a>
+                <IconButton label="Закрыть фото" onClick={() => setMediaPreview(null)}>
+                  <X size={19} />
+                </IconButton>
+              </span>
+            </header>
+            <div className="media-lightbox-stage">
+              <Image
+                src={mediaPreview.url}
+                alt={mediaPreview.name}
+                width={1800}
+                height={1200}
+                sizes="96vw"
+                unoptimized
+                priority
+              />
+            </div>
           </section>
         </div>
       )}
@@ -6676,9 +6994,7 @@ export function DChatShell({
                 <strong id="new-chat-title">
                   {memberTargetConversationId
                     ? "Добавить участников"
-                    : newChatContour === "external"
-                      ? "Встреча с клиентом"
-                      : "Новый чат"}
+                    : "Новый чат"}
                 </strong>
               </span>
               <IconButton
@@ -6706,32 +7022,6 @@ export function DChatShell({
                       Для личного диалога достаточно выбрать одного сотрудника.
                     </small>
                   </label>
-                  <fieldset>
-                    <legend>Тип пространства</legend>
-                    <button
-                      type="button"
-                      className={newChatContour === "internal" ? "selected" : ""}
-                      onClick={() => setNewChatContour("internal")}
-                    >
-                      <MessageCircleMore size={20} />
-                      <span>
-                        <strong>Рабочий чат</strong>
-                        <small>Личные диалоги, группы и каналы команды</small>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={newChatContour === "external" ? "selected" : ""}
-                      disabled={featureFlags.external_guests === false}
-                      onClick={() => setNewChatContour("external")}
-                    >
-                      <CalendarClock size={20} />
-                      <span>
-                        <strong>Клиентская встреча</strong>
-                        <small>Отдельная комната, гости, решения и файлы</small>
-                      </span>
-                    </button>
-                  </fieldset>
                 </>
               )}
               <section className="new-chat-members">
@@ -6787,7 +7077,7 @@ export function DChatShell({
                   </div>
                 )}
                 <label className="directory-search">
-                  Найти сотрудника или клиента
+                  Найти пользователя
                   <span>
                     <Search size={16} />
                     <input
@@ -6863,7 +7153,7 @@ export function DChatShell({
                         addInviteEmail();
                       }
                     }}
-                    placeholder="guest@company.ru"
+                    placeholder="user@company.ru"
                     aria-label="Email для приглашения"
                   />
                   <button
@@ -6882,11 +7172,9 @@ export function DChatShell({
               </section>
               <div className="dialog-security">
                 <LockKeyhole size={16} />
-                {newChatContour === "external"
-                  ? "Новые клиентские аккаунты подключатся после одобрения администратора"
-                  : memberTargetConversationId
-                    ? "Новые участники сразу увидят этот рабочий чат"
-                    : "Чат сначала доступен владельцу; участников можно добавить позже"}
+                {memberTargetConversationId
+                  ? "Новые участники сразу увидят этот чат"
+                  : "Группу можно создать пустой и добавить участников позже"}
               </div>
               <button
                 type="submit"
@@ -6905,9 +7193,7 @@ export function DChatShell({
                   ? "Создаём…"
                   : memberTargetConversationId
                     ? "Добавить участников"
-                    : newChatContour === "external"
-                      ? "Создать встречу"
-                      : "Создать чат"}
+                    : "Создать чат"}
               </button>
             </form>
           </section>
@@ -7065,9 +7351,7 @@ export function DChatShell({
                     <span>
                       <strong>{conversation.title}</strong>
                       <small>
-                        {conversation.roomType === "meeting"
-                          ? "Встреча с клиентом"
-                          : "Командный чат"}
+                        {conversation.kind === "direct" ? "Личный диалог" : "Группа"}
                       </small>
                     </span>
                     <Forward size={17} />

@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "DChat — деловой мессенджер",
     short_name: "DChat",
     description:
-      "Деловой мессенджер для команд и работы с клиентами.",
+      "Деловой мессенджер для команд, групп и звонков.",
     start_url: "/",
     scope: "/",
     display: "standalone",

@@ -1,7 +1,7 @@
 {
   "name": "d-chat",
   "version": "0.1.0",
-  "description": "Secure corporate PWA messenger with isolated client conversations and CRM-ready events.",
+  "description": "Secure corporate PWA messenger with groups, calls, contacts and CRM-ready events.",
   "private": true,
   "workspaces": [
     "apps/*",

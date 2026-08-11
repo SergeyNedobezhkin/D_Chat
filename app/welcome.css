@@ -1034,3 +1034,77 @@
     animation-delay: 0ms !important;
   }
 }
+
+/* Light authentication surface */
+
+.welcome-screen {
+  --welcome-ink: #172033;
+  --welcome-muted: #748096;
+  --welcome-line: rgba(36, 54, 80, 0.12);
+  color: var(--welcome-ink);
+  background:
+    radial-gradient(circle at 72% 30%, rgba(75, 126, 220, 0.12), transparent 30rem),
+    radial-gradient(circle at 28% 28%, rgba(43, 175, 150, 0.08), transparent 27rem),
+    linear-gradient(180deg, #f7f9fc 0%, #eef3f8 100%);
+}
+
+.welcome-noise {
+  opacity: 0.018;
+  mix-blend-mode: multiply;
+}
+
+.welcome-art-image {
+  filter: saturate(0.82) contrast(1.02) brightness(1.12);
+}
+
+.welcome-art-vignette {
+  background:
+    linear-gradient(90deg, #f7f9fc 0%, transparent 12%, transparent 88%, #f7f9fc 100%),
+    linear-gradient(180deg, transparent 46%, #f2f6fa 96%);
+}
+
+.welcome-dock {
+  border-color: rgba(36, 54, 80, 0.1);
+  background: rgba(255, 255, 255, 0.84);
+  box-shadow: 0 24px 70px rgba(49, 67, 93, 0.14);
+  backdrop-filter: blur(24px);
+}
+
+.welcome-auth-card,
+.welcome-returning {
+  border-color: rgba(36, 54, 80, 0.11);
+  background: rgba(255, 255, 255, 0.94);
+  color: #172033;
+  box-shadow: 0 20px 60px rgba(49, 67, 93, 0.13);
+}
+
+.welcome-provider,
+.welcome-input-wrap,
+.welcome-auth-tabs {
+  border-color: rgba(36, 54, 80, 0.12);
+  background: #f5f7fa;
+  color: #172033;
+}
+
+.welcome-provider:hover,
+.welcome-input-wrap:focus-within {
+  border-color: rgba(53, 120, 229, 0.34);
+  background: #ffffff;
+}
+
+.welcome-input-wrap input {
+  color: #172033;
+}
+
+.welcome-primary {
+  background: linear-gradient(135deg, #4d8ce7, #316fd3);
+  box-shadow: 0 10px 24px rgba(49, 111, 211, 0.22);
+}
+
+.welcome-security-note,
+.welcome-provider small,
+.welcome-auth-copy p,
+.welcome-returning p,
+.welcome-brand small {
+  color: #748096;
+}

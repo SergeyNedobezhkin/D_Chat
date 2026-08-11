@@ -15,6 +15,7 @@ const migrationNames = [
   "0006_free_vertigo.sql",
   "0007_tough_swordsman.sql",
   "0008_dapper_sunset_bain.sql",
+  "0009_sturdy_tusk.sql",
 ];
 
 test("trusted Caddy origin is canonical and client proxy headers are overwritten", async () => {
@@ -93,6 +94,14 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
       serverPosition > migrationsPosition,
   );
   assert.match(entrypoint, /set -eu/);
+  assert.match(entrypoint, /timeout --signal=TERM --kill-after=2s 15s/);
+  assert.match(entrypoint, /BASELINE_STATUS/);
+  assert.match(entrypoint, /MIGRATIONS_STATUS/);
+  assert.match(entrypoint, /grep -q '\"success\": false'/);
+  assert.match(entrypoint, /LAST_MIGRATION/);
+  assert.match(entrypoint, /No migrations to apply/);
+  assert.match(entrypoint, /grep -q '✅'/);
+  assert.match(entrypoint, /tail -n 1 .*grep -q '\^\]\$'/);
   assert.match(baseline, /CREATE TABLE IF NOT EXISTS d1_migrations/);
   for (const name of migrationNames) {
     assert.match(baseline, new RegExp(name.replaceAll(".", "\\.")));
@@ -161,7 +170,7 @@ test("D1 baseline upgrades fresh, pre-product and schema-init databases idempote
     applyRuntimeConversationCompatibility(schemaInitEquivalent);
     executeMigration(
       schemaInitEquivalent,
-      migrations.get("0008_dapper_sunset_bain.sql"),
+      migrations.get("0009_sturdy_tusk.sql"),
     );
     schemaInitEquivalent.exec(baseline);
     schemaInitEquivalent.exec(baseline);
@@ -312,6 +321,13 @@ function assertSchemaCurrent(database) {
     .all()
     .map((row) => row.name);
   assert.ok(conversationColumns.includes("room_type"));
+  assert.ok(
+    database
+      .prepare(
+        "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'contacts'",
+      )
+      .get(),
+  );
   const messageForeignKeys = database
     .prepare("PRAGMA foreign_key_list(messages)")
     .all();

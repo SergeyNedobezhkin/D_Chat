@@ -175,6 +175,29 @@ export const users = sqliteTable(
   ],
 );
 
+export const contacts = sqliteTable(
+  "contacts",
+  {
+    tenantId: text("tenant_id").notNull(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    contactUserId: text("contact_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: text("created_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "contacts_pk",
+      columns: [table.ownerUserId, table.contactUserId],
+    }),
+    index("contacts_tenant_owner_idx").on(table.tenantId, table.ownerUserId),
+    index("contacts_tenant_contact_idx").on(table.tenantId, table.contactUserId),
+    check("contacts_not_self_check", sql`${table.ownerUserId} <> ${table.contactUserId}`),
+  ],
+);
+
 export const authAccounts = sqliteTable(
   "auth_accounts",
   {

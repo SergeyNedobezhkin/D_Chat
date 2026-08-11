@@ -41,14 +41,7 @@ export async function createConversation(
   outboxEventId: string | null;
   deduplicated: boolean;
 }> {
-  if (viewer.accountType !== "internal") {
-    throw new ApiError(
-      403,
-      "CONTOUR_FORBIDDEN",
-      "Customer accounts cannot create conversations.",
-    );
-  }
-  requireTenantRole(viewer, ["owner", "admin", "manager", "member"]);
+  requireTenantRole(viewer, ["owner", "admin", "manager", "member", "guest"]);
 
   const title = requiredString(input.title, "title", { min: 2, max: 100 });
   if (/[\u0000-\u001f\u007f]/u.test(title)) {
@@ -203,10 +196,7 @@ export async function createConversation(
       tenantId: viewer.tenantId,
       conversationId,
       userId: participant.id,
-      role:
-        participant.accountType === "customer"
-          ? ("guest" as const)
-          : ("member" as const),
+      role: "member" as const,
       canPost: kind !== "channel",
       joinedAt: now,
     })),
@@ -318,14 +308,6 @@ export async function addConversationMember(
   };
   deduplicated: boolean;
 }> {
-  if (viewer.accountType !== "internal") {
-    throw new ApiError(
-      403,
-      "CONTOUR_FORBIDDEN",
-      "Customer accounts cannot manage conversation membership.",
-    );
-  }
-
   const access = await requireConversationAccess(viewer, conversationId, "read");
   const canManageMembers =
     hasRole(viewer, ["owner", "admin", "manager"]) ||
@@ -384,19 +366,7 @@ export async function addConversationMember(
       "The requested active user is unavailable in this workspace.",
     );
   }
-  if (
-    access.conversation.kind !== "customer" &&
-    target.accountType === "customer"
-  ) {
-    throw new ApiError(
-      400,
-      "CONTOUR_FORBIDDEN",
-      "Customer users can only join client meetings.",
-    );
-  }
-
-  const conversationRole =
-    target.accountType === "customer" ? ("guest" as const) : ("member" as const);
+  const conversationRole = "member" as const;
   const canPost = access.conversation.kind !== "channel";
   const existing = await db
     .select({ userId: members.userId })
@@ -472,6 +442,124 @@ export async function addConversationMember(
   };
 }
 
+export async function removeConversationMember(
+  viewer: User,
+  conversationId: string,
+  rawUserId: string,
+  requestId: string,
+): Promise<PublicConversation> {
+  const userId = validateResourceId(rawUserId, "userId");
+  const access = await requireConversationAccess(viewer, conversationId, "read");
+  const canManageMembers =
+    hasRole(viewer, ["owner", "admin"]) ||
+    access.membership.role === "owner" ||
+    access.membership.role === "admin";
+  if (!canManageMembers) {
+    throw new ApiError(403, "MEMBERSHIP_FORBIDDEN", "You cannot remove participants from this conversation.");
+  }
+  if (access.conversation.kind === "direct") {
+    throw new ApiError(409, "DIRECT_MEMBERSHIP_FIXED", "Direct conversation membership cannot be changed.");
+  }
+  if (userId === viewer.id) {
+    throw new ApiError(409, "OWNER_CANNOT_LEAVE", "Transfer ownership before leaving this conversation.");
+  }
+
+  const db = getDb();
+  const [targetMembership] = await db
+    .select()
+    .from(members)
+    .where(
+      and(
+        eq(members.tenantId, viewer.tenantId),
+        eq(members.conversationId, conversationId),
+        eq(members.userId, userId),
+      ),
+    )
+    .limit(1);
+  if (!targetMembership) {
+    throw new ApiError(404, "MEMBER_NOT_FOUND", "Conversation member not found.");
+  }
+  if (targetMembership.role === "owner") {
+    throw new ApiError(409, "OWNER_REMOVE_FORBIDDEN", "The conversation owner cannot be removed.");
+  }
+
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .delete(members)
+      .where(
+        and(
+          eq(members.tenantId, viewer.tenantId),
+          eq(members.conversationId, conversationId),
+          eq(members.userId, userId),
+        ),
+      ),
+    db
+      .update(conversations)
+      .set({ updatedAt: now })
+      .where(
+        and(
+          eq(conversations.tenantId, viewer.tenantId),
+          eq(conversations.id, conversationId),
+        ),
+      ),
+    db.insert(auditLog).values({
+      id: `audit_${crypto.randomUUID()}`,
+      tenantId: viewer.tenantId,
+      actorId: viewer.id,
+      action: "conversation.member.remove",
+      entityType: "conversation_member",
+      entityId: `${conversationId}:${userId}`,
+      conversationId,
+      metadataJson: JSON.stringify({ requestId, userId }),
+      occurredAt: now,
+    }),
+  ]);
+  return loadConversation(viewer, conversationId);
+}
+
+export async function deleteConversation(
+  viewer: User,
+  conversationId: string,
+  requestId: string,
+): Promise<{ conversationId: string }> {
+  const access = await requireConversationAccess(viewer, conversationId, "read");
+  const canDelete =
+    hasRole(viewer, ["owner", "admin"]) || access.membership.role === "owner";
+  if (!canDelete) {
+    throw new ApiError(403, "CONVERSATION_DELETE_FORBIDDEN", "Only the conversation owner can delete it.");
+  }
+
+  const now = new Date().toISOString();
+  const db = getDb();
+  await db.batch([
+    db.insert(auditLog).values({
+      id: `audit_${crypto.randomUUID()}`,
+      tenantId: viewer.tenantId,
+      actorId: viewer.id,
+      action: "conversation.delete",
+      entityType: "conversation",
+      entityId: conversationId,
+      conversationId,
+      metadataJson: JSON.stringify({
+        requestId,
+        kind: access.conversation.kind,
+        title: access.conversation.title,
+      }),
+      occurredAt: now,
+    }),
+    db
+      .delete(conversations)
+      .where(
+        and(
+          eq(conversations.tenantId, viewer.tenantId),
+          eq(conversations.id, conversationId),
+        ),
+      ),
+  ]);
+  return { conversationId };
+}
+
 async function resolveParticipants(
   viewer: User,
   kind: ConversationKind,
@@ -501,16 +589,6 @@ async function resolveParticipants(
     }
   }
 
-  if (
-    kind !== "customer" &&
-    participantRows.some((user) => user.accountType === "customer")
-  ) {
-    throw new ApiError(
-      400,
-      "CONTOUR_FORBIDDEN",
-      "Customer users can only join customer conversations.",
-    );
-  }
   if (kind === "direct" && participantRows.length !== 1) {
     throw new ApiError(
       400,

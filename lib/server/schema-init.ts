@@ -45,6 +45,16 @@ const schemaStatements = [
   `CREATE UNIQUE INDEX IF NOT EXISTS users_email_uidx ON users (email)`,
   `CREATE INDEX IF NOT EXISTS users_tenant_idx ON users (tenant_id)`,
   `CREATE INDEX IF NOT EXISTS users_tenant_status_idx ON users (tenant_id, status)`,
+  `CREATE TABLE IF NOT EXISTS contacts (
+    tenant_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CONSTRAINT contacts_pk PRIMARY KEY (owner_user_id, contact_user_id),
+    CONSTRAINT contacts_not_self_check CHECK (owner_user_id <> contact_user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS contacts_tenant_owner_idx ON contacts (tenant_id, owner_user_id)`,
+  `CREATE INDEX IF NOT EXISTS contacts_tenant_contact_idx ON contacts (tenant_id, contact_user_id)`,
   `CREATE TABLE IF NOT EXISTS auth_accounts (
     id TEXT PRIMARY KEY NOT NULL,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

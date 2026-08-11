@@ -80,7 +80,7 @@ export async function generateMetadata(): Promise<Metadata> {
       type: "website",
       locale: "ru_RU",
       title: "DChat",
-      description: "Командная связь, звонки и клиентские чаты в одном пространстве.",
+      description: "Деловые чаты, группы и звонки в одном пространстве.",
       siteName: "DChat",
       images: [
         {
@@ -94,7 +94,7 @@ export async function generateMetadata(): Promise<Metadata> {
     twitter: {
       card: "summary_large_image",
       title: "DChat",
-      description: "Командная связь, звонки и клиентские чаты в одном пространстве.",
+      description: "Деловые чаты, группы и звонки в одном пространстве.",
       images: [socialImageUrl],
     },
   };

@@ -38,8 +38,11 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(shell, /DChat/);
   assert.match(shell, /Проект Север/);
   assert.match(shell, /Команда продукта/);
-  assert.match(shell, /Встреча с клиентом/);
-  assert.match(shell, /Клиентская встреча/);
+  assert.match(shell, /Сохранённые контакты/);
+  assert.match(shell, /Группы/);
+  assert.match(shell, /function VideoNote/);
+  assert.match(shell, /Сжатое/);
+  assert.doesNotMatch(shell, /Клиентская встреча/);
   assert.match(shell, /Контекст разговора/);
   assert.doesNotMatch(shell, /Все изменения синхронизированы/);
   assert.doesNotMatch(

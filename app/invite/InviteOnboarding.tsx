@@ -312,7 +312,7 @@ export function InviteOnboarding() {
               <span>Команда</span>
             </span>
             <span className={`${styles.node} ${styles.nodeClient}`}>
-              <span>Клиент</span>
+              <span>Пользователь</span>
             </span>
             <span className={styles.core}>
               <span>D</span>

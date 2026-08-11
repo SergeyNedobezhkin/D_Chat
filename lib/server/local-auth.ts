@@ -120,10 +120,8 @@ export async function registerLocalAccount(
     email,
     displayName,
     avatarUrl: null,
-    role: ownerBootstrap ? ("owner" as const) : ("guest" as const),
-    accountType: ownerBootstrap
-      ? ("internal" as const)
-      : ("customer" as const),
+    role: ownerBootstrap ? ("owner" as const) : ("member" as const),
+    accountType: "internal" as const,
     status: ownerBootstrap ? ("active" as const) : ("invited" as const),
     lastSeenAt: ownerBootstrap ? now : null,
     createdAt: now,

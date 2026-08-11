@@ -90,3 +90,11 @@ WHERE EXISTS (
     SELECT 1 FROM pragma_table_info('conversations')
     WHERE name = 'room_type'
   );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0009_sturdy_tusk.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contacts')
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'contacts_tenant_owner_idx'
+  );

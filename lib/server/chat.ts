@@ -125,9 +125,6 @@ export async function loadWorkspace(viewer: User): Promise<{
       and(
         eq(members.tenantId, viewer.tenantId),
         eq(members.userId, viewer.id),
-        viewer.accountType === "customer"
-          ? eq(conversations.kind, "customer")
-          : undefined,
       ),
     )
     .orderBy(desc(conversations.lastMessageAt), desc(conversations.createdAt))
@@ -338,14 +335,12 @@ export async function sendMessage(
     if (
       forwardedSource.conversationId !== conversationId &&
       (sourceAccess.conversation.securityLevel !== "standard" ||
-        conversation.securityLevel !== "standard" ||
-        sourceAccess.conversation.kind === "customer" ||
-        conversation.kind === "customer")
+        conversation.securityLevel !== "standard")
     ) {
       throw new ApiError(
         403,
         "FORWARD_FORBIDDEN",
-        "Messages from protected or customer conversations cannot be forwarded across chats.",
+        "Messages from protected conversations cannot be forwarded across chats.",
       );
     }
     if (

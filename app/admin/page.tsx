@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { requireViewer } from "@/lib/server/auth";
+import { ensureD1Schema } from "@/lib/server/schema-init";
 import { getChatGPTUser } from "../chatgpt-auth";
 import { AdminConsole } from "./AdminConsole";
 
@@ -14,6 +18,21 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminPage() {
+  let canOpenAdmin = false;
+  try {
+    await ensureD1Schema();
+    const requestHeaders = new Headers(await headers());
+    const viewer = await requireViewer(
+      new Request("http://dchat.local/admin", { headers: requestHeaders }),
+    );
+    canOpenAdmin =
+      viewer.accountType === "internal" &&
+      (viewer.role === "owner" || viewer.role === "admin");
+  } catch {
+    canOpenAdmin = false;
+  }
+  if (!canOpenAdmin) redirect("/");
+
   const sitesUser = await getChatGPTUser();
 
   return (

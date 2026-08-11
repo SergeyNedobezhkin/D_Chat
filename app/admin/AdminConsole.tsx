@@ -219,7 +219,7 @@ const roleLabels: Record<UserRole, string> = {
   manager: "Менеджер",
   member: "Сотрудник",
   auditor: "Аудитор",
-  guest: "Гость",
+  guest: "Участник",
 };
 
 const userStatusLabels: Record<UserStatus, string> = {
@@ -245,7 +245,7 @@ const chatKindLabels: Record<AdminChat["kind"], string> = {
   direct: "Диалог",
   group: "Группа",
   channel: "Канал",
-  customer: "Встреча с клиентом",
+  customer: "Группа",
 };
 
 const securityLabels: Record<AdminChat["securityLevel"], string> = {
@@ -776,7 +776,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
           : "Вернуть доступ?",
       description:
         approving
-          ? `${user.displayName} получит доступ к разрешённым клиентским встречам. Решение будет записано в журнале аудита.`
+          ? `${user.displayName} получит доступ к DChat. Решение будет записано в журнале аудита.`
           : nextStatus === "disabled"
           ? `${user.displayName} потеряет доступ ко всем рабочим пространствам. Активные сессии будут отозваны.`
           : `${user.displayName} снова сможет авторизоваться и работать в доступных чатах.`,
@@ -1606,7 +1606,7 @@ function UsersSection(props: {
               </div>
               <div>
                 <StatusPill
-                  label={user.accountType === "internal" ? "Внутренний" : "Клиент"}
+                  label={user.accountType === "internal" ? "Сотрудник" : "Пользователь"}
                   tone={user.accountType === "internal" ? "mint" : "amber"}
                 />
               </div>
@@ -1694,7 +1694,7 @@ function ChatsSection(props: {
       <SectionHeading
         eyebrow="Управление пространствами"
         title="Пространства общения"
-        description="Управляйте рабочими чатами, каналами и отдельными встречами с клиентами."
+        description="Управляйте личными диалогами, группами и каналами."
       />
       <FilterBar
         search={props.searchDraft}
@@ -1711,7 +1711,6 @@ function ChatsSection(props: {
             ["direct", "Диалоги"],
             ["group", "Группы"],
             ["channel", "Каналы"],
-            ["customer", "Клиентские встречи"],
           ]}
         />
         <FilterSelect
@@ -1737,8 +1736,6 @@ function ChatsSection(props: {
                 <span className={styles.chatGlyph}>
                   {chat.kind === "channel" ? (
                     <RadioTower size={18} />
-                  ) : chat.kind === "customer" ? (
-                    <ExternalLink size={18} />
                   ) : (
                     <MessageSquareMore size={18} />
                   )}
@@ -1747,7 +1744,7 @@ function ChatsSection(props: {
                   <strong>{chat.title}</strong>
                   <small>
                     {chat.roomType === "meeting"
-                      ? "Встреча с клиентом"
+                      ? "Группа"
                       : chatKindLabels[chat.kind]}
                   </small>
                 </div>
@@ -1899,7 +1896,7 @@ function InvitationsSection(props: {
               <div className={styles.stackCell}>
                 <strong>{roleLabels[invitationRole(invitation)]}</strong>
                 <small>
-                  {invitation.accountType === "internal" ? "Сотрудник" : "Клиент"}
+                  {invitation.accountType === "internal" ? "Сотрудник" : "Пользователь"}
                 </small>
               </div>
               <StatusPill
@@ -2468,25 +2465,15 @@ function InviteDialog({
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [role, setRole] = useState<UserRole>("member");
-  const [accountType, setAccountType] = useState<"internal" | "customer">("internal");
+  const accountType = "internal" as const;
   const [expiresInHours, setExpiresInHours] = useState("72");
   const dialogRef = useModalFocus(onClose, busy);
-  const availableRoles: UserRole[] =
-    accountType === "customer"
-      ? ["guest"]
-      : roleOptions.filter(
-          (option) =>
-            option !== "owner" && (option !== "admin" || viewerRole === "owner"),
-        );
-
-  function changeAccountType(nextAccountType: "internal" | "customer") {
-    setAccountType(nextAccountType);
-    if (nextAccountType === "customer") {
-      setRole("guest");
-    } else if (role === "guest") {
-      setRole("member");
-    }
-  }
+  const availableRoles: UserRole[] = roleOptions.filter(
+    (option) =>
+      option !== "owner" &&
+      option !== "guest" &&
+      (option !== "admin" || viewerRole === "owner"),
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -2589,25 +2576,12 @@ function InviteDialog({
                 <select
                   value={role}
                   onChange={(event) => setRole(event.target.value as UserRole)}
-                  disabled={accountType === "customer"}
                 >
                   {availableRoles.map((option) => (
                     <option value={option} key={option}>
                       {roleLabels[option]}
                     </option>
                   ))}
-                </select>
-              </label>
-              <label>
-                <span>Тип аккаунта</span>
-                <select
-                  value={accountType}
-                  onChange={(event) =>
-                    changeAccountType(event.target.value as "internal" | "customer")
-                  }
-                >
-                  <option value="internal">Сотрудник</option>
-                  <option value="customer">Клиент</option>
                 </select>
               </label>
               <label>

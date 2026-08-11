@@ -2920,3 +2920,114 @@
     transition: none;
   }
 }
+
+/* Light administration console */
+
+.viewport {
+  --admin-bg: #edf2f7;
+  --admin-panel: rgba(255, 255, 255, 0.96);
+  --admin-panel-solid: #ffffff;
+  --admin-raised: #f5f7fb;
+  --admin-line: rgba(35, 53, 78, 0.1);
+  --admin-line-strong: rgba(35, 53, 78, 0.17);
+  --admin-text: #172033;
+  --admin-muted: #748096;
+  --admin-muted-strong: #526078;
+  --admin-violet: #4e78d8;
+  --admin-violet-soft: rgba(78, 120, 216, 0.1);
+  --admin-cyan: #268daf;
+  --admin-mint: #279d7f;
+  --admin-amber: #ba762d;
+  --admin-rose: #cf4c63;
+  background:
+    radial-gradient(circle at 4% -20%, rgba(79, 117, 205, 0.12), transparent 31rem),
+    radial-gradient(circle at 98% 108%, rgba(42, 157, 134, 0.08), transparent 34rem),
+    #edf2f7;
+  color: var(--admin-text);
+  color-scheme: light;
+}
+
+.gridBackdrop {
+  opacity: 0.13;
+  background-image:
+    linear-gradient(rgba(75, 96, 126, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(75, 96, 126, 0.09) 1px, transparent 1px);
+}
+
+.sidebar,
+.topbar,
+.metricCard,
+.commandPanel,
+.dataPanel,
+.chatCard,
+.reportCard,
+.flagCardOn,
+.auditEvent,
+.dialog,
+.accessState,
+.toast {
+  border-color: var(--admin-line);
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--admin-text);
+  box-shadow: 0 14px 42px rgba(45, 63, 88, 0.09);
+}
+
+.sidebar {
+  background: rgba(248, 250, 253, 0.98);
+}
+
+.navigation > button:hover,
+.navigation > button[aria-current="page"] {
+  background: rgba(78, 120, 216, 0.09);
+}
+
+.filterBar,
+.adminSearch,
+.filterSelect,
+.inlineSelect select,
+.resolutionNote,
+.policyNotice,
+.trustStrip,
+.securitySeal,
+.tenantSignal {
+  border-color: var(--admin-line);
+  background: #f4f7fa;
+  color: var(--admin-text);
+}
+
+.adminSearch input,
+.filterSelect,
+.inlineSelect select,
+.inviteForm input,
+.resolutionNote textarea {
+  color: var(--admin-text);
+  color-scheme: light;
+}
+
+.dataRow:hover,
+.userRow:hover,
+.inviteRow:hover {
+  background: rgba(78, 120, 216, 0.045);
+}
+
+.metricCard::before,
+.commandPanel::before {
+  opacity: 0.34;
+}
+
+.backLink,
+.iconButton,
+.menuButton,
+.secondaryButton,
+.loadMore {
+  border-color: var(--admin-line);
+  background: #f4f7fa;
+  color: var(--admin-text);
+}
+
+.primaryButton,
+.primarySmall {
+  background: linear-gradient(135deg, #4d83df, #356ecb);
+  color: #ffffff;
+  box-shadow: 0 9px 22px rgba(53, 110, 203, 0.2);
+}

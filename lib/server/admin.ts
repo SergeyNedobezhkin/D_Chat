@@ -64,9 +64,9 @@ const DEFAULT_FLAGS = [
   },
   {
     key: "external_guests",
-    name: "Гостевой доступ",
+    name: "Приглашения по ссылке",
     enabled: true,
-    description: "Приглашения заказчиков в рабочие чаты",
+    description: "Одноразовые приглашения пользователей в DChat",
   },
   {
     key: "message_forwarding",

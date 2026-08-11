@@ -129,8 +129,8 @@ test("self-registration and first OAuth login require administrator approval", a
   assert.match(registration, /timingSafeTextEqual/);
   assert.match(localAuth, /resolveRegistrationTenant\(\)/);
   assert.match(localAuth, /resolveOwnerBootstrap\(email, password\)/);
-  assert.match(localAuth, /\("guest" as const\)/);
-  assert.match(localAuth, /\("customer" as const\)/);
+  assert.match(localAuth, /\("member" as const\)/);
+  assert.match(localAuth, /accountType:\s*"internal" as const/);
   assert.match(localAuth, /\("invited" as const\)/);
   assert.match(localAuth, /lastLoginAt:\s*ownerBootstrap \? now : null/);
   assert.match(localAuth, /auth\.local\.access_requested/);
@@ -155,6 +155,8 @@ test("self-registration and first OAuth login require administrator approval", a
 
   assert.match(oauth, /resolveRegistrationTenant\(\)/);
   assert.match(oauth, /status:\s*"invited"/);
+  assert.match(oauth, /role:\s*"member" as const/);
+  assert.match(oauth, /accountType:\s*"internal" as const/);
   assert.match(oauth, /auth\.oauth\.\$\{provider\}\.access_requested/);
   assert.match(oauth, /ACCOUNT_PENDING_APPROVAL/);
   assert.match(callbackRoute, /result\.viewer\.status !== "active"/);

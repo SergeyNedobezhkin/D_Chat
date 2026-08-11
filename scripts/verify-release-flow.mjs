@@ -43,9 +43,9 @@ class Client {
 }
 
 const admin = new Client();
-const customer = new Client();
+const member = new Client();
 const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
-const customerEmail = `release-customer-${suffix}@dchat.test`;
+const memberEmail = `release-member-${suffix}@dchat.test`;
 const password = `DChat-QA-${randomUUID()}!`;
 
 const adminAuth = (
@@ -54,11 +54,11 @@ const adminAuth = (
     body: JSON.stringify({ email: adminEmail, password: adminPassword }),
   })
 ).payload;
-const requested = await customer.request("/api/auth/register", {
+const requested = await member.request("/api/auth/register", {
   method: "POST",
   body: JSON.stringify({
-    email: customerEmail,
-    displayName: "Release Customer",
+    email: memberEmail,
+    displayName: "Release Member",
     password,
     clientNonce: randomUUID(),
   }),
@@ -80,21 +80,21 @@ const approved = (
     },
   )
 ).payload;
-const customerAuth = (
-  await customer.request("/api/auth/login", {
+const memberAuth = (
+  await member.request("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: customerEmail, password }),
+    body: JSON.stringify({ email: memberEmail, password }),
   })
 ).payload;
 const conversation = (
   await admin.request("/api/conversations", {
     method: "POST",
     body: JSON.stringify({
-      title: "Release client meeting verification",
-      kind: "customer",
-      roomType: "meeting",
-      memberIds: [customerAuth.viewer.id],
-      securityLevel: "confidential",
+      title: "Release group call verification",
+      kind: "group",
+      roomType: "chat",
+      memberIds: [memberAuth.viewer.id],
+      securityLevel: "standard",
       clientNonce: randomUUID(),
     }),
   })
@@ -109,7 +109,7 @@ const started = (
   )
 ).payload;
 const joined = (
-  await customer.request(
+  await member.request(
     `/api/calls/${encodeURIComponent(started.call.id)}/join`,
     { method: "POST", body: "{}" },
   )
@@ -121,14 +121,14 @@ const offer = (
       method: "POST",
       body: JSON.stringify({
         type: "offer",
-        toUserId: customerAuth.viewer.id,
+        toUserId: memberAuth.viewer.id,
         payload: { sdp: "v=0\r\n" },
       }),
     },
   )
 ).payload;
 const answer = (
-  await customer.request(
+  await member.request(
     `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
     {
       method: "POST",
@@ -141,7 +141,7 @@ const answer = (
   )
 ).payload;
 const events = (
-  await customer.request(
+  await member.request(
     `/api/calls/${encodeURIComponent(started.call.id)}/events?limit=50`,
   )
 ).payload;
