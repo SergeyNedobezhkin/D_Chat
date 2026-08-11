@@ -58,8 +58,9 @@ test("trusted Caddy origin is canonical and client proxy headers are overwritten
 });
 
 test("Docker starts only after baseline detection and pending D1 migrations", async () => {
-  const [dockerfile, entrypoint, envWriter, baseline, compose] = await Promise.all([
+  const [dockerfile, timewebDockerfile, entrypoint, envWriter, baseline, compose] = await Promise.all([
     source("Dockerfile.web"),
+    source("Dockerfile"),
     source("docker/web-entrypoint.sh"),
     source("docker/write-worker-env.mjs"),
     source("docker/d1-baseline.sql"),
@@ -68,6 +69,11 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
 
   assert.match(dockerfile, /COPY --from=build \/workspace\/drizzle \.\/migrations/);
   assert.match(dockerfile, /docker\/d1-baseline\.sql/);
+  for (const runtimeDockerfile of [dockerfile, timewebDockerfile]) {
+    assert.match(runtimeDockerfile, /wrangler@4\.120\.1/);
+    assert.doesNotMatch(runtimeDockerfile, /wrangler@4\.118\.0/);
+  }
+  assert.match(timewebDockerfile, /HEALTHCHECK/);
   assert.match(envWriter, /migrations_dir:\s*"\/app\/migrations"/);
   for (const variable of [
     "DCHAT_REGISTRATION_TENANT_ID",
