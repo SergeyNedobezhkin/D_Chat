@@ -686,6 +686,21 @@ function recorderFileExtension(
   return kind === "video" ? "webm" : "webm";
 }
 
+function uploadErrorMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error) || !error.message.trim()) return fallback;
+  if (/the request could not be completed/i.test(error.message)) return fallback;
+  return error.message;
+}
+
+function mediaErrorTitle(error: string, hasPendingUpload: boolean): string {
+  if (hasPendingUpload) return "Не удалось отправить";
+  return /камер|микрофон|устройств|разрешени|media devices|notallowederror|notfounderror/iu.test(
+    error,
+  )
+    ? "Проблема с устройством"
+    : "Не удалось продолжить";
+}
+
 function mapApiMessage(message: ApiMessage, viewerId: string): Message {
   const sticker = parseSticker(message.body);
   const replyTo =
@@ -3224,10 +3239,10 @@ export function DChatShell({
             : current,
         );
       }
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : "Не удалось загрузить запись";
+      const message = uploadErrorMessage(
+        error,
+        "Не удалось отправить запись. Проверьте соединение и повторите попытку",
+      );
       setMediaError(
         `${message}. Запись сохранена в предпросмотре — отправку можно повторить.`,
       );
@@ -3410,9 +3425,10 @@ export function DChatShell({
         }).catch(() => undefined);
       }
       setMediaError(
-        error instanceof Error
-          ? error.message
-          : "Не удалось отправить файл. Повторите попытку.",
+        uploadErrorMessage(
+          error,
+          "Не удалось отправить файл. Проверьте соединение и повторите попытку.",
+        ),
       );
     } finally {
       setAttachmentUploading(false);
@@ -6684,7 +6700,12 @@ export function DChatShell({
                 )}
                 {mediaError && (
                   <div className="media-error">
-                    <strong>Нужен доступ к устройству</strong>
+                    <strong>
+                      {mediaErrorTitle(
+                        mediaError,
+                        Boolean(pendingMedia || pendingAttachment),
+                      )}
+                    </strong>
                     <span>{mediaError}</span>
                   </div>
                 )}

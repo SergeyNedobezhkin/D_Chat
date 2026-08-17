@@ -36,7 +36,8 @@ function targetFor(upstream, incomingUrl, bucket) {
     throw new Error("The S3 proxy request is outside the configured bucket.");
   }
   const target = new URL(upstream);
-  target.pathname = `${upstream.pathname}${incoming.pathname}` || "/";
+  target.pathname =
+    `${upstream.pathname.replace(/\/+$/u, "")}${incoming.pathname}` || "/";
   target.search = incoming.search;
   return target;
 }

@@ -57,3 +57,31 @@ test("S3 transport proxy preserves signed requests and fixes the upstream", asyn
     await close(proxy);
   }
 });
+
+test("S3 transport proxy keeps a single slash for root S3 endpoints", async () => {
+  let receivedUrl = "";
+  const proxy = createS3Proxy({
+    upstreamUrl: "https://s3.example.test",
+    bucket: "private-media",
+    fetchImpl: async (url) => {
+      receivedUrl = url.toString();
+      return new Response(null, { status: 204 });
+    },
+  });
+  const port = await listen(proxy);
+
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${port}/private-media/avatars/user.png?version=1`,
+      { method: "PUT", body: "avatar-bytes" },
+    );
+    assert.equal(response.status, 204);
+    assert.equal(
+      receivedUrl,
+      "https://s3.example.test/private-media/avatars/user.png?version=1",
+    );
+    assert.doesNotMatch(new URL(receivedUrl).pathname, /^\/\//u);
+  } finally {
+    await close(proxy);
+  }
+});

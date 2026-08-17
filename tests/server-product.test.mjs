@@ -364,6 +364,10 @@ test("recorded media retries reuse upload identity and respect read-only chats",
   assert.match(upload, /clientNonce: media\.clientNonce/);
   assert.match(upload, /current\?\.clientNonce === media\.clientNonce/);
   assert.doesNotMatch(upload, /method: "DELETE"/);
+  assert.match(upload, /uploadErrorMessage\(/);
+  assert.match(shell, /if \(hasPendingUpload\) return "Не удалось отправить"/);
+  assert.match(shell, /Проблема с устройством/);
+  assert.doesNotMatch(shell, /<strong>Нужен доступ к устройству<\/strong>/);
 
   const discardAt = shell.indexOf("const discardPendingMedia = useCallback");
   const discard = shell.slice(discardAt, discardAt + 900);
