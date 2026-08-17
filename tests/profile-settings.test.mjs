@@ -33,6 +33,10 @@ test("profile settings use a scoped, overflow-safe mobile layout", async () => {
   assert.match(styles, /@media \(max-width: 320px\)/u);
   assert.match(
     styles,
+    /\.root :global\(\.settings-scroll > \*\)\s*\{[\s\S]*?flex:\s*0 0 auto;/u,
+  );
+  assert.match(
+    styles,
     /@media \(max-width: 320px\)[\s\S]*settings-nav nav button > span[\s\S]*display:\s*none/u,
   );
   assert.doesNotMatch(styles, /overflow-x:\s*auto/u);

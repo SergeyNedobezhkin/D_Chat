@@ -171,6 +171,7 @@
 .root :global(.settings-scroll > *) {
   width: 100%;
   max-width: 720px;
+  flex: 0 0 auto;
   margin-inline: auto;
 }
 
