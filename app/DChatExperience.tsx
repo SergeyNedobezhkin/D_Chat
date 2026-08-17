@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import Image from "next/image";
 import {
   ArrowRight,
   Check,
@@ -11,12 +10,17 @@ import {
   LoaderCircle,
   LockKeyhole,
   Mail,
+  MessageCircle,
+  Phone,
+  Pin,
   ShieldCheck,
   Sparkles,
   UserRound,
+  Video,
 } from "lucide-react";
 import { DChatShell } from "./DChatShell";
 import { detachPushSubscriptionForSignOut } from "./notification-client";
+import "./auth-premium.css";
 
 type ViewerIdentity = {
   id?: string;
@@ -445,64 +449,95 @@ export function DChatExperience({
   const isPendingAccess = Boolean(pendingAccess) && !isAuthenticatedWelcome;
 
   return (
-    <main className="welcome-screen">
+    <main className="welcome-screen auth-premium">
       <div className="welcome-noise" aria-hidden="true" />
       <div className="welcome-orbit welcome-orbit-one" aria-hidden="true" />
       <div className="welcome-orbit welcome-orbit-two" aria-hidden="true" />
 
-      <section className="welcome-art" aria-label="Добро пожаловать в DChat">
-        <div className="welcome-art-halo" aria-hidden="true" />
-        <picture className="welcome-art-picture">
-          <source
-            media="(max-width: 540px)"
-            srcSet="/welcome-dchat-v2-mobile.webp"
-            type="image/webp"
-          />
-          <Image
-            className="welcome-art-image"
-            src="/welcome-dchat-v2.webp"
-            alt=""
-            fill
-            priority
-            unoptimized
-            sizes="(max-width: 820px) 130vw, min(1180px, 100vw)"
-          />
-        </picture>
-        <div className="welcome-art-vignette" aria-hidden="true" />
-        <div className="welcome-portal-pulse" aria-hidden="true" />
-        <div className="welcome-character-motion" aria-hidden="true">
-          {Array.from({ length: 5 }, (_, index) => (
-            <i key={index} />
-          ))}
-        </div>
-        <div className="welcome-particles" aria-hidden="true">
-          {Array.from({ length: 14 }, (_, index) => (
-            <i key={index} />
-          ))}
+      <section
+        className="welcome-art auth-showcase"
+        aria-label="Добро пожаловать в DChat"
+      >
+        <div className="auth-showcase-glow" aria-hidden="true" />
+        <div className="auth-showcase-head" aria-hidden="true">
+          <span>DC / 01</span>
+          <span className="auth-showcase-status">
+            <i /> 18 в сети
+          </span>
         </div>
         <div className="welcome-art-copy">
           <span className="welcome-art-label">
             <i aria-hidden="true" />
-            Единое пространство
+            Ваше пространство
           </span>
-          <h2>Всегда в контексте.</h2>
+          <h2>Всё важное — рядом.</h2>
           <p>
-            Обсуждения, звонки и закреплённые темы собраны в одном спокойном
-            рабочем ритме.
+            Спокойный мессенджер для живых команд: общайтесь, созванивайтесь и
+            сохраняйте контекст без лишнего шума.
           </p>
           <div className="welcome-art-features" aria-label="Возможности DChat">
-            <span>Личные и групповые чаты</span>
-            <span>Аудио и видео</span>
-            <span>Закреплённые темы</span>
+            <span>Чаты</span>
+            <span>Встречи</span>
+            <span>Темы</span>
           </div>
         </div>
-        <div className="welcome-art-preview" aria-hidden="true">
-          <span className="welcome-art-preview-avatar">Д</span>
-          <span>
-            <strong>Команда на связи</strong>
-            <small>12 активных обсуждений</small>
-          </span>
-          <i>12</i>
+
+        <div className="auth-showcase-product" aria-hidden="true">
+          <div className="auth-showcase-window">
+            <div className="auth-showcase-toolbar">
+              <span className="auth-showcase-dots"><i /><i /><i /></span>
+              <strong>DChat</strong>
+              <span>•••</span>
+            </div>
+            <div className="auth-showcase-layout">
+              <aside className="auth-showcase-list">
+                <div className="auth-showcase-search">Поиск</div>
+                <div className="auth-showcase-person is-active">
+                  <span className="auth-avatar auth-avatar-lilac">АС</span>
+                  <span><strong>Аня</strong><small>Отправила макет</small></span>
+                  <i>2</i>
+                </div>
+                <div className="auth-showcase-person">
+                  <span className="auth-avatar auth-avatar-coral">МК</span>
+                  <span><strong>Команда</strong><small>Созвон в 14:00</small></span>
+                </div>
+                <div className="auth-showcase-person">
+                  <span className="auth-avatar auth-avatar-mint">ИП</span>
+                  <span><strong>Илья</strong><small>Всё готово</small></span>
+                </div>
+              </aside>
+              <div className="auth-showcase-chat">
+                <header>
+                  <span className="auth-avatar auth-avatar-lilac">АС</span>
+                  <span><strong>Аня Смирнова</strong><small>в сети</small></span>
+                  <button type="button" tabIndex={-1}><Phone size={14} /></button>
+                  <button type="button" tabIndex={-1}><Video size={14} /></button>
+                </header>
+                <div className="auth-showcase-topic">
+                  <Pin size={12} />
+                  <span><small>Тема</small><strong>Запуск нового продукта</strong></span>
+                </div>
+                <div className="auth-showcase-messages">
+                  <time>Сегодня, 12:24</time>
+                  <p>Посмотри финальную версию — теперь всё на своих местах.</p>
+                  <p className="is-own">Да, именно так и представлял ✨</p>
+                </div>
+                <div className="auth-showcase-composer">
+                  <span>Написать сообщение…</span>
+                  <i><ArrowRight size={13} /></i>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="auth-showcase-call-card">
+            <span className="auth-avatar auth-avatar-coral">МК</span>
+            <span><small>Командный звонок</small><strong>4 участника</strong></span>
+            <i><Video size={15} /></i>
+          </div>
+          <div className="auth-showcase-message-card">
+            <MessageCircle size={15} />
+            <span><strong>12</strong><small>новых сообщений</small></span>
+          </div>
         </div>
       </section>
 
@@ -515,7 +550,7 @@ export function DChatExperience({
           <span className="welcome-brand-mark" aria-hidden="true" />
           <span>
             <strong>DChat</strong>
-            <small>BUSINESS MESSENGER</small>
+            <small>YOUR PRIVATE SPACE</small>
           </span>
         </div>
 
@@ -580,15 +615,15 @@ export function DChatExperience({
             <div className="welcome-auth-copy">
               <span className="welcome-kicker">
                 <Sparkles size={15} />
-                Деловая коммуникация
+                Личное пространство команды
               </span>
               <h1>
-                {authMode === "login" ? "Вход в DChat" : "Создать аккаунт"}
+                {authMode === "login" ? "С возвращением" : "Начнём общение"}
               </h1>
               <p>
                 {authMode === "login"
-                  ? "Чаты, встречи и звонки — в одном рабочем пространстве."
-                  : "Зарегистрируйтесь, чтобы присоединиться к рабочему пространству."}
+                  ? "Войдите, чтобы продолжить разговор там, где остановились."
+                  : "Создайте профиль и присоединитесь к своему рабочему пространству."}
               </p>
             </div>
 

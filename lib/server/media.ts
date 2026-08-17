@@ -120,7 +120,7 @@ export async function listConversationResources(
           AND u.id = m.sender_id
          WHERE m.tenant_id = ?
            AND m.conversation_id = ?
-           AND m.status <> 'redacted'
+           AND m.status IN ('visible', 'edited')
            AND mo.status = 'available'
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT 200`,
@@ -154,7 +154,7 @@ export async function listConversationResources(
          WHERE m.tenant_id = ?
            AND m.conversation_id = ?
            AND m.kind = 'text'
-           AND m.status <> 'redacted'
+           AND m.status IN ('visible', 'edited')
            AND instr(lower(m.body), 'http') > 0
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT 500`,
@@ -353,6 +353,30 @@ export async function downloadMedia(
     throw new ApiError(404, "MEDIA_NOT_FOUND", "Media not found.");
   }
   await requireConversationAccess(viewer, media.conversationId, "read");
+
+  const attachmentState = await getD1Binding()
+    .prepare(
+      `SELECT
+         COUNT(*) AS attachedCount,
+         MAX(CASE WHEN status IN ('visible', 'edited') THEN 1 ELSE 0 END)
+           AS hasVisibleMessage
+       FROM messages
+       WHERE tenant_id = ?
+         AND conversation_id = ?
+         AND media_id = ?`,
+    )
+    .bind(viewer.tenantId, media.conversationId, media.id)
+    .first<{ attachedCount: number; hasVisibleMessage: number | null }>();
+  const attachedCount = Number(attachmentState?.attachedCount ?? 0);
+  const hasVisibleMessage = Boolean(attachmentState?.hasVisibleMessage);
+  if (
+    (attachedCount > 0 && !hasVisibleMessage) ||
+    (attachedCount === 0 && media.uploaderId !== viewer.id)
+  ) {
+    // Redacted/deleted attachments and another member's orphan upload are
+    // intentionally indistinguishable from an unknown media identifier.
+    throw new ApiError(404, "MEDIA_NOT_FOUND", "Media not found.");
+  }
 
   const rangeHeader = request.headers.get("range");
   const requestedRange = rangeHeader

@@ -400,7 +400,8 @@ test("files and links are uploaded, listed and opened from conversation history"
   assert.match(media, /export async function listConversationResources/);
   assert.match(media, /requireConversationAccess\(viewer, conversationId, "read"\)/);
   assert.match(media, /INNER JOIN media_objects/);
-  assert.match(media, /m\.status <> 'redacted'/);
+  assert.match(media, /m\.status IN \('visible', 'edited'\)/);
+  assert.doesNotMatch(media, /m\.status <> 'redacted'/);
   assert.match(media, /parsed\.protocol !== "http:"/);
   assert.match(route, /export async function GET/);
   assert.match(route, /listConversationResources\(viewer, conversationId\)/);

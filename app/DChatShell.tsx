@@ -69,6 +69,7 @@ import {
   ProfileSettingsDialog,
   type ProfileModel,
 } from "./ProfileSettingsDialog";
+import { CallHistoryPanel } from "./CallHistoryPanel";
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "groups";
@@ -1017,6 +1018,7 @@ export function DChatShell({
   const [messageQuery, setMessageQuery] = useState("");
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [callHistoryOpen, setCallHistoryOpen] = useState(false);
   const [directoryQuery, setDirectoryQuery] = useState("");
   const [directoryUsers, setDirectoryUsers] = useState<ApiUser[]>([]);
   const [contactIds, setContactIds] = useState<string[]>([]);
@@ -1326,6 +1328,18 @@ export function DChatShell({
       return matchesFilter && matchesQuery;
     });
   }, [archivedIds, conversationItems, filter, query]);
+
+  const quickConversations = useMemo(
+    () =>
+      conversationItems
+        .filter(
+          (conversation) =>
+            !archivedIds.includes(conversation.id) &&
+            conversation.kind !== "channel",
+        )
+        .slice(0, 5),
+    [archivedIds, conversationItems],
+  );
 
   const authMethodLabel =
     authMethod === "sites" ? "Sites / ChatGPT" : "Учётная запись DChat";
@@ -2353,6 +2367,7 @@ export function DChatShell({
   );
 
   const chooseConversation = (conversationId: string) => {
+    setCallHistoryOpen(false);
     if (conversationId !== selected.id) {
       const clearedComposer =
         Boolean(draft.trim()) ||
@@ -4572,6 +4587,7 @@ export function DChatShell({
   const openDirectory = () => {
     setDirectoryQuery("");
     setDirectoryError("");
+    setCallHistoryOpen(false);
     setDirectoryOpen(true);
     setDetailsOpen(false);
   };
@@ -4584,6 +4600,7 @@ export function DChatShell({
         conversation.members?.some((member) => member.id === user.id),
     );
     if (existing) {
+      setCallHistoryOpen(false);
       setSelectedId(existing.id);
       setMobileView("chat");
       setDirectoryOpen(false);
@@ -4657,6 +4674,7 @@ export function DChatShell({
         setMessagesByChat((current) => ({ ...current, [conversationId]: [] }));
         setSelectedId(conversationId);
       }
+      setCallHistoryOpen(false);
       setMobileView("chat");
       setDirectoryOpen(false);
       showToast(`Диалог с ${user.displayName} открыт`);
@@ -5493,6 +5511,45 @@ export function DChatShell({
             </IconButton>
           </header>
 
+          <section className="quick-chat-strip" aria-label="Быстрые чаты">
+            <button
+              type="button"
+              className="quick-chat-create"
+              onClick={openNewConversationDialog}
+              disabled={workspaceLoading || Boolean(workspaceError)}
+              aria-label="Создать новый чат"
+            >
+              <span aria-hidden="true">
+                <CirclePlus size={20} />
+              </span>
+              <small>Новый</small>
+            </button>
+            {quickConversations.map((conversation) => (
+              <button
+                type="button"
+                key={`quick-${conversation.id}`}
+                className={`quick-chat-item ${
+                  selected.id === conversation.id && !callHistoryOpen
+                    ? "is-active"
+                    : ""
+                }`}
+                onClick={() => chooseConversation(conversation.id)}
+                aria-label={`Открыть быстрый чат ${conversation.title}`}
+              >
+                <Avatar
+                  initials={conversation.initials}
+                  color={conversation.color}
+                  online={conversation.online}
+                  size="small"
+                  src={conversation.avatarUrl}
+                  presenceState={conversation.presenceState}
+                  accentColor={conversation.accentColor}
+                />
+                <small>{conversation.title.split(/\s+/u)[0]}</small>
+              </button>
+            ))}
+          </section>
+
           <button
             type="button"
             className="sidebar-directory-button"
@@ -5505,6 +5562,29 @@ export function DChatShell({
             <span>
               <strong>Контакты</strong>
               <small>Сохранённые контакты</small>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`sidebar-calls-button ${
+              callHistoryOpen ? "is-active" : ""
+            }`}
+            onClick={() => {
+              setCallHistoryOpen(true);
+              setDirectoryOpen(false);
+              setDetailsOpen(false);
+              setMobileView("chat");
+            }}
+            disabled={workspaceLoading || Boolean(workspaceError)}
+          >
+            <span className="sidebar-directory-icon">
+              <Phone size={18} />
+            </span>
+            <span>
+              <strong>Звонки</strong>
+              <small>Пропущенные и совершённые</small>
             </span>
             <ChevronRight size={16} aria-hidden="true" />
           </button>
@@ -5776,7 +5856,21 @@ export function DChatShell({
         </aside>
 
         <section className="chat-stage">
-          {hasSelectedConversation ? (
+          {callHistoryOpen ? (
+            <div className="call-history-stage">
+              <CallHistoryPanel
+                active
+                onBack={() => {
+                  setCallHistoryOpen(false);
+                  setMobileView("list");
+                }}
+                onOpenConversation={(conversationId) => {
+                  setCallHistoryOpen(false);
+                  chooseConversation(conversationId);
+                }}
+              />
+            </div>
+          ) : hasSelectedConversation ? (
             <>
           <header className="chat-header">
             <IconButton
@@ -5892,18 +5986,21 @@ export function DChatShell({
           {selectedPinnedMessage && (
             <button
               type="button"
-              className="pinned-message"
+              className="pinned-message pinned-topic-banner"
               onClick={scrollToPinnedMessage}
               aria-label="Перейти к закреплённой теме"
             >
-              <span className="pin-icon" aria-hidden="true">
+              <span
+                className="pin-icon pinned-topic-icon"
+                aria-hidden="true"
+              >
                 <Pin size={15} />
               </span>
-              <span>
-                <strong>
+              <span className="pinned-topic-copy">
+                <strong className="pinned-topic-title">
                   Закреплённая тема · {selectedPinnedMessage.sender.displayName}
                 </strong>
-                <small>
+                <small className="pinned-topic-excerpt">
                   {selectedPinnedMessage.body ||
                     (selectedPinnedMessage.kind === "video"
                       ? "Видеосообщение"
@@ -5914,7 +6011,11 @@ export function DChatShell({
                           : "Сообщение")}
                 </small>
               </span>
-              <ChevronRight size={16} aria-hidden="true" />
+              <ChevronRight
+                className="pinned-topic-chevron"
+                size={16}
+                aria-hidden="true"
+              />
             </button>
           )}
 
@@ -6231,6 +6332,51 @@ export function DChatShell({
                               {reaction.emoji} <span>{reaction.count}</span>
                             </button>
                           ))}
+                          {canManageSelectedPin && (
+                            <button
+                              type="button"
+                              className={`message-pin-action ${
+                                selectedPinnedMessage?.id === message.id
+                                  ? "mine"
+                                  : ""
+                              }`}
+                              disabled={
+                                pinBusyConversationIds.includes(selected.id) ||
+                                message.id.startsWith("local-") ||
+                                message.status === "pending" ||
+                                message.status === "failed" ||
+                                (message.recordStatus !== undefined &&
+                                  message.recordStatus !== "visible" &&
+                                  message.recordStatus !== "edited")
+                              }
+                              aria-label={
+                                selectedPinnedMessage?.id === message.id
+                                  ? "Открепить тему"
+                                  : "Закрепить тему"
+                              }
+                              aria-pressed={
+                                selectedPinnedMessage?.id === message.id
+                              }
+                              title={
+                                selectedPinnedMessage?.id === message.id
+                                  ? "Открепить тему"
+                                  : "Закрепить тему"
+                              }
+                              onClick={() =>
+                                void updatePinnedMessage(
+                                  selectedPinnedMessage?.id === message.id
+                                    ? null
+                                    : message,
+                                )
+                              }
+                            >
+                              {selectedPinnedMessage?.id === message.id ? (
+                                <PinOff size={14} />
+                              ) : (
+                                <Pin size={14} />
+                              )}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="add-reaction"
@@ -8532,8 +8678,11 @@ export function DChatShell({
       <nav className="mobile-nav" aria-label="Основная навигация">
         <button
           type="button"
-          className={!directoryOpen && !callMode ? "active" : ""}
+          className={
+            !directoryOpen && !callHistoryOpen && !callMode ? "active" : ""
+          }
           onClick={() => {
+            setCallHistoryOpen(false);
             setDirectoryOpen(false);
             setMobileView("list");
           }}
@@ -8551,9 +8700,14 @@ export function DChatShell({
         </button>
         <button
           type="button"
-          disabled={featureFlags.calls === false}
-          title={canStartCall ? "Начать аудиозвонок" : callUnavailableLabel}
-          onClick={() => beginCall("audio")}
+          className={callHistoryOpen ? "active" : ""}
+          title="История входящих, исходящих и пропущенных звонков"
+          onClick={() => {
+            setCallHistoryOpen(true);
+            setDirectoryOpen(false);
+            setDetailsOpen(false);
+            setMobileView("chat");
+          }}
         >
           <Headphones size={20} />
           <span>Звонки</span>

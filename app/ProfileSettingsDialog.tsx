@@ -910,7 +910,7 @@ export function ProfileSettingsDialog({
                     <div className="settings-section-title">
                       <span>
                         <strong>Фон переписки</strong>
-                        <small>Сдержанный фон без визуального шума</small>
+                        <small>Светлые варианты в единой палитре DChat</small>
                       </span>
                     </div>
                     <div className="wallpaper-grid">
@@ -932,12 +932,12 @@ export function ProfileSettingsDialog({
                           <i />
                           <span>
                             {wallpaper === "midnight"
-                              ? "Midnight"
+                              ? "Лаванда"
                               : wallpaper === "graphite"
-                                ? "Graphite"
+                                ? "Сетка"
                                 : wallpaper === "aurora"
-                                  ? "Aurora"
-                                  : "Pure"}
+                                  ? "Аврора"
+                                  : "Белый"}
                           </span>
                           {draft.settings.chatWallpaper === wallpaper && (
                             <Check size={14} />

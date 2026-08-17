@@ -100,13 +100,17 @@ test("manifest is installable and supplies any plus maskable PNG icons", async (
   assert.match(manifest, /purpose:\s*"maskable"/);
 });
 
-test("mobile welcome uses a dedicated scene and the service worker refreshes the DChat mark", async () => {
-  const [experience, worker] = await Promise.all([
+test("mobile welcome uses the responsive light auth scene and the service worker refreshes the DChat mark", async () => {
+  const [experience, authStyles, worker] = await Promise.all([
     readFile(new URL("app/DChatExperience.tsx", root), "utf8"),
+    readFile(new URL("app/auth-premium.css", root), "utf8"),
     readFile(new URL("public/sw.js", root), "utf8"),
   ]);
 
-  assert.match(experience, /welcome-dchat-v2-mobile\.webp/);
+  assert.match(experience, /welcome-screen auth-premium/);
+  assert.match(experience, /Всё важное — рядом/);
+  assert.match(authStyles, /@media \(max-width:\s*560px\)/);
+  assert.match(authStyles, /color-scheme:\s*light/);
   assert.match(worker, /dchat-pwa-v3/);
   assert.match(worker, /\/icons\/dchat-mark\.svg/);
 });

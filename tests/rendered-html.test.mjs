@@ -12,6 +12,7 @@ test("builds the DChat workspace instead of the starter", async () => {
     layout,
     globalStyles,
     welcomeStyles,
+    authStyles,
     builtAssets,
   ] = await Promise.all([
     readFile(new URL("app/page.tsx", root), "utf8"),
@@ -20,6 +21,7 @@ test("builds the DChat workspace instead of the starter", async () => {
     readFile(new URL("app/layout.tsx", root), "utf8"),
     readFile(new URL("app/globals.css", root), "utf8"),
     readFile(new URL("app/welcome.css", root), "utf8"),
+    readFile(new URL("app/auth-premium.css", root), "utf8"),
     readdir(new URL("dist/client/assets", root)),
   ]);
 
@@ -33,20 +35,23 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(experience, /\/api\/auth\/logout/);
   assert.match(experience, /\/api\/auth\/oauth\/github\/start/);
   assert.match(experience, /\/api\/auth\/oauth\/google\/start/);
-  assert.match(experience, /welcome-dchat-v2\.webp/);
+  assert.match(experience, /import "\.\/auth-premium\.css"/);
+  assert.match(experience, /welcome-screen auth-premium/);
+  assert.match(experience, /auth-showcase-window/);
+  assert.match(experience, /auth-showcase-topic/);
   assert.match(experience, /Ожидаем одобрения/);
   assert.match(experience, /После одобрения войдите тем же способом/);
   assert.match(experience, /Безопасный вход и защищённая рабочая сессия/);
   assert.doesNotMatch(experience, /Новые аккаунты активирует администратор/);
-  assert.match(experience, /welcome-character-motion/);
-  assert.match(experience, /welcome-art-preview/);
   assert.match(experience, /welcome-feedback-slot/);
   assert.match(welcomeStyles, /\/icons\/dchat-mark\.svg/);
-  assert.match(
-    welcomeStyles,
-    /\.welcome-feedback-slot\s*\{[^}]*min-height:\s*46px/s,
-  );
-  assert.match(welcomeStyles, /animation-delay:\s*160ms/);
+  assert.match(authStyles, /main\.auth-premium/);
+  assert.match(authStyles, /color-scheme:\s*light/);
+  assert.match(authStyles, /@media \(max-width:\s*560px\)/);
+  assert.match(authStyles, /@media \(max-width:\s*340px\)/);
+  assert.match(authStyles, /@media \(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(authStyles, /env\(safe-area-inset-left\)/);
+  assert.doesNotMatch(experience, /welcome-dchat-v2/);
   assert.match(globalStyles, /min-width:\s*280px/);
   assert.match(
     globalStyles,
@@ -56,11 +61,65 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(globalStyles, /@media \(pointer:\s*coarse\)/);
   assert.match(globalStyles, /@media \(prefers-reduced-motion:\s*reduce\)/);
   assert.match(globalStyles, /env\(safe-area-inset-left\)/);
+  assert.match(globalStyles, /Final light-theme lock/);
+  assert.match(
+    globalStyles,
+    /\.message-meta,[\s\S]*?float:\s*none;[\s\S]*?justify-content:\s*flex-end;/,
+  );
+  assert.match(globalStyles, /\.call-card,[\s\S]*?color-scheme:\s*light/);
+  const pinnedContrastGuard = globalStyles.indexOf(
+    "/* Pinned topic contrast guard.",
+  );
+  assert.ok(
+    pinnedContrastGuard > globalStyles.indexOf("/* Final light-theme lock"),
+    "pinned topic contrast guard must follow legacy and final theme rules",
+  );
+  const pinnedContrastStyles = globalStyles.slice(pinnedContrastGuard);
+  assert.match(
+    pinnedContrastStyles,
+    /\.chat-stage\s*>\s*\.pinned-message\.pinned-topic-banner[\s\S]*?background-color:\s*#f8f6ff;[\s\S]*?color:\s*#28233f;/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /\.pinned-topic-title\s*\{[\s\S]*?color:\s*#33277f;/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /\.pinned-topic-excerpt\s*\{[\s\S]*?color:\s*#59536c;/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /@media \(max-width:\s*767px\)[\s\S]*?\.pinned-message\.pinned-topic-banner/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /\.message-row:not\(\.own\) \.reply-quote span,[\s\S]*?\.voice-message > small[\s\S]*?color:\s*#655f76;/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /\.own \.attachment-card small[\s\S]*?color:\s*rgba\(255, 255, 255, 0\.78\);/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /\.pending-attachment strong[\s\S]*?color:\s*#2b2740;/,
+  );
+  assert.match(
+    pinnedContrastStyles,
+    /\.incoming-call-card\s*\{[\s\S]*?color-scheme:\s*light;[\s\S]*?rgba\(255, 255, 255, 0\.98\);/,
+  );
   assert.match(shell, /DChat/);
   assert.doesNotMatch(shell, /Проект Север/);
   assert.doesNotMatch(shell, /Команда продукта/);
   assert.match(shell, /Выберите чат/);
   assert.match(shell, /Сохранённые контакты/);
+  assert.match(shell, /quick-chat-strip/);
+  assert.match(shell, /CallHistoryPanel/);
+  assert.match(shell, /Пропущенные и совершённые/);
+  assert.match(shell, /message-pin-action/);
+  assert.match(shell, /pinned-message pinned-topic-banner/);
+  assert.match(shell, /pinned-topic-title/);
+  assert.match(shell, /pinned-topic-excerpt/);
+  assert.match(shell, /pinned-topic-chevron/);
   assert.match(shell, /Группы/);
   assert.match(shell, /function VideoNote/);
   assert.match(shell, /recorderVideoRef\.current/);

@@ -1,0 +1,279 @@
+.panel {
+  display: grid;
+  gap: 18px;
+  min-height: 0;
+  padding: 22px;
+  color: #211f35;
+  background:
+    radial-gradient(circle at 90% 0%, rgb(116 92 255 / 14%), transparent 34%),
+    linear-gradient(155deg, #ffffff, #f8f6ff 64%, #f3f0fb);
+  border: 1px solid rgb(83 67 174 / 13%);
+  border-radius: 28px;
+  box-shadow: 0 24px 80px rgb(56 43 122 / 14%);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.headerLead {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.header h2 {
+  margin: 3px 0 0;
+  font-size: clamp(1.5rem, 4vw, 2rem);
+  letter-spacing: -0.035em;
+}
+
+.eyebrow {
+  color: #817b98;
+  font-size: 0.72rem;
+  font-weight: 760;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.back,
+.refresh,
+.state button,
+.more {
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+}
+
+.back,
+.refresh {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #5745c2;
+  background: #eeeafd;
+  border-radius: 14px;
+}
+
+.back {
+  flex: 0 0 auto;
+  color: #4d427a;
+  background: #f3f0fb;
+}
+
+.back:hover,
+.back:focus-visible,
+.refresh:hover,
+.refresh:focus-visible {
+  color: #4f3db7;
+  background: #e8e3fa;
+  outline: 3px solid rgb(103 87 217 / 14%);
+  outline-offset: 2px;
+}
+
+.refresh:disabled,
+.more:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.filters {
+  display: flex;
+  gap: 7px;
+  padding: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: #f0edf9;
+  border-radius: 16px;
+}
+
+.filters::-webkit-scrollbar {
+  display: none;
+}
+
+.filters button {
+  flex: 0 0 auto;
+  padding: 9px 13px;
+  color: #716b86;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 720;
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  cursor: pointer;
+}
+
+.filters .activeFilter {
+  color: #fff;
+  background: linear-gradient(135deg, #7b61ff, #6047e8);
+  box-shadow: 0 8px 22px rgb(96 71 232 / 32%);
+}
+
+.list {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.call {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 17px;
+  cursor: pointer;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.call:hover,
+.call:focus-visible {
+  background: #f0edfb;
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.avatar {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 780;
+  background: linear-gradient(145deg, #8770ff, #4f3cc7);
+  border: 1px solid rgb(90 72 188 / 15%);
+  border-radius: 15px;
+}
+
+.copy,
+.meta {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.copy strong {
+  overflow: hidden;
+  font-size: 0.94rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copy > span,
+.meta small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  color: #7d778f;
+  font-size: 0.75rem;
+}
+
+.copy .missed {
+  color: #c93359;
+}
+
+.meta {
+  align-items: flex-end;
+  color: #888299;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.state {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
+  align-content: center;
+  gap: 9px;
+  padding: 30px;
+  color: #777187;
+  text-align: center;
+  background: rgb(255 255 255 / 68%);
+  border: 1px dashed rgb(83 67 174 / 16%);
+  border-radius: 20px;
+}
+
+.state strong {
+  color: #211f35;
+}
+
+.state span {
+  max-width: 360px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.state button,
+.more {
+  padding: 10px 16px;
+  margin-top: 5px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 740;
+  background: #6f56ed;
+  color: #ffffff;
+  border-radius: 12px;
+}
+
+.more {
+  justify-self: center;
+}
+
+.inlineError {
+  margin: 4px 0 0;
+  color: #b52f50;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .panel {
+    gap: 14px;
+    padding: 16px;
+    border-radius: 22px;
+  }
+
+  .call {
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    padding-inline: 8px;
+  }
+
+  .avatar {
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call,
+  .spin {
+    transition: none;
+    animation: none;
+  }
+}

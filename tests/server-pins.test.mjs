@@ -149,6 +149,31 @@ test("messenger UI consumes the nullable pin summary and matching mutation contr
   assert.match(updatePin, /message\.status === "pending"/);
   assert.match(updatePin, /message\.status === "failed"/);
   assert.match(shell, /selectedPinnedMessage\.sender\.displayName/);
+  const visiblePinActionStart = shell.indexOf(
+    "{canManageSelectedPin && (",
+    shell.indexOf('className={`reaction-row'),
+  );
+  const visiblePinActionEnd = shell.indexOf(
+    'className="add-reaction"',
+    visiblePinActionStart,
+  );
+  const visiblePinAction = shell.slice(
+    visiblePinActionStart,
+    visiblePinActionEnd,
+  );
+  assert.ok(
+    visiblePinActionStart > 0 && visiblePinActionEnd > visiblePinActionStart,
+  );
+  assert.match(visiblePinAction, /canManageSelectedPin/);
+  assert.match(visiblePinAction, /selectedPinnedMessage\?\.id === message\.id/);
+  assert.match(visiblePinAction, /aria-label=/);
+  assert.match(visiblePinAction, /aria-pressed=/);
+  assert.match(visiblePinAction, /"Закрепить тему"/);
+  assert.match(visiblePinAction, /"Открепить тему"/);
+  assert.match(visiblePinAction, /void updatePinnedMessage\(/);
+  assert.match(visiblePinAction, /message\.id\.startsWith\("local-"\)/);
+  assert.match(visiblePinAction, /message\.status === "pending"/);
+  assert.match(visiblePinAction, /message\.status === "failed"/);
 
   assert.match(chat, /memberRole: membership\.role/);
   assert.match(chat, /MEMBER_PREVIEW_LIMIT = 24/);
