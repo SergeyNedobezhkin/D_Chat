@@ -468,12 +468,12 @@ export function DChatExperience({
         <div className="welcome-art-copy">
           <span className="welcome-art-label">
             <i aria-hidden="true" />
-            Ваше пространство
+            Ваш DChat
           </span>
           <h2>Всё важное — рядом.</h2>
           <p>
-            Спокойный мессенджер для живых команд: общайтесь, созванивайтесь и
-            сохраняйте контекст без лишнего шума.
+            Спокойный мессенджер для живого общения: переписывайтесь,
+            созванивайтесь и сохраняйте важное в одном месте.
           </p>
           <div className="welcome-art-features" aria-label="Возможности DChat">
             <span>Чаты</span>
@@ -596,7 +596,7 @@ export function DChatExperience({
               Аккаунт готов
             </span>
             <h1>Добро пожаловать, {firstName}</h1>
-            <p>Чаты, звонки, файлы и рабочие решения уже на месте.</p>
+            <p>Чаты, звонки, файлы и всё важное уже на месте.</p>
             <button
               type="button"
               className="welcome-primary"
@@ -615,7 +615,7 @@ export function DChatExperience({
             <div className="welcome-auth-copy">
               <span className="welcome-kicker">
                 <Sparkles size={15} />
-                Личное пространство команды
+                Ваше пространство для общения
               </span>
               <h1>
                 {authMode === "login" ? "С возвращением" : "Начнём общение"}
@@ -623,7 +623,7 @@ export function DChatExperience({
               <p>
                 {authMode === "login"
                   ? "Войдите, чтобы продолжить разговор там, где остановились."
-                  : "Создайте профиль и присоединитесь к своему рабочему пространству."}
+                  : "Создайте профиль и начните общаться в DChat."}
               </p>
             </div>
 
@@ -728,7 +728,7 @@ export function DChatExperience({
                   </div>
                   {providers.local && (
                     <div className="welcome-divider">
-                      <span>или по рабочей почте</span>
+                      <span>или по электронной почте</span>
                     </div>
                   )}
                 </>
@@ -756,7 +756,7 @@ export function DChatExperience({
                   )}
 
                   <label className="welcome-field">
-                    <span>Рабочая почта</span>
+                    <span>Электронная почта</span>
                     <span className="welcome-input-wrap">
                       <Mail size={17} />
                       <input
@@ -766,7 +766,7 @@ export function DChatExperience({
                         onChange={(event) => setEmail(event.target.value)}
                         autoComplete="email"
                         maxLength={254}
-                        placeholder="name@company.ru"
+                        placeholder="name@example.com"
                         required
                       />
                     </span>
@@ -851,7 +851,7 @@ export function DChatExperience({
 
               <p className="welcome-security-note">
                 <ShieldCheck size={14} />
-                Безопасный вход и защищённая рабочая сессия.
+                Безопасный вход и защищённая сессия.
               </p>
             </div>
           </div>

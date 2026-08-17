@@ -98,3 +98,37 @@ WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conta
     SELECT 1 FROM sqlite_master
     WHERE type = 'index' AND name = 'contacts_tenant_owner_idx'
   );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0010_sad_gorgon.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'push_subscriptions')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notification_preferences')
+  AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversation_notification_preferences')
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'push_subscriptions_endpoint_hash_uidx'
+  );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0011_curvy_moondragon.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notification_outbox')
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'notification_outbox_event_recipient_uidx'
+  );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0012_nice_abomination.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversation_pins')
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'conversation_pins_message_idx'
+  );
+
+INSERT OR IGNORE INTO d1_migrations (name)
+SELECT '0013_woozy_king_bedlam.sql'
+WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_conversation_pins')
+  AND EXISTS (
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'user_conversation_pins_user_position_uidx'
+  );

@@ -70,6 +70,10 @@ import {
   type ProfileModel,
 } from "./ProfileSettingsDialog";
 import { CallHistoryPanel } from "./CallHistoryPanel";
+import {
+  PinnedChatsBar,
+  type PinnedChatSummary,
+} from "./PinnedChatsBar";
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "groups";
@@ -238,6 +242,7 @@ type ApiWorkspace = {
   messagesByConversation: Record<string, ApiMessage[]>;
   featureFlags?: Record<string, boolean>;
   profile?: ProfileModel;
+  pinnedConversationIds?: string[];
   cursor?: string | null;
   conversationPage?: {
     limit: number;
@@ -1004,6 +1009,11 @@ export function DChatShell({
     useState<WorkspaceLoadError | null>(null);
   const [conversationItems, setConversationItems] =
     useState<Conversation[]>([]);
+  const [pinnedConversationIds, setPinnedConversationIds] = useState<string[]>(
+    [],
+  );
+  const [pinnedConversationsSaving, setPinnedConversationsSaving] =
+    useState(false);
   const [mutingConversationIds, setMutingConversationIds] = useState<string[]>(
     [],
   );
@@ -1220,6 +1230,13 @@ export function DChatShell({
       selected.memberRole === "admin" ||
       regularMemberCanManageSelectedPin);
   const selectedPinnedMessage = pinnedMessagesByChat[selected.id] ?? null;
+  const selectedConversationIsPinned = pinnedConversationIds.includes(
+    selected.id,
+  );
+  const selectedConversationPinDisabled =
+    pinnedConversationsSaving ||
+    selected.source !== "api" ||
+    (!selectedConversationIsPinned && pinnedConversationIds.length >= 8);
   const canStartCall =
     featureFlags.calls !== false &&
     dataMode === "api" &&
@@ -1329,15 +1346,11 @@ export function DChatShell({
     });
   }, [archivedIds, conversationItems, filter, query]);
 
-  const quickConversations = useMemo(
+  const pinEligibleConversations = useMemo<PinnedChatSummary[]>(
     () =>
-      conversationItems
-        .filter(
-          (conversation) =>
-            !archivedIds.includes(conversation.id) &&
-            conversation.kind !== "channel",
-        )
-        .slice(0, 5),
+      conversationItems.filter(
+        (conversation) => !archivedIds.includes(conversation.id),
+      ),
     [archivedIds, conversationItems],
   );
 
@@ -2177,6 +2190,15 @@ export function DChatShell({
 
         setConversationItems(apiConversations);
         setMessagesByChat(apiMessages);
+        setPinnedConversationIds(
+          Array.isArray(workspace.pinnedConversationIds)
+            ? workspace.pinnedConversationIds.filter((conversationId) =>
+                apiConversations.some(
+                  (conversation) => conversation.id === conversationId,
+                ),
+              )
+            : [],
+        );
         setApiViewerId(workspace.viewer.id);
         if (workspace.profile) setViewerProfile(workspace.profile);
         setViewerIsAdmin(
@@ -2225,6 +2247,7 @@ export function DChatShell({
         if (!(error instanceof DOMException && error.name === "AbortError")) {
           setConversationItems([]);
           setMessagesByChat({});
+          setPinnedConversationIds([]);
           setApiViewerId(null);
           setSelectedId("");
           setMobileView("list");
@@ -2410,6 +2433,63 @@ export function DChatShell({
   };
 
   const showToast = (message: string) => setToast(message);
+
+  const updatePinnedConversationIds = async (nextConversationIds: string[]) => {
+    if (pinnedConversationsSaving) {
+      throw new Error("Сохранение закреплённых чатов уже выполняется");
+    }
+    const availableIds = new Set(conversationItems.map((conversation) => conversation.id));
+    const normalizedIds = Array.from(new Set(nextConversationIds)).filter(
+      (conversationId) => availableIds.has(conversationId),
+    );
+    if (normalizedIds.length > 8) {
+      throw new Error("Можно закрепить не больше восьми чатов");
+    }
+
+    setPinnedConversationsSaving(true);
+    try {
+      const response = await fetch("/api/pinned-conversations", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ conversationIds: normalizedIds }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        pinnedConversationIds?: string[];
+        error?: { message?: string };
+      };
+      if (!response.ok || !Array.isArray(payload.pinnedConversationIds)) {
+        throw new Error(
+          payload.error?.message || "Не удалось сохранить закреплённые чаты",
+        );
+      }
+      setPinnedConversationIds(payload.pinnedConversationIds);
+    } finally {
+      setPinnedConversationsSaving(false);
+    }
+  };
+
+  const toggleSelectedConversationPin = () => {
+    if (!hasSelectedConversation || selected.source !== "api") return;
+    const selectedIsPinned = pinnedConversationIds.includes(selected.id);
+    const nextIds = selectedIsPinned
+      ? pinnedConversationIds.filter((conversationId) => conversationId !== selected.id)
+      : [...pinnedConversationIds, selected.id];
+    void updatePinnedConversationIds(nextIds)
+      .then(() =>
+        showToast(selectedIsPinned ? "Чат откреплён" : "Чат закреплён"),
+      )
+      .catch((error) =>
+        showToast(
+          error instanceof Error
+            ? error.message
+            : "Не удалось обновить закреплённые чаты",
+        ),
+      );
+  };
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -5254,6 +5334,9 @@ export function DChatShell({
       }
       const remaining = conversationItems.filter((item) => item.id !== selected.id);
       setConversationItems(remaining);
+      setPinnedConversationIds((current) =>
+        current.filter((conversationId) => conversationId !== selected.id),
+      );
       setMessagesByChat((current) => {
         const next = { ...current };
         delete next[selected.id];
@@ -5484,12 +5567,14 @@ export function DChatShell({
           detailsOpen ? "details-open" : ""
         } ${leftPanelOpen ? "" : "sidebar-closed"} ${
           detailsOpen ? "" : "context-closed"
-        } density-${viewerProfile?.settings.chatDensity ?? "comfortable"} wallpaper-${
+        } ${callHistoryOpen ? "call-history-open" : ""} density-${
+          viewerProfile?.settings.chatDensity ?? "comfortable"
+        } wallpaper-${
           viewerProfile?.settings.chatWallpaper ?? "midnight"
         } accent-${viewerProfile?.accentColor ?? "sapphire"} ${
           viewerProfile?.settings.motionEnabled === false ? "motion-disabled" : ""
         }`}
-        aria-label="Деловой мессенджер DChat"
+        aria-label="Мессенджер DChat"
       >
         <aside className="sidebar" id="conversation-panel">
           <header className="brand-row">
@@ -5499,7 +5584,7 @@ export function DChatShell({
               </span>
               <span>
                 <strong>DChat</strong>
-                <small>business messenger</small>
+                <small>на связи</small>
               </span>
             </div>
             <IconButton
@@ -5511,60 +5596,20 @@ export function DChatShell({
             </IconButton>
           </header>
 
-          <section className="quick-chat-strip" aria-label="Быстрые чаты">
-            <button
-              type="button"
-              className="quick-chat-create"
-              onClick={openNewConversationDialog}
-              disabled={workspaceLoading || Boolean(workspaceError)}
-              aria-label="Создать новый чат"
-            >
-              <span aria-hidden="true">
-                <CirclePlus size={20} />
-              </span>
-              <small>Новый</small>
-            </button>
-            {quickConversations.map((conversation) => (
-              <button
-                type="button"
-                key={`quick-${conversation.id}`}
-                className={`quick-chat-item ${
-                  selected.id === conversation.id && !callHistoryOpen
-                    ? "is-active"
-                    : ""
-                }`}
-                onClick={() => chooseConversation(conversation.id)}
-                aria-label={`Открыть быстрый чат ${conversation.title}`}
-              >
-                <Avatar
-                  initials={conversation.initials}
-                  color={conversation.color}
-                  online={conversation.online}
-                  size="small"
-                  src={conversation.avatarUrl}
-                  presenceState={conversation.presenceState}
-                  accentColor={conversation.accentColor}
-                />
-                <small>{conversation.title.split(/\s+/u)[0]}</small>
-              </button>
-            ))}
-          </section>
-
-          <button
-            type="button"
-            className="sidebar-directory-button"
-            onClick={openDirectory}
-            disabled={workspaceLoading || Boolean(workspaceError)}
-          >
-            <span className="sidebar-directory-icon">
-              <Users size={18} />
-            </span>
-            <span>
-              <strong>Контакты</strong>
-              <small>Сохранённые контакты</small>
-            </span>
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
+          <PinnedChatsBar
+            conversations={pinEligibleConversations}
+            pinnedConversationIds={pinnedConversationIds}
+            selectedConversationId={
+              callHistoryOpen ? undefined : selected.id
+            }
+            disabled={
+              workspaceLoading ||
+              Boolean(workspaceError) ||
+              pinnedConversationsSaving
+            }
+            onOpenConversation={chooseConversation}
+            onUpdatePinnedConversationIds={updatePinnedConversationIds}
+          />
 
           <button
             type="button"
@@ -5584,21 +5629,10 @@ export function DChatShell({
             </span>
             <span>
               <strong>Звонки</strong>
-              <small>Пропущенные и совершённые</small>
+              <small>История звонков</small>
             </span>
             <ChevronRight size={16} aria-hidden="true" />
           </button>
-
-          {viewerIsAdmin && (
-            <a className="sidebar-admin-button" href="/admin">
-              <Settings2 size={18} />
-              <span>
-                <strong>Управление</strong>
-                <small>Пользователи, чаты и доступ</small>
-              </span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </a>
-          )}
 
           <div className="sidebar-search">
             <Search size={17} aria-hidden="true" />
@@ -5934,6 +5968,7 @@ export function DChatShell({
 
             <div className="header-actions">
               <IconButton
+                className="desktop-call-action"
                 label={canStartCall ? "Начать видеозвонок" : callUnavailableLabel}
                 disabled={featureFlags.calls === false}
                 onClick={() => beginCall("video")}
@@ -5941,11 +5976,31 @@ export function DChatShell({
                 <Video size={18} />
               </IconButton>
               <IconButton
+                className="desktop-call-action"
                 label={canStartCall ? "Начать аудиозвонок" : callUnavailableLabel}
                 disabled={featureFlags.calls === false}
                 onClick={() => beginCall("audio")}
               >
                 <Phone size={18} />
+              </IconButton>
+              <IconButton
+                className="conversation-pin-action"
+                label={
+                  selectedConversationIsPinned
+                    ? "Открепить чат с главного экрана"
+                    : pinnedConversationIds.length >= 8
+                      ? "Можно закрепить не больше восьми чатов"
+                      : "Закрепить чат на главном экране"
+                }
+                active={selectedConversationIsPinned}
+                disabled={selectedConversationPinDisabled}
+                onClick={toggleSelectedConversationPin}
+              >
+                {selectedConversationIsPinned ? (
+                  <PinOff size={18} />
+                ) : (
+                  <Pin size={18} />
+                )}
               </IconButton>
               <button
                 type="button"
@@ -5958,6 +6013,7 @@ export function DChatShell({
                 <Video size={18} />
               </button>
               <IconButton
+                className="conversation-search-action"
                 label="Поиск в переписке"
                 active={messageSearchOpen}
                 onClick={() => {
@@ -5968,6 +6024,7 @@ export function DChatShell({
                 <Search size={18} />
               </IconButton>
               <IconButton
+                className="conversation-info-action"
                 label={
                   detailsOpen
                     ? "Скрыть информацию о чате (Ctrl+Shift+I)"

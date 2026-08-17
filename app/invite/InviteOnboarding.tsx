@@ -283,7 +283,7 @@ export function InviteOnboarding() {
         <span className={styles.brandMark}>D</span>
         <span>
           <strong>DChat</strong>
-          <small>business messenger</small>
+          <small>мессенджер</small>
         </span>
         <span className={styles.secureBadge}>
           <ShieldCheck size={14} />

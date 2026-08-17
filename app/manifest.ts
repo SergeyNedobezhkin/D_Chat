@@ -3,19 +3,19 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "DChat — деловой мессенджер",
+    name: "DChat — современный мессенджер",
     short_name: "DChat",
     description:
-      "Деловой мессенджер для команд, групп и звонков.",
+      "Современный мессенджер для чатов, групп, файлов и звонков.",
     start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "any",
-    background_color: "#F7F9FC",
-    theme_color: "#2563C7",
+    background_color: "#F4F5FB",
+    theme_color: "#6757D9",
     lang: "ru",
     dir: "ltr",
-    categories: ["business", "productivity", "social"],
+    categories: ["social", "productivity"],
     icons: [
       {
         src: "/icons/dchat-mark.svg",

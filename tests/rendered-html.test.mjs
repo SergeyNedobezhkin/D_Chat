@@ -41,7 +41,7 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(experience, /auth-showcase-topic/);
   assert.match(experience, /Ожидаем одобрения/);
   assert.match(experience, /После одобрения войдите тем же способом/);
-  assert.match(experience, /Безопасный вход и защищённая рабочая сессия/);
+  assert.match(experience, /Безопасный вход и защищённая сессия/);
   assert.doesNotMatch(experience, /Новые аккаунты активирует администратор/);
   assert.match(experience, /welcome-feedback-slot/);
   assert.match(welcomeStyles, /\/icons\/dchat-mark\.svg/);
@@ -115,10 +115,10 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.doesNotMatch(shell, /Проект Север/);
   assert.doesNotMatch(shell, /Команда продукта/);
   assert.match(shell, /Выберите чат/);
-  assert.match(shell, /Сохранённые контакты/);
-  assert.match(shell, /quick-chat-strip/);
+  assert.match(shell, /openDirectory/);
+  assert.match(shell, /PinnedChatsBar/);
   assert.match(shell, /CallHistoryPanel/);
-  assert.match(shell, /Пропущенные и совершённые/);
+  assert.match(shell, /История звонков/);
   assert.match(shell, /message-pin-action/);
   assert.match(shell, /pinned-message pinned-topic-banner/);
   assert.match(shell, /pinned-topic-title/);

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
-  Clock3,
   LoaderCircle,
   Phone,
   PhoneIncoming,
@@ -18,19 +18,11 @@ import type {
 } from "@/lib/call-history-contract";
 import styles from "./CallHistoryPanel.module.css";
 
-type HistoryFilter =
-  | "all"
-  | "incoming"
-  | "outgoing"
-  | "missed"
-  | "completed";
+type HistoryFilter = "all" | "missed";
 
 const FILTERS: Array<{ id: HistoryFilter; label: string }> = [
   { id: "all", label: "Все" },
-  { id: "incoming", label: "Входящие" },
-  { id: "outgoing", label: "Исходящие" },
   { id: "missed", label: "Пропущенные" },
-  { id: "completed", label: "Состоявшиеся" },
 ];
 
 type CallHistoryPanelProps = {
@@ -57,11 +49,8 @@ export function CallHistoryPanel({
     async (nextCursor: string | null, signal?: AbortSignal) => {
       const query = new URLSearchParams({ limit: "30" });
       if (nextCursor) query.set("cursor", nextCursor);
-      if (filter === "incoming" || filter === "outgoing") {
-        query.set("direction", filter);
-      } else if (filter === "missed" || filter === "completed") {
-        query.set("outcome", filter);
-      }
+      if (filter === "missed") query.set("outcome", "missed");
+
       const response = await fetch(`/api/calls/history?${query.toString()}`, {
         credentials: "same-origin",
         cache: "no-store",
@@ -115,6 +104,17 @@ export function CallHistoryPanel({
     return () => controller.abort();
   }, [active, reloadKey, requestHistory]);
 
+  const callGroups = useMemo(() => groupCallsByDay(calls), [calls]);
+
+  const selectFilter = (nextFilter: HistoryFilter) => {
+    if (nextFilter === filter) return;
+    setCalls([]);
+    setCursor(null);
+    setHasMore(false);
+    setError("");
+    setFilter(nextFilter);
+  };
+
   const loadMore = async () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
@@ -141,44 +141,51 @@ export function CallHistoryPanel({
   };
 
   return (
-    <section className={styles.panel} aria-labelledby="call-history-title">
+    <section
+      className={styles.panel}
+      aria-labelledby="call-history-title"
+      aria-busy={loading}
+    >
       <header className={styles.header}>
         <div className={styles.headerLead}>
           {onBack && (
             <button
               type="button"
-              className={styles.back}
+              className={styles.iconButton}
               onClick={onBack}
               aria-label="Вернуться к чатам"
             >
-              <ArrowLeft size={19} aria-hidden="true" />
+              <ArrowLeft size={20} aria-hidden="true" />
             </button>
           )}
-          <div>
-            <span className={styles.eyebrow}>Связь</span>
+          <div className={styles.heading}>
             <h2 id="call-history-title">Звонки</h2>
+            <p>Недавние аудио- и видеовызовы</p>
           </div>
         </div>
         <button
           type="button"
-          className={styles.refresh}
+          className={styles.iconButton}
           onClick={() => setReloadKey((value) => value + 1)}
           disabled={loading}
           aria-label="Обновить историю звонков"
         >
-          <RefreshCw size={18} aria-hidden="true" />
+          <RefreshCw
+            className={loading ? styles.spin : undefined}
+            size={18}
+            aria-hidden="true"
+          />
         </button>
       </header>
 
-      <div className={styles.filters} role="tablist" aria-label="Тип звонков">
+      <div className={styles.filters} role="group" aria-label="Фильтр звонков">
         {FILTERS.map((item) => (
           <button
             key={item.id}
             type="button"
-            role="tab"
-            aria-selected={filter === item.id}
+            aria-pressed={filter === item.id}
             className={filter === item.id ? styles.activeFilter : undefined}
-            onClick={() => setFilter(item.id)}
+            onClick={() => selectFilter(item.id)}
           >
             {item.label}
           </button>
@@ -186,61 +193,80 @@ export function CallHistoryPanel({
       </div>
 
       {loading ? (
-        <div className={styles.state} role="status">
+        <div className={styles.loadingState} role="status">
           <LoaderCircle className={styles.spin} size={22} aria-hidden="true" />
-          Загружаем историю…
+          Загружаем звонки…
         </div>
       ) : error && calls.length === 0 ? (
-        <div className={styles.state} role="alert">
-          <strong>История временно недоступна</strong>
-          <span>{error}</span>
+        <div className={styles.emptyState} role="alert">
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <Phone size={22} />
+          </span>
+          <strong>Не удалось показать звонки</strong>
+          <span>Проверьте подключение и попробуйте ещё раз.</span>
           <button type="button" onClick={() => setReloadKey((value) => value + 1)}>
             Повторить
           </button>
         </div>
       ) : calls.length === 0 ? (
-        <div className={styles.state} role="status">
-          <Phone size={24} aria-hidden="true" />
-          <strong>Здесь появятся звонки</strong>
-          <span>Входящие, исходящие и пропущенные вызовы будут собраны вместе.</span>
+        <div className={styles.emptyState} role="status">
+          <span className={styles.emptyIcon} aria-hidden="true">
+            {filter === "missed" ? <PhoneMissed size={22} /> : <Phone size={22} />}
+          </span>
+          <strong>
+            {filter === "missed" ? "Нет пропущенных" : "Звонков пока нет"}
+          </strong>
+          <span>
+            {filter === "missed"
+              ? "Отлично — вы ответили на все входящие."
+              : "После первого вызова история появится здесь."}
+          </span>
         </div>
       ) : (
-        <>
-          <ul className={styles.list} aria-label="История звонков">
-            {calls.map((call) => (
-              <li key={call.id}>
-                <button
-                  type="button"
-                  className={styles.call}
-                  onClick={() => onOpenConversation?.(call.conversation.id)}
-                >
-                  <span className={styles.avatar} aria-hidden="true">
-                    {initialsFor(call.peer.displayName)}
-                  </span>
-                  <span className={styles.copy}>
-                    <strong>{call.peer.displayName}</strong>
-                    <span className={call.outcome === "missed" ? styles.missed : undefined}>
-                      <CallDirectionIcon call={call} />
-                      {callLabel(call)}
-                      {call.mode === "video" && <Video size={13} aria-label="Видео" />}
-                    </span>
-                  </span>
-                  <span className={styles.meta}>
-                    <time dateTime={call.startedAt}>{formatCallTime(call.startedAt)}</time>
-                    {call.durationMs !== null && (
-                      <small>
-                        <Clock3 size={12} aria-hidden="true" />
-                        {formatCallDuration(call.durationMs)}
-                      </small>
-                    )}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+        <div className={styles.history} aria-live="polite">
+          {callGroups.map((group) => (
+            <section
+              className={styles.dayGroup}
+              key={group.key}
+              aria-labelledby={`call-day-${group.key}`}
+            >
+              <h3 id={`call-day-${group.key}`}>{group.label}</h3>
+              <ul className={styles.list} aria-label={`Звонки: ${group.label}`}>
+                {group.calls.map((call) => (
+                  <li key={call.id}>
+                    <button
+                      type="button"
+                      className={styles.call}
+                      onClick={() => onOpenConversation?.(call.conversation.id)}
+                      aria-label={callAriaLabel(call)}
+                    >
+                      <CallAvatar call={call} />
+                      <span className={styles.copy}>
+                        <strong>{call.peer.displayName}</strong>
+                        <span
+                          className={`${styles.summary} ${outcomeClassName(call)}`}
+                        >
+                          <CallDirectionIcon call={call} />
+                          <span>{callSummary(call)}</span>
+                        </span>
+                      </span>
+                      <span className={styles.meta}>
+                        <time dateTime={call.startedAt}>
+                          {formatCallTime(call.startedAt)}
+                        </time>
+                        <small className={outcomeClassName(call)}>
+                          {callMeta(call)}
+                        </small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
           {error && (
             <p className={styles.inlineError} role="alert">
-              {error}
+              Не удалось загрузить продолжение истории.
             </p>
           )}
           {hasMore && cursor && (
@@ -253,9 +279,32 @@ export function CallHistoryPanel({
               {loadingMore ? "Загрузка…" : "Показать ещё"}
             </button>
           )}
-        </>
+        </div>
       )}
     </section>
+  );
+}
+
+function CallAvatar({ call }: { call: CallHistoryItem }) {
+  return (
+    <span className={styles.avatarWrap} aria-hidden="true">
+      <span className={styles.avatar}>
+        {call.peer.avatarUrl ? (
+          <Image
+            src={call.peer.avatarUrl}
+            alt=""
+            fill
+            sizes="48px"
+            unoptimized
+          />
+        ) : (
+          initialsFor(call.peer.displayName)
+        )}
+      </span>
+      <span className={styles.modeBadge}>
+        {call.mode === "video" ? <Video size={11} /> : <Phone size={11} />}
+      </span>
+    </span>
   );
 }
 
@@ -270,29 +319,118 @@ function CallDirectionIcon({ call }: { call: CallHistoryItem }) {
   );
 }
 
-function callLabel(call: CallHistoryItem): string {
-  if (call.outcome === "missed") return "Пропущенный";
+function callSummary(call: CallHistoryItem): string {
+  const direction = call.direction === "incoming" ? "Входящий" : "Исходящий";
+  const mode = call.mode === "video" ? "видеозвонок" : "аудиозвонок";
+  return `${direction} ${mode}`;
+}
+
+function outcomeLabel(call: CallHistoryItem): string {
+  if (call.outcome === "missed") return "пропущен";
+  if (call.outcome === "unanswered") return "без ответа";
+  if (call.outcome === "ongoing") return "идёт сейчас";
+  return "завершён";
+}
+
+function callMeta(call: CallHistoryItem): string {
+  if (call.outcome === "ongoing") return "Сейчас";
+  if (call.outcome === "missed") return "Пропущен";
   if (call.outcome === "unanswered") return "Без ответа";
-  if (call.outcome === "ongoing") return "Идёт сейчас";
-  return call.direction === "incoming" ? "Входящий" : "Исходящий";
+  if (call.durationMs !== null) return formatCallDuration(call.durationMs);
+  return "Завершён";
+}
+
+function outcomeClassName(call: CallHistoryItem): string {
+  if (call.outcome === "missed") return styles.missed;
+  if (call.outcome === "ongoing") return styles.ongoing;
+  if (call.outcome === "unanswered") return styles.unanswered;
+  return styles.completed;
+}
+
+function callAriaLabel(call: CallHistoryItem): string {
+  const duration =
+    call.durationMs === null
+      ? ""
+      : `, длительность ${formatCallDurationAccessible(call.durationMs)}`;
+  return `${call.peer.displayName}, ${callSummary(call)}, ${outcomeLabel(
+    call,
+  )}, ${formatCallDateTime(call.startedAt)}${duration}. Открыть чат`;
 }
 
 function initialsFor(value: string): string {
-  return value
-    .trim()
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((part) => part[0]?.toLocaleUpperCase("ru") ?? "")
-    .join("") || "?";
+  return (
+    value
+      .trim()
+      .split(/\s+/u)
+      .slice(0, 2)
+      .map((part) => part[0]?.toLocaleUpperCase("ru") ?? "")
+      .join("") || "?"
+  );
+}
+
+function groupCallsByDay(calls: CallHistoryItem[]): Array<{
+  key: string;
+  label: string;
+  calls: CallHistoryItem[];
+}> {
+  const groups = new Map<string, CallHistoryItem[]>();
+  for (const call of calls) {
+    const key = localDayKey(call.startedAt);
+    const current = groups.get(key) ?? [];
+    current.push(call);
+    groups.set(key, current);
+  }
+  return [...groups.entries()].map(([key, groupedCalls]) => ({
+    key,
+    label: formatCallDay(groupedCalls[0]?.startedAt ?? ""),
+    calls: groupedCalls,
+  }));
+}
+
+function localDayKey(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "unknown";
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+function formatCallDay(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "Ранее";
+  const today = startOfLocalDay(new Date());
+  const target = startOfLocalDay(date);
+  const difference = Math.round((today.getTime() - target.getTime()) / 86_400_000);
+  if (difference === 0) return "Сегодня";
+  if (difference === 1) return "Вчера";
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
+function startOfLocalDay(value: Date): Date {
+  return new Date(value.getFullYear(), value.getMonth(), value.getDate());
 }
 
 function formatCallTime(value: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return "—";
-  const today = new Date();
-  const sameDay = date.toDateString() === today.toDateString();
   return new Intl.DateTimeFormat("ru-RU", {
-    ...(sameDay ? {} : { day: "2-digit", month: "short" }),
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function formatCallDateTime(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "время неизвестно";
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "long",
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
@@ -303,4 +441,13 @@ function formatCallDuration(durationMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function formatCallDurationAccessible(durationMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(durationMs / 1_000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes === 0) return `${seconds} сек.`;
+  if (seconds === 0) return `${minutes} мин.`;
+  return `${minutes} мин. ${seconds} сек.`;
 }

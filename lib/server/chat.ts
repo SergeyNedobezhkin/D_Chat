@@ -95,7 +95,10 @@ const PREVIEWED_CONVERSATION_LIMIT = 6;
 const MESSAGE_PREVIEW_LIMIT = 30;
 const MEMBER_PREVIEW_LIMIT = 24;
 
-export async function loadWorkspace(viewer: User): Promise<{
+export async function loadWorkspace(
+  viewer: User,
+  pinnedConversationIds: string[] = [],
+): Promise<{
   viewer: PublicUser;
   conversations: PublicConversation[];
   messagesByConversation: Record<string, PublicMessage[]>;
@@ -133,7 +136,46 @@ export async function loadWorkspace(viewer: User): Promise<{
     .limit(WORKSPACE_CONVERSATION_LIMIT + 1);
   const hasMoreConversations =
     accessWindow.length > WORKSPACE_CONVERSATION_LIMIT;
-  const accessRows = accessWindow.slice(0, WORKSPACE_CONVERSATION_LIMIT);
+  const recentAccessRows = accessWindow.slice(0, WORKSPACE_CONVERSATION_LIMIT);
+  const recentConversationIds = new Set(
+    recentAccessRows.map((row) => row.conversation.id),
+  );
+  const missingPinnedConversationIds = pinnedConversationIds.filter(
+    (conversationId) => !recentConversationIds.has(conversationId),
+  );
+  const missingPinnedRows = missingPinnedConversationIds.length
+    ? await db
+        .select({
+          conversation: conversations,
+          membership: members,
+        })
+        .from(members)
+        .innerJoin(
+          conversations,
+          and(
+            eq(conversations.id, members.conversationId),
+            eq(conversations.tenantId, members.tenantId),
+          ),
+        )
+        .where(
+          and(
+            eq(members.tenantId, viewer.tenantId),
+            eq(members.userId, viewer.id),
+            eq(conversations.status, "active"),
+            inArray(conversations.id, missingPinnedConversationIds),
+          ),
+        )
+        .limit(missingPinnedConversationIds.length)
+    : [];
+  const missingPinnedRowById = new Map(
+    missingPinnedRows.map((row) => [row.conversation.id, row]),
+  );
+  const accessRows = [
+    ...recentAccessRows,
+    ...missingPinnedConversationIds
+      .map((conversationId) => missingPinnedRowById.get(conversationId))
+      .filter((row): row is (typeof missingPinnedRows)[number] => Boolean(row)),
+  ];
 
   if (accessRows.length === 0) {
     return {

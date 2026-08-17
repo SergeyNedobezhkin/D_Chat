@@ -413,6 +413,49 @@ export const members = sqliteTable(
   ],
 );
 
+/**
+ * A personal, ordered set of conversations shown in the viewer's pinned-chat
+ * rail. This is deliberately separate from `conversation_pins`, which stores
+ * the one shared pinned message (topic) inside a conversation.
+ */
+export const userConversationPins = sqliteTable(
+  "user_conversation_pins",
+  {
+    tenantId: text("tenant_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "user_conversation_pins_pk",
+      columns: [table.userId, table.conversationId],
+    }),
+    uniqueIndex("user_conversation_pins_user_position_uidx").on(
+      table.tenantId,
+      table.userId,
+      table.position,
+    ),
+    index("user_conversation_pins_tenant_user_idx").on(
+      table.tenantId,
+      table.userId,
+    ),
+    index("user_conversation_pins_conversation_idx").on(
+      table.conversationId,
+    ),
+    check(
+      "user_conversation_pins_position_check",
+      sql`${table.position} between 0 and 7`,
+    ),
+  ],
+);
+
 export const pushSubscriptions = sqliteTable(
   "push_subscriptions",
   {
@@ -1240,6 +1283,7 @@ export type AuthSession = typeof authSessions.$inferSelect;
 export type OAuthFlow = typeof oauthFlows.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Member = typeof members.$inferSelect;
+export type UserConversationPin = typeof userConversationPins.$inferSelect;
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type NotificationPreference = typeof notificationPreferences.$inferSelect;
 export type ConversationNotificationPreference =

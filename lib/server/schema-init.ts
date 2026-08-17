@@ -142,6 +142,18 @@ const schemaStatements = [
   )`,
   `CREATE INDEX IF NOT EXISTS members_tenant_user_idx ON members (tenant_id, user_id)`,
   `CREATE INDEX IF NOT EXISTS members_conversation_idx ON members (conversation_id)`,
+  `CREATE TABLE IF NOT EXISTS user_conversation_pins (
+    tenant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 7),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CONSTRAINT user_conversation_pins_pk PRIMARY KEY (user_id, conversation_id)
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS user_conversation_pins_user_position_uidx ON user_conversation_pins (tenant_id, user_id, position)`,
+  `CREATE INDEX IF NOT EXISTS user_conversation_pins_tenant_user_idx ON user_conversation_pins (tenant_id, user_id)`,
+  `CREATE INDEX IF NOT EXISTS user_conversation_pins_conversation_idx ON user_conversation_pins (conversation_id)`,
   `CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY NOT NULL,
     tenant_id TEXT NOT NULL,

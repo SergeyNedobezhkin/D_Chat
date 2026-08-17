@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
 import "./welcome.css";
+import "./messenger-refresh.css";
 import { PwaRegister } from "./pwa-register";
 
 const geistSans = Geist({
@@ -17,7 +18,7 @@ const geistMono = Geist_Mono({
 
 export const viewport = {
   colorScheme: "light",
-  themeColor: "#f7f9fc",
+  themeColor: "#f4f5fb",
 };
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -49,11 +50,11 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase,
     applicationName: "DChat",
     title: {
-      default: "DChat — деловая связь",
+      default: "DChat — мессенджер",
       template: "%s · DChat",
     },
     description:
-      "Деловой мессенджер с чатами, звонками, файлами, профилями и CRM-контекстом.",
+      "Современный мессенджер с чатами, звонками, файлами, голосовыми и видеосообщениями.",
     manifest: "/manifest.webmanifest",
     appleWebApp: {
       capable: true,
@@ -80,21 +81,21 @@ export async function generateMetadata(): Promise<Metadata> {
       type: "website",
       locale: "ru_RU",
       title: "DChat",
-      description: "Деловые чаты, группы и звонки в одном пространстве.",
+      description: "Чаты, группы, файлы и звонки в одном удобном приложении.",
       siteName: "DChat",
       images: [
         {
           url: socialImageUrl,
           width: 1730,
           height: 909,
-          alt: "DChat — деловая связь",
+          alt: "DChat — современный мессенджер",
         },
       ],
     },
     twitter: {
       card: "summary_large_image",
       title: "DChat",
-      description: "Деловые чаты, группы и звонки в одном пространстве.",
+      description: "Чаты, группы, файлы и звонки в одном удобном приложении.",
       images: [socialImageUrl],
     },
   };

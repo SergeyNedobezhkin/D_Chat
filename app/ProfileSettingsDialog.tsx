@@ -3,6 +3,7 @@
 import Image from "next/image";
 import {
   Bell,
+  BriefcaseBusiness,
   Check,
   ChevronRight,
   CircleUserRound,
@@ -16,6 +17,7 @@ import {
   Mic2,
   Palette,
   Phone,
+  Plus,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -31,6 +33,7 @@ import {
   useRef,
   useState,
 } from "react";
+import styles from "./ProfileSettingsDialog.module.css";
 import {
   getNotificationCapability,
   installPushSubscriptionResync,
@@ -134,6 +137,15 @@ const tabs: Array<{
   { id: "access", label: "Доступ", icon: KeyRound },
 ];
 
+const dialogFocusableSelector = [
+  "a[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
 export function ProfileSettingsDialog({
   open,
   profile,
@@ -178,6 +190,9 @@ export function ProfileSettingsDialog({
   const [browserSubscribed, setBrowserSubscribed] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [jobTitleExpanded, setJobTitleExpanded] = useState(
+    Boolean(profile?.jobTitle),
+  );
   const dialogRef = useRef<HTMLElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
@@ -222,6 +237,7 @@ export function ProfileSettingsDialog({
           };
           if (payload.profile) {
             setDraft(payload.profile);
+            setJobTitleExpanded(Boolean(payload.profile.jobTitle));
             onSaved(payload.profile);
           }
         }
@@ -297,13 +313,50 @@ export function ProfileSettingsDialog({
     const previous = document.activeElement as HTMLElement | null;
     const timer = window.setTimeout(() => dialogRef.current?.focus(), 0);
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(dialogFocusableSelector),
+      ).filter(
+        (element) =>
+          element.getAttribute("aria-hidden") !== "true" &&
+          element.getClientRects().length > 0,
+      );
+
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement;
+      if (
+        event.shiftKey &&
+        (active === first || active === dialog || !dialog.contains(active))
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (active === last || !dialog.contains(active))
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKeyDown);
-      previous?.focus();
+      if (previous?.isConnected) previous.focus();
     };
   }, [onClose, open]);
 
@@ -584,7 +637,7 @@ export function ProfileSettingsDialog({
           : "Настройки профиля защищены";
 
   return (
-    <div className="settings-layer">
+    <div className={`settings-layer ${styles.root}`}>
       <button
         type="button"
         className="settings-scrim"
@@ -615,10 +668,12 @@ export function ProfileSettingsDialog({
                   type="button"
                   key={item.id}
                   className={tab === item.id ? "is-active" : ""}
+                  aria-label={`Раздел настроек: ${item.label}`}
+                  aria-current={tab === item.id ? "page" : undefined}
                   onClick={() => setTab(item.id)}
                 >
                   <Icon size={17} />
-                  {item.label}
+                  <span>{item.label}</span>
                   <ChevronRight size={14} />
                 </button>
               );
@@ -627,8 +682,8 @@ export function ProfileSettingsDialog({
           <div className="settings-security">
             <ShieldCheck size={16} />
             <span>
-              <strong>Рабочий профиль</strong>
-              <small>Изменения фиксируются в аудите</small>
+              <strong>Защищённый профиль</strong>
+              <small>Данные синхронизируются безопасно</small>
             </span>
           </div>
         </aside>
@@ -636,7 +691,7 @@ export function ProfileSettingsDialog({
         <form className="settings-content" onSubmit={saveProfile}>
           <header className="settings-content-head">
             <span>
-              <small>Персонализация пространства</small>
+              <small>Личные настройки</small>
               <strong>{tabs.find((item) => item.id === tab)?.label}</strong>
             </span>
             <button type="button" onClick={onClose} aria-label="Закрыть">
@@ -672,9 +727,16 @@ export function ProfileSettingsDialog({
                         className={`presence-indicator presence-${draft.presenceState}`}
                       />
                     </div>
-                    <span>
+                    <span className="profile-hero-copy">
+                      <em className="profile-hero-kicker">Ваш профиль</em>
                       <strong>{draft.displayName}</strong>
-                      <small>{draft.jobTitle || draft.email}</small>
+                      <small>{draft.email}</small>
+                      {draft.jobTitle && (
+                        <span className="profile-role-chip">
+                          <BriefcaseBusiness size={13} />
+                          {draft.jobTitle}
+                        </span>
+                      )}
                       <div className="avatar-actions">
                         <input
                           ref={avatarInputRef}
@@ -707,11 +769,13 @@ export function ProfileSettingsDialog({
                           </button>
                         )}
                       </div>
-                      <em>JPEG, PNG, WebP или GIF · до 5 МБ</em>
+                      <em className="profile-avatar-hint">
+                        JPEG, PNG, WebP или GIF · до 5 МБ
+                      </em>
                     </span>
                   </section>
 
-                  <div className="settings-fields two-columns">
+                  <div className="settings-fields profile-primary-fields">
                     <label>
                       <span>Имя и фамилия</span>
                       <input
@@ -726,16 +790,52 @@ export function ProfileSettingsDialog({
                         required
                       />
                     </label>
-                    <label>
-                      <span>Должность</span>
-                      <input
-                        value={draft.jobTitle ?? ""}
-                        onChange={(event) =>
-                          update("jobTitle", event.target.value.slice(0, 80))
-                        }
-                        placeholder="Product Lead"
-                      />
-                    </label>
+                    {jobTitleExpanded ? (
+                      <div className="profile-optional-field">
+                        <label>
+                          <span>
+                            Должность <em>необязательно</em>
+                          </span>
+                          <input
+                            value={draft.jobTitle ?? ""}
+                            onChange={(event) =>
+                              update(
+                                "jobTitle",
+                                event.target.value.slice(0, 80),
+                              )
+                            }
+                            placeholder="Например, дизайнер"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="profile-remove-field"
+                          onClick={() => {
+                            update("jobTitle", null);
+                            setJobTitleExpanded(false);
+                          }}
+                        >
+                          Убрать
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="profile-add-field"
+                        onClick={() => setJobTitleExpanded(true)}
+                      >
+                        <span>
+                          <Plus size={18} />
+                        </span>
+                        <span>
+                          <strong>Добавить должность</strong>
+                          <small>
+                            Необязательно — укажите её, только если хотите
+                          </small>
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                    )}
                   </div>
                   <label className="settings-textarea">
                     <span>О себе</span>
@@ -745,7 +845,7 @@ export function ProfileSettingsDialog({
                         update("bio", event.target.value.slice(0, 280))
                       }
                       rows={3}
-                      placeholder="Коротко о вашей роли, экспертизе и зоне ответственности"
+                      placeholder="Расскажите немного о себе, интересах или занятиях"
                     />
                     <small>{draft.bio?.length ?? 0} / 280</small>
                   </label>
@@ -1186,7 +1286,7 @@ export function ProfileSettingsDialog({
                       <span>
                         <strong>Способы входа</strong>
                         <small>
-                          Подключите рабочий Google или GitHub профиль
+                          Подключите Google или GitHub, если вам так удобнее
                         </small>
                       </span>
                     </div>
@@ -1204,7 +1304,7 @@ export function ProfileSettingsDialog({
                           <KeyRound size={18} />
                         </span>
                         <span>
-                          <strong>Рабочая почта</strong>
+                          <strong>Email и пароль</strong>
                           <small>
                             {providers.local
                               ? "Регистрация и вход доступны"

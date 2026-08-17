@@ -80,25 +80,37 @@ test("call history API is authenticated, non-cacheable and read-only", async () 
   assert.doesNotMatch(route, /requireSameOriginMutation|export async function POST/);
 });
 
-test("standalone calls panel exposes all requested history views", async () => {
+test("standalone calls panel keeps filtering compact and every attempt explicit", async () => {
   const [component, styles, shell] = await Promise.all([
     source("app/CallHistoryPanel.tsx"),
     source("app/CallHistoryPanel.module.css"),
     source("app/DChatShell.tsx"),
   ]);
 
-  assert.match(component, /Входящие/);
-  assert.match(component, /Исходящие/);
+  assert.match(component, /type HistoryFilter = "all" \| "missed"/);
   assert.match(component, /Пропущенные/);
-  assert.match(component, /Состоявшиеся/);
+  assert.doesNotMatch(component, /label: "Входящие"/);
+  assert.doesNotMatch(component, /label: "Исходящие"/);
+  assert.doesNotMatch(component, /label: "Состоявшиеся"/);
   assert.match(component, /\/api\/calls\/history/);
-  assert.match(component, /query\.set\("direction", filter\)/);
-  assert.match(component, /query\.set\("outcome", filter\)/);
+  assert.match(component, /query\.set\("outcome", "missed"\)/);
   assert.match(component, /onOpenConversation\?\.\(call\.conversation\.id\)/);
+  assert.match(component, /groupCallsByDay\(calls\)/);
+  assert.match(component, /callSummary\(call\)/);
+  assert.match(component, /return `\$\{direction\} \$\{mode\}`/);
+  assert.match(
+    component,
+    /callAriaLabel[\s\S]*callSummary\(call\)[\s\S]*outcomeLabel\([\s\S]*call/,
+  );
+  assert.match(component, /formatCallDuration\(call\.durationMs\)/);
+  assert.match(component, /aria-label=\{callAriaLabel\(call\)\}/);
   assert.match(component, /Показать ещё/);
   assert.match(styles, /@media \(max-width: 640px\)/);
+  assert.match(styles, /@media \(max-width: 360px\)/);
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
-  assert.match(styles, /linear-gradient\(155deg, #ffffff, #f8f6ff/);
+  assert.match(styles, /background: #ffffff/);
+  assert.match(styles, /color: #62697b/);
+  assert.doesNotMatch(styles, /#7a8194|#8a90a1|#7f8697|#70778a/);
   assert.doesNotMatch(styles, /#15162a|#0f1020|#101324/);
   assert.match(shell, /import \{ CallHistoryPanel \}/);
   assert.match(shell, /const \[callHistoryOpen, setCallHistoryOpen\]/);
@@ -106,5 +118,5 @@ test("standalone calls panel exposes all requested history views", async () => {
   assert.match(shell, /onBack=\{\(\) => \{/);
   assert.match(component, /aria-label="Вернуться к чатам"/);
   assert.match(shell, /className=\{callHistoryOpen \? "active" : ""\}/);
-  assert.match(shell, /Пропущенные и совершённые/);
+  assert.match(shell, /История звонков/);
 });

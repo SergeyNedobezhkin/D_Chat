@@ -1,0 +1,813 @@
+.root {
+  --profile-surface: #ffffff;
+  --profile-canvas: #f4f5fb;
+  --profile-border: rgba(48, 55, 87, 0.1);
+  --profile-text: #1e2238;
+  --profile-muted: #64697b;
+  --profile-purple: #6757d9;
+  --profile-purple-dark: #4b3dbd;
+  --profile-purple-soft: #eeebff;
+  overflow: hidden;
+}
+
+.root :global(.settings-scrim) {
+  background: rgba(35, 35, 58, 0.34);
+  backdrop-filter: blur(16px) saturate(0.92);
+}
+
+.root :global(.settings-dialog) {
+  width: min(1000px, 100%);
+  height: min(800px, calc(100dvh - 40px));
+  grid-template-columns: 224px minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid rgba(56, 48, 112, 0.12);
+  border-radius: 30px;
+  background: var(--profile-canvas);
+  color: var(--profile-text);
+  box-shadow: 0 32px 96px rgba(38, 35, 75, 0.25);
+}
+
+.root :global(.settings-nav),
+.root :global(.settings-content),
+.root :global(.settings-scroll) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.root :global(.settings-nav) {
+  padding: 22px 14px 16px;
+  border-color: var(--profile-border);
+  background: rgba(251, 251, 254, 0.92);
+}
+
+.root :global(.settings-nav > header) {
+  gap: 12px;
+  padding: 2px 8px 24px;
+}
+
+.root :global(.settings-brand-mark) {
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(103, 87, 217, 0.22);
+  border-radius: 14px;
+  background: linear-gradient(145deg, #7d6dec, #5746c9);
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(91, 74, 196, 0.22);
+}
+
+.root :global(.settings-nav > header small) {
+  color: var(--profile-muted);
+}
+
+.root :global(.settings-nav > header strong) {
+  color: var(--profile-text);
+  font-size: 15px;
+}
+
+.root :global(.settings-nav nav) {
+  gap: 6px;
+}
+
+.root :global(.settings-nav nav button) {
+  min-width: 0;
+  min-height: 46px;
+  grid-template-columns: 27px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 0 11px;
+  border-radius: 13px;
+  color: #5f6379;
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.root :global(.settings-nav nav button > span) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root :global(.settings-nav nav button:hover) {
+  background: #f1effb;
+  color: var(--profile-purple-dark);
+}
+
+.root :global(.settings-nav nav button.is-active) {
+  border-color: rgba(103, 87, 217, 0.12);
+  background: var(--profile-purple-soft);
+  color: var(--profile-purple-dark);
+  box-shadow: inset 0 0 0 1px rgba(103, 87, 217, 0.02);
+}
+
+.root :global(.settings-nav nav button.is-active > svg:first-child) {
+  color: var(--profile-purple);
+}
+
+.root :global(.settings-security) {
+  padding: 13px 11px;
+  border-color: rgba(23, 144, 116, 0.12);
+  border-radius: 14px;
+  background: #f0faf7;
+  color: #168267;
+}
+
+.root :global(.settings-security strong) {
+  color: #246f5e;
+  font-size: 10.5px;
+}
+
+.root :global(.settings-security small) {
+  color: #6f9189;
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.root :global(.settings-content) {
+  grid-template-rows: 72px minmax(0, 1fr) 68px;
+  background: var(--profile-canvas);
+}
+
+.root :global(.settings-content-head) {
+  padding: 0 24px 0 28px;
+  border-color: var(--profile-border);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(14px);
+}
+
+.root :global(.settings-content-head small) {
+  color: var(--profile-muted);
+  font-size: 10px;
+}
+
+.root :global(.settings-content-head strong) {
+  color: var(--profile-text);
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+
+.root :global(.settings-content-head > button) {
+  width: 40px;
+  height: 40px;
+  border-color: var(--profile-border);
+  border-radius: 14px;
+  background: #f5f5fa;
+  color: #5f6379;
+}
+
+.root :global(.settings-content-head > button:hover) {
+  border-color: rgba(103, 87, 217, 0.18);
+  background: var(--profile-purple-soft);
+  color: var(--profile-purple-dark);
+}
+
+.root :global(.settings-scroll) {
+  gap: 16px;
+  padding: 24px 28px 34px;
+  scrollbar-color: rgba(103, 87, 217, 0.24) transparent;
+  overscroll-behavior: contain;
+}
+
+.root :global(.settings-scroll > *) {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+.root :global(.settings-loading) {
+  color: var(--profile-muted);
+}
+
+.root :global(.profile-editor-hero) {
+  position: relative;
+  isolation: isolate;
+  gap: 20px;
+  padding: 22px;
+  overflow: hidden;
+  border-color: rgba(103, 87, 217, 0.12);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 92% -20%, rgba(141, 124, 243, 0.2), transparent 48%),
+    linear-gradient(145deg, #ffffff, #f7f5ff);
+  color: var(--profile-text);
+  box-shadow: 0 16px 38px rgba(67, 56, 130, 0.09);
+}
+
+.root :global(.profile-avatar-preview) {
+  width: 92px;
+  height: 92px;
+  border: 4px solid #ffffff;
+  border-radius: 28px;
+  background: linear-gradient(145deg, #8878ee, #5142b8);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(103, 87, 217, 0.14),
+    0 14px 30px rgba(79, 65, 177, 0.2);
+}
+
+.root :global(.presence-indicator) {
+  right: -2px;
+  bottom: -2px;
+  width: 18px;
+  height: 18px;
+  border: 4px solid #ffffff;
+}
+
+.root :global(.profile-hero-copy) {
+  flex: 1;
+  min-width: 0;
+}
+
+.root :global(.profile-hero-copy > strong),
+.root :global(.profile-hero-copy > small),
+.root :global(.profile-hero-copy > em) {
+  display: block;
+}
+
+.root :global(.profile-hero-copy > strong) {
+  overflow: hidden;
+  color: var(--profile-text);
+  font-size: 20px;
+  letter-spacing: -0.025em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root :global(.profile-hero-copy > small) {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--profile-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root :global(.profile-hero-kicker) {
+  margin: 0 0 6px;
+  color: var(--profile-purple) !important;
+  font-size: 9px !important;
+  font-style: normal;
+  font-weight: 740;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.root :global(.profile-role-chip) {
+  width: fit-content;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 6px 9px;
+  overflow: hidden;
+  border: 1px solid rgba(103, 87, 217, 0.12);
+  border-radius: 999px;
+  background: rgba(103, 87, 217, 0.08);
+  color: #5547b7;
+  font-size: 9.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root :global(.profile-avatar-hint) {
+  margin-top: 8px !important;
+  color: var(--profile-muted) !important;
+  font-size: 8.5px !important;
+  font-style: normal;
+}
+
+.root :global(.avatar-actions) {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.root :global(.avatar-actions button),
+.root :global(.settings-signout) {
+  border-color: rgba(103, 87, 217, 0.14);
+  border-radius: 11px;
+  background: #ffffff;
+  color: #5547b7;
+  box-shadow: 0 4px 12px rgba(70, 61, 122, 0.05);
+}
+
+.root :global(.avatar-actions button:hover) {
+  border-color: rgba(103, 87, 217, 0.28);
+  background: var(--profile-purple-soft);
+}
+
+.root :global(.avatar-actions button.is-danger),
+.root :global(.settings-signout) {
+  border-color: rgba(191, 55, 80, 0.13);
+  background: #fff7f8;
+  color: #b3374d;
+}
+
+.root :global(.settings-fields),
+.root :global(.settings-textarea) {
+  min-width: 0;
+}
+
+.root :global(.profile-primary-fields) {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 18px;
+  border: 1px solid var(--profile-border);
+  border-radius: 20px;
+  background: var(--profile-surface);
+  box-shadow: 0 8px 24px rgba(48, 43, 88, 0.04);
+}
+
+.root :global(.settings-fields label),
+.root :global(.settings-textarea) {
+  min-width: 0;
+  color: #4d5168;
+  font-size: 11px;
+}
+
+.root :global(.settings-fields input),
+.root :global(.settings-fields select),
+.root :global(.settings-textarea textarea) {
+  min-width: 0;
+  min-height: 48px;
+  border-color: rgba(55, 60, 91, 0.13);
+  border-radius: 13px;
+  background: #fbfbfd;
+  color: var(--profile-text);
+  color-scheme: light;
+  font-size: 12px;
+}
+
+.root :global(.settings-fields input::placeholder),
+.root :global(.settings-textarea textarea::placeholder) {
+  color: #6b7082;
+}
+
+.root :global(.settings-fields input:focus),
+.root :global(.settings-fields select:focus),
+.root :global(.settings-textarea textarea:focus) {
+  border-color: rgba(103, 87, 217, 0.48);
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(103, 87, 217, 0.08);
+}
+
+.root :global(.profile-optional-field) {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 9px;
+}
+
+.root :global(.profile-optional-field label) {
+  min-width: 0;
+}
+
+.root :global(.profile-optional-field label > span) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.root :global(.profile-optional-field label em) {
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: #f0f0f6;
+  color: var(--profile-muted);
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.root :global(.profile-remove-field) {
+  min-height: 48px;
+  padding: 0 13px;
+  border: 1px solid rgba(191, 55, 80, 0.12);
+  border-radius: 13px;
+  background: #fff7f8;
+  color: #b3374d;
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.root :global(.profile-add-field) {
+  width: 100%;
+  min-width: 0;
+  min-height: 66px;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border: 1px dashed rgba(103, 87, 217, 0.28);
+  border-radius: 14px;
+  background: #faf9ff;
+  color: #5c4fc0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.root :global(.profile-add-field:hover) {
+  border-style: solid;
+  background: var(--profile-purple-soft);
+}
+
+.root :global(.profile-add-field > span:first-child) {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #e9e5ff;
+}
+
+.root :global(.profile-add-field strong),
+.root :global(.profile-add-field small) {
+  display: block;
+}
+
+.root :global(.profile-add-field strong) {
+  color: #40368f;
+  font-size: 11px;
+}
+
+.root :global(.profile-add-field small) {
+  margin-top: 3px;
+  color: var(--profile-muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.root :global(.settings-textarea) {
+  padding: 18px;
+  border: 1px solid var(--profile-border);
+  border-radius: 20px;
+  background: var(--profile-surface);
+  box-shadow: 0 8px 24px rgba(48, 43, 88, 0.04);
+}
+
+.root :global(.settings-textarea textarea) {
+  min-height: 104px;
+}
+
+.root :global(.settings-textarea > small) {
+  right: 29px;
+  bottom: 27px;
+  color: var(--profile-muted);
+}
+
+.root :global(.settings-section),
+.root :global(.call-settings-hero),
+.root :global(.access-account-card),
+.root :global(.notification-settings-hero) {
+  border-color: var(--profile-border);
+  border-radius: 20px;
+  background: var(--profile-surface);
+  color: var(--profile-text);
+  box-shadow: 0 8px 24px rgba(48, 43, 88, 0.04);
+}
+
+.root :global(.settings-section) {
+  gap: 12px;
+  padding: 18px;
+}
+
+.root :global(.settings-section-title strong),
+.root :global(.call-settings-hero strong),
+.root :global(.access-account-card strong),
+.root :global(.provider-row strong),
+.root :global(.settings-switch strong) {
+  color: var(--profile-text);
+}
+
+.root :global(.settings-section-title small),
+.root :global(.presence-grid small),
+.root :global(.call-settings-hero small),
+.root :global(.settings-note),
+.root :global(.access-account-card small),
+.root :global(.provider-row small),
+.root :global(.settings-switch small) {
+  color: var(--profile-muted);
+}
+
+.root :global(.presence-grid > button),
+.root :global(.wallpaper-grid button),
+.root :global(.provider-row),
+.root :global(.settings-switch) {
+  border-color: rgba(55, 60, 91, 0.1);
+  background: #fafafd;
+  color: #55596e;
+}
+
+.root :global(.presence-grid > button:hover),
+.root :global(.settings-switch:hover) {
+  border-color: rgba(103, 87, 217, 0.18);
+  background: #f8f6ff;
+}
+
+.root :global(.presence-grid > button.is-active),
+.root :global(.wallpaper-grid button.is-active) {
+  border-color: rgba(103, 87, 217, 0.25);
+  background: var(--profile-purple-soft);
+  color: var(--profile-purple-dark);
+}
+
+.root :global(.provider-row > span:first-child),
+.root :global(.settings-switch > span:first-child) {
+  background: #efedfb;
+  color: var(--profile-purple);
+}
+
+.root :global(.settings-switch > i) {
+  border-color: rgba(55, 60, 91, 0.14);
+  background: #d8dae4;
+}
+
+.root :global(.settings-switch > i::after) {
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(37, 40, 62, 0.2);
+}
+
+.root :global(.settings-switch input:checked + i) {
+  border-color: var(--profile-purple);
+  background: var(--profile-purple);
+}
+
+.root :global(.call-settings-hero > span),
+.root :global(.notification-settings-icon) {
+  background: linear-gradient(145deg, #7766e7, #5545c3);
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(79, 65, 177, 0.2);
+}
+
+.root :global(.notification-device-action) {
+  border-color: var(--profile-purple-dark);
+  background: linear-gradient(145deg, #7564e5, #5141bc);
+  box-shadow: 0 8px 20px rgba(79, 65, 177, 0.16);
+}
+
+.root :global(.notification-device-action.is-secondary) {
+  border-color: var(--profile-border);
+  background: #ffffff;
+  color: #5d6075;
+  box-shadow: none;
+}
+
+.root :global(.access-security-copy) {
+  border-color: rgba(23, 144, 116, 0.12);
+  background: #f0faf7;
+  color: #168267;
+}
+
+.root :global(.access-security-copy strong) {
+  color: #246f5e;
+}
+
+.root :global(.access-security-copy small) {
+  color: #6f9189;
+}
+
+.root :global(.settings-footer) {
+  padding: 10px 22px;
+  border-color: var(--profile-border);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+}
+
+.root :global(.settings-footer > span) {
+  color: var(--profile-muted);
+}
+
+.root :global(.settings-footer > span:not(.is-error)) {
+  color: #2b806d;
+}
+
+.root :global(.settings-footer > button) {
+  min-height: 40px;
+  border-color: var(--profile-border);
+  border-radius: 12px;
+  background: #f4f4f8;
+  color: #5f6275;
+}
+
+.root :global(.settings-footer > button.settings-save) {
+  border-color: var(--profile-purple-dark);
+  background: linear-gradient(145deg, #7564e5, #5141bc);
+  color: #ffffff;
+  box-shadow: 0 9px 22px rgba(79, 65, 177, 0.18);
+}
+
+@media (max-width: 767px) {
+  .root {
+    width: 100%;
+    max-width: 100vw;
+    padding: 0;
+  }
+
+  .root :global(.settings-dialog) {
+    width: 100%;
+    max-width: 100vw;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    border: 0;
+    border-radius: 0;
+  }
+
+  .root :global(.settings-nav) {
+    width: 100%;
+    padding: max(8px, env(safe-area-inset-top)) 8px 7px;
+    overflow: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--profile-border);
+    background: rgba(255, 255, 255, 0.96);
+  }
+
+  .root :global(.settings-nav > header),
+  .root :global(.settings-security) {
+    display: none;
+  }
+
+  .root :global(.settings-nav nav) {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .root :global(.settings-nav nav button) {
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 2px;
+    border-radius: 11px;
+    font-size: clamp(7.5px, 2.4vw, 9.5px);
+    text-align: center;
+  }
+
+  .root :global(.settings-nav nav button > span) {
+    width: 100%;
+    text-overflow: clip;
+  }
+
+  .root :global(.settings-nav nav button > svg:first-child) {
+    width: 17px;
+    height: 17px;
+  }
+
+  .root :global(.settings-nav nav button > svg:last-child) {
+    display: none;
+  }
+
+  .root :global(.settings-content) {
+    width: 100%;
+    grid-template-rows: 62px minmax(0, 1fr) auto;
+  }
+
+  .root :global(.settings-content-head) {
+    padding: 0 12px 0 16px;
+  }
+
+  .root :global(.settings-content-head strong) {
+    font-size: 18px;
+  }
+
+  .root :global(.settings-scroll) {
+    width: 100%;
+    padding: 16px 13px 24px;
+  }
+
+  .root :global(.profile-editor-hero) {
+    align-items: center;
+    gap: 14px;
+    padding: 17px;
+    border-radius: 21px;
+  }
+
+  .root :global(.profile-avatar-preview) {
+    width: 74px;
+    height: 74px;
+    border-radius: 23px;
+  }
+
+  .root :global(.profile-hero-copy > strong) {
+    font-size: 18px;
+  }
+
+  .root :global(.profile-role-chip) {
+    max-width: min(100%, 190px);
+  }
+
+  .root :global(.avatar-actions) {
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .root :global(.avatar-actions button) {
+    min-height: 32px;
+    padding-inline: 9px;
+    font-size: 9.5px;
+  }
+
+  .root :global(.profile-avatar-hint) {
+    display: none !important;
+  }
+
+  .root :global(.settings-fields.two-columns),
+  .root :global(.settings-fields.status-fields),
+  .root :global(.presence-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .root :global(.profile-optional-field) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .root :global(.settings-footer) {
+    width: 100%;
+    flex-wrap: wrap;
+    padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .root :global(.settings-footer > span) {
+    flex: 1 0 100%;
+    min-height: 20px;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .root :global(.settings-footer > button) {
+    flex: 1;
+  }
+}
+
+@media (max-width: 420px) {
+  .root :global(.profile-editor-hero) {
+    align-items: flex-start;
+  }
+
+  .root :global(.profile-avatar-preview) {
+    width: 68px;
+    height: 68px;
+    border-width: 3px;
+    border-radius: 21px;
+  }
+
+  .root :global(.profile-hero-copy > strong) {
+    font-size: 16px;
+  }
+
+  .root :global(.profile-role-chip) {
+    max-width: 150px;
+  }
+
+  .root :global(.profile-primary-fields),
+  .root :global(.settings-textarea),
+  .root :global(.settings-section) {
+    padding: 15px;
+    border-radius: 18px;
+  }
+
+  .root :global(.settings-textarea > small) {
+    right: 25px;
+    bottom: 24px;
+  }
+
+  .root :global(.profile-optional-field) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .root :global(.profile-remove-field) {
+    width: 100%;
+    min-height: 38px;
+  }
+}
+
+@media (max-width: 320px) {
+  .root :global(.settings-nav nav button) {
+    min-height: 46px;
+    gap: 0;
+    padding: 4px;
+  }
+
+  .root :global(.settings-nav nav button > span) {
+    display: none;
+  }
+
+  .root :global(.settings-nav nav button > svg:first-child) {
+    width: 19px;
+    height: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root :global(.settings-dialog) {
+    animation: none;
+  }
+}

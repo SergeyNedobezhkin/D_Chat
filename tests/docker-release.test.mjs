@@ -16,6 +16,10 @@ const migrationNames = [
   "0007_tough_swordsman.sql",
   "0008_dapper_sunset_bain.sql",
   "0009_sturdy_tusk.sql",
+  "0010_sad_gorgon.sql",
+  "0011_curvy_moondragon.sql",
+  "0012_nice_abomination.sql",
+  "0013_woozy_king_bedlam.sql",
 ];
 
 test("trusted Caddy origin is canonical and client proxy headers are overwritten", async () => {
@@ -271,7 +275,7 @@ test("D1 baseline upgrades fresh, pre-product and schema-init databases idempote
     applyRuntimeConversationCompatibility(schemaInitEquivalent);
     executeMigration(
       schemaInitEquivalent,
-      migrations.get("0009_sturdy_tusk.sql"),
+      migrations.get(migrationNames.at(-1)),
     );
     schemaInitEquivalent.exec(baseline);
     schemaInitEquivalent.exec(baseline);
@@ -456,7 +460,17 @@ function assertSchemaCurrent(database) {
       "messages",
     );
   }
-  for (const table of ["calls", "call_participants", "call_events"]) {
+  for (const table of [
+    "calls",
+    "call_participants",
+    "call_events",
+    "push_subscriptions",
+    "notification_preferences",
+    "conversation_notification_preferences",
+    "notification_outbox",
+    "conversation_pins",
+    "user_conversation_pins",
+  ]) {
     assert.ok(
       database
         .prepare(

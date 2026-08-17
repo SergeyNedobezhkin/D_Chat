@@ -195,7 +195,7 @@ test("registration UI does not promise immediate access for unverified local sig
 
   assert.match(
     experience,
-    /Создайте профиль и присоединитесь к своему рабочему пространству\./u,
+    /Создайте профиль и начните общаться в DChat\./u,
   );
   assert.equal(
     (experience.match(/Войти или зарегистрироваться/gu) ?? []).length,
