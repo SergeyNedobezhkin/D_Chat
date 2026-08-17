@@ -97,8 +97,17 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(dockerfile, /docker\/d1-baseline\.sql/);
   for (const runtimeDockerfile of [dockerfile, timewebDockerfile]) {
     assert.match(runtimeDockerfile, /wrangler@4\.120\.1/);
+    assert.match(runtimeDockerfile, /--include=optional/);
+    assert.match(runtimeDockerfile, /node -e "require\('workerd'\)"/);
     assert.doesNotMatch(runtimeDockerfile, /wrangler@4\.118\.0/);
   }
+  assert.match(timewebDockerfile, /dchat-timeweb-runtime-npm-v3/);
+  assert.match(
+    timewebDockerfile,
+    /@cloudflare\/workerd-linux-64@1\.20260804\.1/,
+  );
+  assert.match(dockerfile, /dchat-web-runtime-npm-v3/);
+  assert.doesNotMatch(dockerfile, /@cloudflare\/workerd-linux-64/);
   assert.match(timewebDockerfile, /HEALTHCHECK/);
   assert.match(envWriter, /migrations_dir:\s*"\/app\/migrations"/);
   for (const variable of [
