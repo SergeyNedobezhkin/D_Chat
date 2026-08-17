@@ -154,59 +154,80 @@ const readReceipt = (
     },
   )
 ).payload;
-const started = (
-  await admin.request(
-    `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/calls`,
-    {
-      method: "POST",
-      body: JSON.stringify({ mode: "video", clientNonce: randomUUID() }),
-    },
-  )
-).payload;
-const joined = (
-  await member.request(
-    `/api/calls/${encodeURIComponent(started.call.id)}/join`,
-    { method: "POST", body: "{}" },
-  )
-).payload;
-const offer = (
-  await admin.request(
-    `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        type: "offer",
-        toUserId: memberAuth.viewer.id,
-        payload: { sdp: "v=0\r\n" },
-      }),
-    },
-  )
-).payload;
-const answer = (
-  await member.request(
-    `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        type: "answer",
-        toUserId: adminAuth.viewer.id,
-        payload: { sdp: "v=0\r\n" },
-      }),
-    },
-  )
-).payload;
-const events = (
-  await member.request(
-    `/api/calls/${encodeURIComponent(started.call.id)}/events?limit=50`,
-  )
-).payload;
-const ended = (
-  await admin.request(
-    `/api/calls/${encodeURIComponent(started.call.id)}/end`,
-    { method: "POST", body: "{}" },
-  )
-).payload;
-const iceServers = started.iceConfig?.iceServers ?? [];
+async function verifyCall(mode) {
+  const started = (
+    await admin.request(
+      `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/calls`,
+      {
+        method: "POST",
+        body: JSON.stringify({ mode, clientNonce: randomUUID() }),
+      },
+    )
+  ).payload;
+  if (started.call?.mode !== mode) {
+    throw new Error(
+      `Call API returned ${started.call?.mode ?? "no"} mode for ${mode}.`,
+    );
+  }
+
+  const joined = (
+    await member.request(
+      `/api/calls/${encodeURIComponent(started.call.id)}/join`,
+      { method: "POST", body: "{}" },
+    )
+  ).payload;
+  const offer = (
+    await admin.request(
+      `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          type: "offer",
+          toUserId: memberAuth.viewer.id,
+          payload: { sdp: "v=0\r\n" },
+        }),
+      },
+    )
+  ).payload;
+  const answer = (
+    await member.request(
+      `/api/calls/${encodeURIComponent(started.call.id)}/signals`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          type: "answer",
+          toUserId: adminAuth.viewer.id,
+          payload: { sdp: "v=0\r\n" },
+        }),
+      },
+    )
+  ).payload;
+  const events = (
+    await member.request(
+      `/api/calls/${encodeURIComponent(started.call.id)}/events?limit=50`,
+    )
+  ).payload;
+  const ended = (
+    await admin.request(
+      `/api/calls/${encodeURIComponent(started.call.id)}/end`,
+      { method: "POST", body: "{}" },
+    )
+  ).payload;
+
+  return {
+    mode,
+    joined: joined.call.status,
+    offer: offer.event.type,
+    answer: answer.event.type,
+    eventCount: events.events.length,
+    ended: ended.call.status,
+    iceServers: started.iceConfig?.iceServers ?? [],
+  };
+}
+
+const videoCall = await verifyCall("video");
+const audioCall = await verifyCall("audio");
+const iceServers = videoCall.iceServers;
 const urls = iceServers.flatMap((server) =>
   Array.isArray(server.urls) ? server.urls : [server.urls],
 );
@@ -228,11 +249,20 @@ process.stdout.write(
     textMessage: textMessage.message.kind,
     videoMessage: videoMessage.message.kind,
     readCount: readReceipt.readCount,
-    joined: joined.call.status,
-    offer: offer.event.type,
-    answer: answer.event.type,
-    eventCount: events.events.length,
-    ended: ended.call.status,
+    videoCall: {
+      joined: videoCall.joined,
+      offer: videoCall.offer,
+      answer: videoCall.answer,
+      eventCount: videoCall.eventCount,
+      ended: videoCall.ended,
+    },
+    audioCall: {
+      joined: audioCall.joined,
+      offer: audioCall.offer,
+      answer: audioCall.answer,
+      eventCount: audioCall.eventCount,
+      ended: audioCall.ended,
+    },
     iceServerCount: iceServers.length,
     relayConfigured,
   })}\n`,

@@ -166,6 +166,28 @@ test("call UI requests media before creating a call and supports two-person meet
   assert.match(shell, /acceptIncomingCall/);
 });
 
+test("desktop and mobile controls start explicit audio and video call modes", async () => {
+  const shell = await source("app/DChatShell.tsx");
+  const headerStart = shell.indexOf('<div className="header-actions">');
+  const headerEnd = shell.indexOf("</header>", headerStart);
+  const header = shell.slice(headerStart, headerEnd);
+
+  assert.ok(headerStart > 0);
+  assert.ok(headerEnd > headerStart);
+  assert.match(header, /className="desktop-call-action"[\s\S]*?beginCall\("video"\)/u);
+  assert.match(header, /className="desktop-call-action"[\s\S]*?beginCall\("audio"\)/u);
+  assert.match(header, /className="mobile-call-actions"/u);
+  assert.match(header, /mobile-call-launch-video[\s\S]*?beginCall\("video"\)/u);
+  assert.match(header, /mobile-call-launch-audio[\s\S]*?beginCall\("audio"\)/u);
+  assert.match(header, /aria-label=\{[\s\S]*?"Начать аудиозвонок"/u);
+
+  const prepareStart = shell.indexOf("const prepareCallMedia =");
+  const prepareEnd = shell.indexOf("const describeCallMediaError", prepareStart);
+  const prepare = shell.slice(prepareStart, prepareEnd);
+  assert.match(prepare, /audio:\s*\{/u);
+  assert.match(prepare, /video:\s*mode === "video"[\s\S]*?: false/u);
+});
+
 test("call client observes terminal leases, advances poison events and closes reload leaks", async () => {
   const shell = await source("app/DChatShell.tsx");
 

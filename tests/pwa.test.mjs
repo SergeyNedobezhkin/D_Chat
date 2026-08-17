@@ -22,8 +22,8 @@ async function loadServiceWorker(overrides = {}) {
     async keys() {
       return [];
     },
-    async match() {
-      return undefined;
+    async match(request) {
+      return overrides.staticCacheMatch?.(request);
     },
     async put(request) {
       cachePutCalls.push(request);
@@ -111,7 +111,7 @@ test("mobile welcome uses the responsive light auth scene and the service worker
   assert.match(experience, /Всё важное — рядом/);
   assert.match(authStyles, /@media \(max-width:\s*560px\)/);
   assert.match(authStyles, /color-scheme:\s*light/);
-  assert.match(worker, /dchat-pwa-v3/);
+  assert.match(worker, /dchat-pwa-v4/);
   assert.match(worker, /\/icons\/dchat-mark\.svg/);
 });
 
@@ -233,6 +233,95 @@ test("runtime cache rejects framework responses marked private", async () => {
   assert.equal(await responsePromise, privateResponse);
   assert.equal(sw.cacheOpenCalls.length, 1);
   assert.deepEqual(sw.cachePutCalls, []);
+});
+
+test("online static requests bypass an older cached chunk", async () => {
+  let cacheReads = 0;
+  const sw = await loadServiceWorker({
+    fetch: async () => new Response("current chunk"),
+    staticCacheMatch: async () => {
+      cacheReads += 1;
+      return new Response("stale chunk");
+    },
+  });
+  let responsePromise;
+
+  sw.listeners.get("fetch")({
+    request: {
+      cache: "default",
+      destination: "script",
+      headers: new Headers(),
+      method: "GET",
+      mode: "cors",
+      url: "https://dchat.test/assets/current.js",
+    },
+    respondWith(value) {
+      responsePromise = value;
+    },
+  });
+
+  assert.equal(await (await responsePromise).text(), "current chunk");
+  assert.equal(cacheReads, 0);
+});
+
+test("offline static requests retain the last cached chunk as a fallback", async () => {
+  let cacheReads = 0;
+  const sw = await loadServiceWorker({
+    fetch: async () => {
+      throw new TypeError("offline");
+    },
+    staticCacheMatch: async () => {
+      cacheReads += 1;
+      return new Response("cached chunk");
+    },
+  });
+  let responsePromise;
+
+  sw.listeners.get("fetch")({
+    request: {
+      cache: "default",
+      destination: "style",
+      headers: new Headers(),
+      method: "GET",
+      mode: "cors",
+      url: "https://dchat.test/assets/current.css",
+    },
+    respondWith(value) {
+      responsePromise = value;
+    },
+  });
+
+  assert.equal(await (await responsePromise).text(), "cached chunk");
+  assert.equal(cacheReads, 1);
+});
+
+test("temporarily unavailable static assets use the cached fingerprint", async () => {
+  let cacheReads = 0;
+  const sw = await loadServiceWorker({
+    fetch: async () => new Response("deploying", { status: 503 }),
+    staticCacheMatch: async () => {
+      cacheReads += 1;
+      return new Response("last working chunk");
+    },
+  });
+  let responsePromise;
+
+  sw.listeners.get("fetch")({
+    request: {
+      cache: "default",
+      destination: "script",
+      headers: new Headers(),
+      method: "GET",
+      mode: "cors",
+      url: "https://dchat.test/assets/current.js",
+    },
+    respondWith(value) {
+      responsePromise = value;
+    },
+  });
+
+  assert.equal(await (await responsePromise).text(), "last working chunk");
+  assert.equal(cacheReads, 1);
 });
 
 test("push notifications hide message previews and reject external URLs by default", async () => {

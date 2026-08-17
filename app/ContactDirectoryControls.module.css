@@ -1,0 +1,76 @@
+.brandActions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.desktopShortcut {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  color: #50586d;
+  background: #f5f6f9;
+  border: 1px solid #e5e7ed;
+  border-radius: 13px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 720;
+  transition: color 150ms ease, background 150ms ease, border-color 150ms ease,
+    transform 150ms ease;
+}
+
+.desktopShortcut > svg {
+  flex: 0 0 auto;
+  color: #6a60b9;
+}
+
+.desktopShortcut:hover:not(:disabled) {
+  color: #39317f;
+  background: #f0eef9;
+  border-color: #dfdbf3;
+  transform: translateY(-1px);
+}
+
+.desktopShortcut:focus-visible {
+  outline: 3px solid rgb(105 91 205 / 23%);
+  outline-offset: 2px;
+}
+
+.desktopShortcut:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+  transform: none;
+}
+
+@media (max-width: 1100px) {
+  .desktopShortcut {
+    width: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .desktopShortcut > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 767px) {
+  .desktopShortcut {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktopShortcut {
+    transition: none;
+  }
+}

@@ -385,6 +385,11 @@ test("Docker ships a restricted TURN relay and a non-printing release env genera
   assert.doesNotMatch(generator, /console\.log\(values\)/);
   assert.match(releaseFlow, /text: "Release smoke: message delivery"/);
   assert.doesNotMatch(releaseFlow, /body: "Release smoke: message delivery"/);
+  assert.match(releaseFlow, /await verifyCall\("video"\)/);
+  assert.match(releaseFlow, /await verifyCall\("audio"\)/);
+  assert.match(releaseFlow, /started\.call\?\.mode !== mode/);
+  assert.match(releaseFlow, /videoCall:\s*\{/);
+  assert.match(releaseFlow, /audioCall:\s*\{/);
 });
 
 function applyPending(database, migrations) {

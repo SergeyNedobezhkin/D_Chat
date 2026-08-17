@@ -78,7 +78,11 @@ test("an owner can create an empty chat and add participants later", async () =>
     source("app/api/conversations/[conversationId]/members/route.ts"),
   ]);
 
-  assert.match(shell, /Участников можно выбрать сейчас или добавить после создания/);
+  assert.match(
+    shell,
+    /const participantCount = selectedNewChatUsers\.length \+ inviteEmails\.length/,
+  );
+  assert.match(shell, /const kind = createsDirectConversation \? "direct" : "group"/);
   assert.match(shell, /memberTargetConversationId/);
   assert.match(shell, /\/members`/);
   assert.match(shell, /Добавить участников/);

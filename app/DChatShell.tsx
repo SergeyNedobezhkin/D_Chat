@@ -74,6 +74,9 @@ import {
   PinnedChatsBar,
   type PinnedChatSummary,
 } from "./PinnedChatsBar";
+import { ContactProfileDialog } from "./ContactProfileDialog";
+import contactDirectoryStyles from "./ContactDirectoryControls.module.css";
+import newChatStyles from "./NewChatDialog.module.css";
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "groups";
@@ -173,6 +176,7 @@ type ApiUser = {
   status?: string;
   lastSeenAt?: string | null;
   jobTitle?: string | null;
+  bio?: string | null;
   presenceState?: "available" | "focus" | "away" | "dnd";
   statusEmoji?: string | null;
   statusText?: string | null;
@@ -1043,6 +1047,9 @@ export function DChatShell({
   const [messageQuery, setMessageQuery] = useState("");
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [contactProfileUser, setContactProfileUser] = useState<ApiUser | null>(
+    null,
+  );
   const [callHistoryOpen, setCallHistoryOpen] = useState(false);
   const [directoryQuery, setDirectoryQuery] = useState("");
   const [directoryUsers, setDirectoryUsers] = useState<ApiUser[]>([]);
@@ -1518,6 +1525,7 @@ export function DChatShell({
               displayName: "Мария Волкова",
               email: "m.volkova@north.example",
               jobTitle: "Руководитель проекта",
+              bio: "Помогаю командам превращать сложные задачи в понятный план.",
               role: "member",
               accountType: "internal",
               presenceState: "available",
@@ -1527,6 +1535,7 @@ export function DChatShell({
               displayName: "Илья Соколов",
               email: "i.sokolov@d-group.ru",
               jobTitle: "Product Lead",
+              bio: "Люблю простые продукты, честные метрики и сильные команды.",
               role: "member",
               accountType: "internal",
               presenceState: "focus",
@@ -1536,6 +1545,7 @@ export function DChatShell({
               displayName: "Анна Крылова",
               email: "a.krylova@d-group.ru",
               jobTitle: "Аккаунт-менеджер",
+              bio: "Всегда рада обсудить идею или помочь найти нужного человека.",
               role: "manager",
               accountType: "internal",
               presenceState: "available",
@@ -1543,7 +1553,7 @@ export function DChatShell({
           ];
           setDirectoryUsers(
             demoDirectory.filter((user) =>
-              `${user.displayName} ${user.email ?? ""} ${user.jobTitle ?? ""}`
+              `${user.displayName} ${user.email ?? ""} ${user.jobTitle ?? ""} ${user.bio ?? ""}`
                 .toLocaleLowerCase("ru")
                 .includes(needle),
             ),
@@ -1846,7 +1856,10 @@ export function DChatShell({
     ],
   );
 
-  const describeCallMediaError = (error: unknown): string => {
+  const describeCallMediaError = (
+    error: unknown,
+    mode: "audio" | "video",
+  ): string => {
     if (error instanceof Error && error.message.startsWith("Откройте DChat")) {
       return error.message;
     }
@@ -1854,13 +1867,18 @@ export function DChatShell({
       error && typeof error === "object" && "name" in error
         ? String(error.name)
         : "";
+    const devices = mode === "video" ? "микрофону и камере" : "микрофону";
     return name === "NotAllowedError"
-      ? "Разрешите DChat доступ к микрофону и камере в настройках браузера."
+      ? `Разрешите DChat доступ к ${devices} в настройках браузера.`
       : name === "NotFoundError"
-        ? "Подходящий микрофон или камера не найдены."
+        ? mode === "video"
+          ? "Подходящие микрофон или камера не найдены."
+          : "Подходящий микрофон не найден."
         : name === "NotReadableError"
           ? "Устройство занято другим приложением. Закройте его и повторите."
-          : "Не удалось открыть микрофон или камеру.";
+          : mode === "video"
+            ? "Не удалось открыть микрофон или камеру."
+            : "Не удалось открыть микрофон.";
   };
 
   useEffect(() => {
@@ -2031,6 +2049,7 @@ export function DChatShell({
       if (event.key === "Escape") {
         setNewChatOpen(false);
         setDirectoryOpen(false);
+        setContactProfileUser(null);
         setResourcePanel(null);
         setMemberTargetConversationId(null);
         setCreatedInvitations([]);
@@ -3804,7 +3823,7 @@ export function DChatShell({
             error.name === "NotFoundError" ||
             error.name === "NotReadableError" ||
             error.message.startsWith("Откройте DChat")
-            ? describeCallMediaError(error)
+            ? describeCallMediaError(error, mode)
             : error.message
           : "Не удалось начать звонок.",
       );
@@ -3863,7 +3882,7 @@ export function DChatShell({
             error.name === "NotFoundError" ||
             error.name === "NotReadableError" ||
             error.message.startsWith("Откройте DChat")
-            ? describeCallMediaError(error)
+            ? describeCallMediaError(error, bundle.call.mode)
             : error.message
           : "Не удалось принять звонок.",
       );
@@ -4683,10 +4702,23 @@ export function DChatShell({
   const openDirectory = () => {
     setDirectoryQuery("");
     setDirectoryError("");
+    setContactProfileUser(null);
     setCallHistoryOpen(false);
     setDirectoryOpen(true);
     setDetailsOpen(false);
   };
+
+  const openContactProfile = (user: ApiUser) => {
+    setDirectoryError("");
+    setContactProfileUser(user);
+    setDirectoryOpen(false);
+  };
+
+  const closeContactProfile = useCallback(() => {
+    setContactProfileUser(null);
+    setDirectoryError("");
+    setDirectoryOpen(true);
+  }, []);
 
   const openDirectConversation = async (user: ApiUser) => {
     if (directoryActionUserId) return;
@@ -4700,6 +4732,7 @@ export function DChatShell({
       setSelectedId(existing.id);
       setMobileView("chat");
       setDirectoryOpen(false);
+      setContactProfileUser(null);
       return;
     }
 
@@ -4773,6 +4806,7 @@ export function DChatShell({
       setCallHistoryOpen(false);
       setMobileView("chat");
       setDirectoryOpen(false);
+      setContactProfileUser(null);
       showToast(`Диалог с ${user.displayName} открыт`);
     } catch (error) {
       setDirectoryError(
@@ -4785,7 +4819,8 @@ export function DChatShell({
 
   const toggleContact = async (user: ApiUser) => {
     if (directoryActionUserId) return;
-    const isContact = contactIds.includes(user.id) || user.isContact === true;
+    const isContact = contactIds.includes(user.id);
+    setDirectoryError("");
     setDirectoryActionUserId(user.id);
     try {
       if (dataMode === "api") {
@@ -5090,10 +5125,13 @@ export function DChatShell({
       }
       return;
     }
+    const participantCount = selectedNewChatUsers.length + inviteEmails.length;
+    const createsDirectConversation =
+      participantCount === 1 && selectedNewChatUsers.length === 1;
     const fallbackTitle =
-      selectedNewChatUsers.length === 1
+      createsDirectConversation
         ? selectedNewChatUsers[0]!.displayName
-        : inviteEmails.length === 1
+        : participantCount === 1 && inviteEmails.length === 1
           ? inviteEmails[0]!.split("@")[0]!
           : "";
     const title = newChatTitle.trim() || fallbackTitle;
@@ -5104,7 +5142,7 @@ export function DChatShell({
       if (dataMode === "api") {
         let conversation: Conversation | null = null;
         {
-          const kind = selectedNewChatUsers.length === 1 ? "direct" : "group";
+          const kind = createsDirectConversation ? "direct" : "group";
           const response = await fetch("/api/conversations", {
             method: "POST",
             credentials: "same-origin",
@@ -5603,13 +5641,26 @@ export function DChatShell({
                 <small>на связи</small>
               </span>
             </div>
-            <IconButton
-              label="Новый чат"
-              onClick={openNewConversationDialog}
-              disabled={workspaceLoading || Boolean(workspaceError)}
-            >
-              <CirclePlus size={19} />
-            </IconButton>
+            <div className={contactDirectoryStyles.brandActions}>
+              <button
+                type="button"
+                className={contactDirectoryStyles.desktopShortcut}
+                onClick={openDirectory}
+                disabled={workspaceLoading || Boolean(workspaceError)}
+                aria-label="Открыть контакты"
+                title="Контакты"
+              >
+                <Users size={17} aria-hidden="true" />
+                <span>Контакты</span>
+              </button>
+              <IconButton
+                label="Новый чат"
+                onClick={openNewConversationDialog}
+                disabled={workspaceLoading || Boolean(workspaceError)}
+              >
+                <CirclePlus size={19} />
+              </IconButton>
+            </div>
           </header>
 
           <PinnedChatsBar
@@ -6018,16 +6069,40 @@ export function DChatShell({
                   <Pin size={18} />
                 )}
               </IconButton>
-              <button
-                type="button"
-                className="mobile-call-launch"
-                aria-label="Начать аудио- или видеозвонок"
-                title={canStartCall ? "Начать видеозвонок" : callUnavailableLabel}
-                disabled={featureFlags.calls === false}
-                onClick={() => beginCall("video")}
+              <div
+                className="mobile-call-actions"
+                role="group"
+                aria-label="Начать звонок"
               >
-                <Video size={18} />
-              </button>
+                <button
+                  type="button"
+                  className="mobile-call-launch mobile-call-launch-video"
+                  aria-label={
+                    canStartCall ? "Начать видеозвонок" : callUnavailableLabel
+                  }
+                  title={
+                    canStartCall ? "Начать видеозвонок" : callUnavailableLabel
+                  }
+                  disabled={featureFlags.calls === false}
+                  onClick={() => beginCall("video")}
+                >
+                  <Video size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="mobile-call-launch mobile-call-launch-audio"
+                  aria-label={
+                    canStartCall ? "Начать аудиозвонок" : callUnavailableLabel
+                  }
+                  title={
+                    canStartCall ? "Начать аудиозвонок" : callUnavailableLabel
+                  }
+                  disabled={featureFlags.calls === false}
+                  onClick={() => beginCall("audio")}
+                >
+                  <Phone size={18} />
+                </button>
+              </div>
               <IconButton
                 className="conversation-search-action"
                 label="Поиск в переписке"
@@ -6214,6 +6289,10 @@ export function DChatShell({
                       <div
                         className={`message-bubble ${
                           message.sticker ? "is-sticker" : ""
+                        } ${
+                          message.media?.kind === "video"
+                            ? "is-video-message"
+                            : ""
                         }`}
                       >
                         {!message.own && (
@@ -7006,7 +7085,7 @@ export function DChatShell({
                 placeholder={
                   selected.canPost === false
                     ? "Отправка сообщений отключена"
-                    : "Напишите сообщение"
+                    : "Aa"
                 }
                 aria-label="Текст сообщения"
                 rows={1}
@@ -7411,7 +7490,7 @@ export function DChatShell({
                 </span>
                 <span>
                   <strong id="directory-title">Контакты</strong>
-                  <small>Люди, которых вы сохранили</small>
+                  <small>Сохранённые контакты и поиск людей</small>
                 </span>
               </span>
               <IconButton
@@ -7427,7 +7506,7 @@ export function DChatShell({
                 autoFocus
                 value={directoryQuery}
                 onChange={(event) => setDirectoryQuery(event.target.value.slice(0, 100))}
-                placeholder="Имя, должность или email"
+                placeholder="Имя или email"
                 aria-label="Поиск контактов"
               />
               {directoryQuery && (
@@ -7445,7 +7524,7 @@ export function DChatShell({
                 <div className="directory-state">
                   <Clock3 size={22} />
                   <strong>Загружаем контакты</strong>
-                  <span>Обновляем список пользователей</span>
+                  <span>Обновляем список людей</span>
                 </div>
               ) : directoryError ? (
                 <div className="directory-state is-error" role="alert">
@@ -7464,29 +7543,29 @@ export function DChatShell({
                       type="button"
                       className="directory-contact-main"
                       disabled={directoryActionUserId === user.id}
-                      onClick={() => void openDirectConversation(user)}
+                      onClick={() => openContactProfile(user)}
                     >
-                    <Avatar
-                      initials={initialsFor(user.displayName)}
-                      color={colorFor(user.id)}
-                      size="medium"
-                      src={user.avatarUrl}
-                      presenceState={user.presenceState}
-                      statusEmoji={user.statusEmoji}
-                      accentColor={user.accentColor}
-                      badge={user.profileBadge}
-                    />
-                    <span>
-                      <strong>{user.displayName}</strong>
-                      <small>{user.jobTitle || user.email || "Контакт DChat"}</small>
-                      {user.statusText && <em>{user.statusText}</em>}
-                    </span>
-                    <span className="directory-contact-action">
-                      <MessageCircleMore size={17} />
-                      {directoryActionUserId === user.id
-                        ? "Открываем…"
-                        : "Написать"}
-                    </span>
+                      <Avatar
+                        initials={initialsFor(user.displayName)}
+                        color={colorFor(user.id)}
+                        size="medium"
+                        src={user.avatarUrl}
+                        presenceState={user.presenceState}
+                        statusEmoji={user.statusEmoji}
+                        accentColor={user.accentColor}
+                        badge={user.profileBadge}
+                      />
+                      <span>
+                        <strong>{user.displayName}</strong>
+                        <small>
+                          {user.jobTitle || user.email || "Профиль пользователя"}
+                        </small>
+                        {user.statusText && <em>{user.statusText}</em>}
+                      </span>
+                      <span className="directory-contact-action">
+                        <Info size={17} />
+                        Профиль
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -7527,20 +7606,22 @@ export function DChatShell({
               )}
             </div>
             <footer className="directory-footer">
-              <span>Регистрации активирует администратор</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setDirectoryOpen(false);
-                  openNewConversationDialog();
-                }}
-              >
-                <UserPlus size={16} />
-                Пригласить
-              </button>
+              <span>Введите имя или email, чтобы найти любого пользователя</span>
             </footer>
           </section>
         </div>
+      )}
+
+      {contactProfileUser && (
+        <ContactProfileDialog
+          user={contactProfileUser}
+          isContact={contactIds.includes(contactProfileUser.id)}
+          busy={directoryActionUserId === contactProfileUser.id}
+          actionError={directoryError}
+          onClose={closeContactProfile}
+          onToggleContact={() => void toggleContact(contactProfileUser)}
+          onMessage={() => void openDirectConversation(contactProfileUser)}
+        />
       )}
 
       {mediaPreview && (
@@ -7752,7 +7833,7 @@ export function DChatShell({
       )}
 
       {newChatOpen && (
-        <div className="modal-layer">
+        <div className={`modal-layer ${newChatStyles.root}`}>
           <button
             type="button"
             className="modal-scrim"
@@ -7767,19 +7848,21 @@ export function DChatShell({
             aria-labelledby="new-chat-title"
             tabIndex={-1}
           >
-            <header>
-              <span>
-                <small>
-                  {memberTargetConversationId
-                    ? "Управление доступом"
-                    : "Новое пространство"}
-                </small>
+            <header className="new-chat-head">
+              <div className="new-chat-heading">
+                <span className="new-chat-head-icon" aria-hidden="true">
+                  {memberTargetConversationId ? (
+                    <UserPlus size={19} />
+                  ) : (
+                    <MessageCircleMore size={19} />
+                  )}
+                </span>
                 <strong id="new-chat-title">
                   {memberTargetConversationId
                     ? "Добавить участников"
                     : "Новый чат"}
                 </strong>
-              </span>
+              </div>
               <IconButton
                 label="Закрыть"
                 onClick={closeConversationDialog}
@@ -7789,32 +7872,41 @@ export function DChatShell({
             </header>
             <form onSubmit={createConversation}>
               {!memberTargetConversationId && (
-                <>
-                  <label>
-                    Название
+                <label className="new-chat-title-field" htmlFor="new-chat-name">
+                  <span className="new-chat-field-label">Название чата</span>
+                  <span className="new-chat-input-shell">
+                    <MessageCircleMore size={17} aria-hidden="true" />
                     <input
+                      id="new-chat-name"
                       autoFocus
                       value={newChatTitle}
                       onChange={(event) =>
                         setNewChatTitle(event.target.value.slice(0, 120))
                       }
-                      placeholder="Например, Запуск мобильного приложения"
+                      placeholder="Например, Дизайн проекта"
+                      aria-describedby="new-chat-name-hint"
                     />
-                    <small>
-                      Участников можно выбрать сейчас или добавить после создания.
-                      Для личного диалога достаточно выбрать одного сотрудника.
-                    </small>
-                  </label>
-                </>
+                  </span>
+                  <small id="new-chat-name-hint">
+                    Для личного диалога название можно не указывать
+                  </small>
+                </label>
               )}
-              <section className="new-chat-members">
+              <section
+                className="new-chat-members"
+                aria-labelledby="new-chat-members-title"
+              >
                 <div className="member-search-heading">
                   <span>
                     <UserPlus size={16} />
-                    <strong>Участники</strong>
+                    <strong id="new-chat-members-title">
+                      {memberTargetConversationId ? "Кого добавить" : "Участники"}
+                    </strong>
                   </span>
                   <small>
-                    {selectedNewChatUsers.length + inviteEmails.length} выбрано
+                    {selectedNewChatUsers.length + inviteEmails.length > 0
+                      ? `${selectedNewChatUsers.length + inviteEmails.length} выбрано`
+                      : "Необязательно"}
                   </small>
                 </div>
                 {(selectedNewChatUsers.length > 0 ||
@@ -7859,11 +7951,12 @@ export function DChatShell({
                     ))}
                   </div>
                 )}
-                <label className="directory-search">
-                  Найти пользователя
+                <label className="directory-search" htmlFor="new-chat-user-search">
+                  <span className="new-chat-field-label">Поиск</span>
                   <span>
                     <Search size={16} />
                     <input
+                      id="new-chat-user-search"
                       autoFocus={Boolean(memberTargetConversationId)}
                       value={newChatUserQuery}
                       onChange={(event) => {
@@ -7875,7 +7968,7 @@ export function DChatShell({
                           setNewChatSearchError(null);
                         }
                       }}
-                      placeholder="Имя или корпоративный email"
+                      placeholder="Имя или email"
                       autoComplete="off"
                     />
                     {userSearchLoading && (
@@ -7924,28 +8017,38 @@ export function DChatShell({
                       Пользователь не найден. Отправьте приглашение по email.
                     </span>
                   )}
-                <div className="invite-entry">
-                  <Mail size={16} aria-hidden="true" />
-                  <input
-                    type="email"
-                    value={inviteEmail}
-                    onChange={(event) => setInviteEmail(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        addInviteEmail();
-                      }
-                    }}
-                    placeholder="user@company.ru"
-                    aria-label="Email для приглашения"
-                  />
-                  <button
-                    type="button"
-                    onClick={addInviteEmail}
-                    disabled={!inviteEmail.trim()}
+                <div className="invite-field">
+                  <span className="new-chat-field-label" id="new-chat-invite-label">
+                    Пригласить по email
+                  </span>
+                  <div
+                    className="invite-entry"
+                    role="group"
+                    aria-labelledby="new-chat-invite-label"
                   >
-                    Добавить
-                  </button>
+                    <Mail size={16} aria-hidden="true" />
+                    <input
+                      type="email"
+                      value={inviteEmail}
+                      onChange={(event) => setInviteEmail(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          addInviteEmail();
+                        }
+                      }}
+                      placeholder="name@example.com"
+                      aria-label="Email для приглашения"
+                      autoComplete="email"
+                    />
+                    <button
+                      type="button"
+                      onClick={addInviteEmail}
+                      disabled={!inviteEmail.trim()}
+                    >
+                      Добавить
+                    </button>
+                  </div>
                 </div>
                 {newChatSearchError && (
                   <span className="new-chat-error" role="alert">
@@ -7953,12 +8056,12 @@ export function DChatShell({
                   </span>
                 )}
               </section>
-              <div className="dialog-security">
-                <LockKeyhole size={16} />
-                {memberTargetConversationId
-                  ? "Новые участники сразу увидят этот чат"
-                  : "Группу можно создать пустой и добавить участников позже"}
-              </div>
+              {memberTargetConversationId && (
+                <div className="dialog-security">
+                  <LockKeyhole size={16} />
+                  Новые участники сразу увидят этот чат
+                </div>
+              )}
               <button
                 type="submit"
                 className="primary-action"
@@ -7968,8 +8071,12 @@ export function DChatShell({
                     ? selectedNewChatUsers.length === 0 &&
                       inviteEmails.length === 0
                     : !newChatTitle.trim() &&
-                      selectedNewChatUsers.length !== 1 &&
-                      inviteEmails.length !== 1)
+                      !(
+                        (selectedNewChatUsers.length === 1 &&
+                          inviteEmails.length === 0) ||
+                        (selectedNewChatUsers.length === 0 &&
+                          inviteEmails.length === 1)
+                      ))
                 }
               >
                 {creatingChat

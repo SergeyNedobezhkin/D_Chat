@@ -26,6 +26,7 @@ export async function listContacts(
          user.display_name AS displayName,
          user.avatar_url AS avatarUrl,
          user.job_title AS jobTitle,
+         user.bio,
          user.presence_state AS presenceState,
          user.status_emoji AS statusEmoji,
          user.status_text AS statusText,
@@ -78,7 +79,7 @@ export async function addContact(
     .prepare(
       `SELECT
          id, email, display_name AS displayName, avatar_url AS avatarUrl,
-         job_title AS jobTitle, presence_state AS presenceState,
+         job_title AS jobTitle, bio, presence_state AS presenceState,
          status_emoji AS statusEmoji, status_text AS statusText,
          status_expires_at AS statusExpiresAt, accent_color AS accentColor,
          profile_badge AS profileBadge, role, account_type AS accountType,

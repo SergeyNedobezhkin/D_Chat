@@ -2,7 +2,7 @@
 
 "use strict";
 
-const SW_VERSION = "dchat-pwa-v3";
+const SW_VERSION = "dchat-pwa-v4";
 const CACHE_PREFIX = "dchat-pwa-";
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${SW_VERSION}`;
 const STATIC_CACHE = `${CACHE_PREFIX}static-${SW_VERSION}`;
@@ -82,10 +82,11 @@ function isSafeStaticRequest(request, url) {
     return true;
   }
 
-  return (
-    url.pathname.startsWith("/_next/static/") &&
-    SAFE_STATIC_DESTINATIONS.has(request.destination)
-  );
+  const isBuildAsset =
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/assets/");
+
+  return isBuildAsset && SAFE_STATIC_DESTINATIONS.has(request.destination);
 }
 
 function responseCanBeCached(response) {
@@ -115,22 +116,31 @@ async function trimCache(cache, maxEntries) {
   }
 }
 
-async function cacheFirstStatic(request) {
+async function networkFirstStatic(request) {
   const cache = await caches.open(STATIC_CACHE);
-  const cached = await cache.match(request);
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
 
-  if (cached) {
-    return cached;
+    if (!response.ok) {
+      const cached = await cache.match(request);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    if (responseCanBeCached(response)) {
+      await cache.put(request, response.clone());
+      await trimCache(cache, MAX_STATIC_ENTRIES);
+    }
+
+    return response;
+  } catch (error) {
+    const cached = await cache.match(request);
+    if (cached) {
+      return cached;
+    }
+    throw error;
   }
-
-  const response = await fetch(request);
-
-  if (responseCanBeCached(response)) {
-    await cache.put(request, response.clone());
-    await trimCache(cache, MAX_STATIC_ENTRIES);
-  }
-
-  return response;
 }
 
 async function networkNavigation(request) {
@@ -249,7 +259,10 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (isSafeStaticRequest(request, url)) {
-    event.respondWith(cacheFirstStatic(request));
+    // Online clients always receive the current fingerprinted asset. The
+    // cached copy is only an offline fallback, so a poisoned/stale chunk cannot
+    // trap the web app on a blank page after a deployment.
+    event.respondWith(networkFirstStatic(request));
   }
 });
 

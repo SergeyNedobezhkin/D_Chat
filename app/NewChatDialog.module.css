@@ -1,0 +1,371 @@
+.root {
+  --new-chat-accent: #2f6fd0;
+  --new-chat-accent-strong: #2159ad;
+  --new-chat-accent-soft: #eaf2ff;
+  --new-chat-border: rgba(39, 58, 86, 0.12);
+  --new-chat-text: #1f2a3d;
+  --new-chat-muted: #718096;
+}
+
+.root :global(.modal-scrim) {
+  background: rgba(36, 42, 58, 0.34);
+  backdrop-filter: blur(14px) saturate(0.9);
+}
+
+.root :global(.new-chat-dialog) {
+  width: min(580px, 100%);
+  max-height: min(780px, calc(100dvh - 40px));
+  overflow: hidden;
+  border: 1px solid rgba(48, 58, 82, 0.1);
+  border-radius: 28px;
+  background: #ffffff;
+  color: var(--new-chat-text);
+  box-shadow: 0 32px 100px rgba(34, 42, 63, 0.25);
+}
+
+.root :global(.new-chat-dialog > header.new-chat-head) {
+  min-height: 74px;
+  justify-content: space-between;
+  padding: 15px 18px 15px 22px;
+  border-bottom: 1px solid var(--new-chat-border);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.root :global(.new-chat-heading) {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.root :global(.new-chat-heading > strong) {
+  overflow: hidden;
+  color: var(--new-chat-text);
+  font-size: 20px;
+  font-weight: 720;
+  letter-spacing: -0.025em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root :global(.new-chat-head-icon) {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(47, 111, 208, 0.13);
+  border-radius: 14px;
+  background: var(--new-chat-accent-soft);
+  color: var(--new-chat-accent);
+}
+
+.root :global(.new-chat-dialog > header .icon-button) {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 13px;
+  background: #f3f6fa;
+  color: #59677c;
+}
+
+.root :global(.new-chat-dialog > header .icon-button:hover),
+.root :global(.new-chat-dialog > header .icon-button:focus-visible) {
+  background: #e8eef7;
+  color: #284e85;
+}
+
+.root :global(.new-chat-dialog form) {
+  max-height: calc(100dvh - 114px);
+  display: grid;
+  gap: 16px;
+  overflow-y: auto;
+  padding: 20px 22px 22px;
+  scrollbar-color: rgba(47, 111, 208, 0.22) transparent;
+  overscroll-behavior: contain;
+}
+
+.root :global(.new-chat-title-field) {
+  display: grid;
+  gap: 7px;
+  color: var(--new-chat-text);
+}
+
+.root :global(.new-chat-field-label) {
+  color: #47566c;
+  font-size: 11.5px;
+  font-weight: 670;
+  letter-spacing: 0.01em;
+}
+
+.root :global(.directory-search > span.new-chat-field-label) {
+  min-height: 0;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.root :global(.new-chat-input-shell),
+.root :global(.directory-search > span:last-child),
+.root :global(.invite-entry) {
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px;
+  border: 1px solid var(--new-chat-border);
+  border-radius: 15px;
+  background: #f7f9fc;
+  color: #7a8799;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.root :global(.new-chat-input-shell:focus-within),
+.root :global(.directory-search > span:last-child:focus-within),
+.root :global(.invite-entry:focus-within) {
+  border-color: rgba(47, 111, 208, 0.42);
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(47, 111, 208, 0.09);
+}
+
+.root :global(.new-chat-input-shell > input),
+.root :global(.directory-search input),
+.root :global(.invite-entry input) {
+  min-width: 0;
+  height: 48px !important;
+  flex: 1;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--new-chat-text);
+  font-size: 14px !important;
+}
+
+.root :global(.new-chat-input-shell > input::placeholder),
+.root :global(.directory-search input::placeholder),
+.root :global(.invite-entry input::placeholder) {
+  color: #8b96a8;
+}
+
+.root :global(.new-chat-title-field > small) {
+  color: var(--new-chat-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.root :global(.new-chat-members) {
+  display: grid;
+  gap: 11px;
+  padding: 16px;
+  border: 1px solid var(--new-chat-border);
+  border-radius: 20px;
+  background: #f7f9fc;
+}
+
+.root :global(.member-search-heading) {
+  min-height: 28px;
+}
+
+.root :global(.member-search-heading > span) {
+  color: var(--new-chat-text);
+  font-size: 12.5px;
+}
+
+.root :global(.member-search-heading svg) {
+  color: var(--new-chat-accent);
+}
+
+.root :global(.member-search-heading > small) {
+  color: var(--new-chat-muted);
+  font-size: 10px;
+}
+
+.root :global(.selected-member-chips) {
+  gap: 7px;
+}
+
+.root :global(.selected-member-chips > button) {
+  min-height: 36px;
+  border-color: rgba(47, 111, 208, 0.15);
+  background: var(--new-chat-accent-soft);
+  color: #284e85;
+}
+
+.root :global(.selected-member-chips > button:hover),
+.root :global(.selected-member-chips > button:focus-visible) {
+  border-color: rgba(47, 111, 208, 0.28);
+  background: #dfeaff;
+}
+
+.root :global(.directory-search),
+.root :global(.invite-field) {
+  display: grid;
+  gap: 7px;
+}
+
+.root :global(.directory-results) {
+  max-height: 190px;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--new-chat-border);
+  border-radius: 15px;
+  background: #ffffff;
+  box-shadow: 0 12px 30px rgba(45, 58, 83, 0.08);
+}
+
+.root :global(.directory-results > button) {
+  min-height: 54px;
+  border-radius: 12px;
+  color: var(--new-chat-text);
+}
+
+.root :global(.directory-results > button:hover),
+.root :global(.directory-results > button:focus-visible) {
+  background: #edf3fc;
+}
+
+.root :global(.directory-results > button > svg) {
+  color: var(--new-chat-accent);
+}
+
+.root :global(.directory-empty) {
+  padding: 1px 2px;
+  color: var(--new-chat-muted);
+  font-size: 10.5px;
+}
+
+.root :global(.invite-entry) {
+  padding-right: 6px;
+  background: #ffffff;
+}
+
+.root :global(.invite-entry button) {
+  min-height: 38px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--new-chat-accent-soft);
+  color: var(--new-chat-accent-strong);
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.root :global(.invite-entry button:hover:not(:disabled)),
+.root :global(.invite-entry button:focus-visible:not(:disabled)) {
+  background: #dce9ff;
+}
+
+.root :global(.invite-entry button:disabled) {
+  opacity: 0.46;
+}
+
+.root :global(.new-chat-error) {
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: #fff0f3;
+  color: #aa3850;
+  font-size: 10.5px;
+}
+
+.root :global(.dialog-security) {
+  border-color: rgba(47, 111, 208, 0.13);
+  border-radius: 13px;
+  background: #eef4fd;
+  color: #41638f;
+}
+
+.root :global(.new-chat-dialog .primary-action) {
+  min-height: 52px;
+  border: 0;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #3779da, #225cb4);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 720;
+  box-shadow: 0 12px 26px rgba(34, 92, 180, 0.22);
+}
+
+.root :global(.new-chat-dialog .primary-action:hover:not(:disabled)),
+.root :global(.new-chat-dialog .primary-action:focus-visible:not(:disabled)) {
+  background: linear-gradient(145deg, #2e70d3, #1c51a3);
+  box-shadow: 0 14px 30px rgba(34, 92, 180, 0.28);
+}
+
+.root :global(.new-chat-dialog .primary-action:focus-visible),
+.root :global(.new-chat-dialog button:focus-visible) {
+  outline: 3px solid rgba(47, 111, 208, 0.22);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .root {
+    place-items: end center;
+    padding: 0;
+  }
+
+  .root :global(.new-chat-dialog) {
+    width: 100%;
+    max-height: min(92dvh, 780px);
+    border-width: 1px 0 0;
+    border-radius: 26px 26px 0 0;
+  }
+
+  .root :global(.new-chat-dialog > header.new-chat-head) {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    min-height: 68px;
+    padding: 12px 14px 12px 16px;
+  }
+
+  .root :global(.new-chat-heading > strong) {
+    font-size: 18px;
+  }
+
+  .root :global(.new-chat-head-icon) {
+    width: 40px;
+    height: 40px;
+    border-radius: 13px;
+  }
+
+  .root :global(.new-chat-dialog form) {
+    max-height: calc(92dvh - 68px);
+    gap: 13px;
+    padding: 15px 14px calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .root :global(.new-chat-members) {
+    padding: 13px;
+    border-radius: 18px;
+  }
+}
+
+@media (max-width: 380px) {
+  .root :global(.invite-entry) {
+    align-items: stretch;
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    padding: 8px 9px;
+  }
+
+  .root :global(.invite-entry > svg) {
+    align-self: center;
+  }
+
+  .root :global(.invite-entry button) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root :global(.new-chat-input-shell),
+  .root :global(.directory-search > span:last-child),
+  .root :global(.invite-entry) {
+    transition: none;
+  }
+}

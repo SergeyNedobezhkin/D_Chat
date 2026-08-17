@@ -8,6 +8,7 @@ export type DirectoryUser = {
   displayName: string;
   avatarUrl: string | null;
   jobTitle: string | null;
+  bio: string | null;
   presenceState: User["presenceState"];
   statusEmoji: string | null;
   statusText: string | null;
@@ -41,6 +42,7 @@ export async function searchTenantUsers(
          display_name AS displayName,
          avatar_url AS avatarUrl,
          job_title AS jobTitle,
+         bio,
          presence_state AS presenceState,
          status_emoji AS statusEmoji,
          status_text AS statusText,
