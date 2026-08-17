@@ -413,6 +413,136 @@ export const members = sqliteTable(
   ],
 );
 
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    endpointHash: text("endpoint_hash").notNull(),
+    p256dhKey: text("p256dh_key").notNull(),
+    authKey: text("auth_key").notNull(),
+    expirationTimeMs: integer("expiration_time_ms"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    uniqueIndex("push_subscriptions_endpoint_hash_uidx").on(
+      table.endpointHash,
+    ),
+    index("push_subscriptions_tenant_user_updated_idx").on(
+      table.tenantId,
+      table.userId,
+      table.updatedAt,
+    ),
+    index("push_subscriptions_expiration_idx").on(table.expirationTimeMs),
+    check(
+      "push_subscriptions_endpoint_length_check",
+      sql`length(${table.endpoint}) between 12 and 2048`,
+    ),
+    check(
+      "push_subscriptions_endpoint_hash_length_check",
+      sql`length(${table.endpointHash}) = 64`,
+    ),
+    check(
+      "push_subscriptions_p256dh_length_check",
+      sql`length(${table.p256dhKey}) = 87`,
+    ),
+    check(
+      "push_subscriptions_auth_length_check",
+      sql`length(${table.authKey}) = 22`,
+    ),
+  ],
+);
+
+export const notificationPreferences = sqliteTable(
+  "notification_preferences",
+  {
+    tenantId: text("tenant_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    pushEnabled: integer("push_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    messageNotifications: integer("message_notifications", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(true),
+    callNotifications: integer("call_notifications", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    showPreviews: integer("show_previews", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    soundEnabled: integer("sound_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "notification_preferences_pk",
+      columns: [table.tenantId, table.userId],
+    }),
+    index("notification_preferences_user_idx").on(table.userId),
+    check(
+      "notification_preferences_booleans_check",
+      sql`${table.pushEnabled} in (0, 1)
+        and ${table.messageNotifications} in (0, 1)
+        and ${table.callNotifications} in (0, 1)
+        and ${table.showPreviews} in (0, 1)
+        and ${table.soundEnabled} in (0, 1)`,
+    ),
+  ],
+);
+
+export const conversationNotificationPreferences = sqliteTable(
+  "conversation_notification_preferences",
+  {
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    mode: text("mode", { enum: ["all", "mentions", "muted"] })
+      .notNull()
+      .default("all"),
+    callNotifications: integer("call_notifications", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    mutedUntil: text("muted_until"),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    primaryKey({
+      name: "conversation_notification_preferences_pk",
+      columns: [table.conversationId, table.userId],
+    }),
+    index("conversation_notification_preferences_tenant_user_idx").on(
+      table.tenantId,
+      table.userId,
+    ),
+    index("conversation_notification_preferences_conversation_idx").on(
+      table.conversationId,
+    ),
+    check(
+      "conversation_notification_preferences_mode_check",
+      sql`${table.mode} in ('all', 'mentions', 'muted')`,
+    ),
+    check(
+      "conversation_notification_preferences_calls_check",
+      sql`${table.callNotifications} in (0, 1)`,
+    ),
+  ],
+);
+
 export const invitations = sqliteTable(
   "invitations",
   {
@@ -756,6 +886,31 @@ export const messages = sqliteTable(
   ],
 );
 
+export const conversationPins = sqliteTable(
+  "conversation_pins",
+  {
+    tenantId: text("tenant_id").notNull(),
+    conversationId: text("conversation_id")
+      .primaryKey()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    pinnedBy: text("pinned_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    pinnedAt: text("pinned_at").notNull().default(isoNow),
+  },
+  (table) => [
+    index("conversation_pins_tenant_idx").on(
+      table.tenantId,
+      table.conversationId,
+    ),
+    index("conversation_pins_message_idx").on(table.tenantId, table.messageId),
+    index("conversation_pins_actor_idx").on(table.tenantId, table.pinnedBy),
+  ],
+);
+
 export const receipts = sqliteTable(
   "receipts",
   {
@@ -778,6 +933,75 @@ export const receipts = sqliteTable(
       table.tenantId,
       table.userId,
       table.readAt,
+    ),
+  ],
+);
+
+export const notificationOutbox = sqliteTable(
+  "notification_outbox",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    recipientUserId: text("recipient_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    actorUserId: text("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    eventKind: text("event_kind", { enum: ["message", "call"] }).notNull(),
+    entityId: text("entity_id").notNull(),
+    status: text("status", {
+      enum: ["pending", "processing", "processed", "failed"],
+    })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    availableAt: text("available_at").notNull().default(isoNow),
+    lockedAt: text("locked_at"),
+    lockToken: text("lock_token"),
+    processedAt: text("processed_at"),
+    lastErrorCode: text("last_error_code"),
+    createdAt: text("created_at").notNull().default(isoNow),
+    updatedAt: text("updated_at").notNull().default(isoNow),
+  },
+  (table) => [
+    uniqueIndex("notification_outbox_event_recipient_uidx").on(
+      table.eventKind,
+      table.entityId,
+      table.recipientUserId,
+    ),
+    index("notification_outbox_dispatch_idx").on(
+      table.status,
+      table.availableAt,
+      table.createdAt,
+    ),
+    index("notification_outbox_lock_idx").on(
+      table.status,
+      table.lockedAt,
+    ),
+    index("notification_outbox_recipient_idx").on(
+      table.tenantId,
+      table.recipientUserId,
+      table.createdAt,
+    ),
+    check(
+      "notification_outbox_event_kind_check",
+      sql`${table.eventKind} in ('message', 'call')`,
+    ),
+    check(
+      "notification_outbox_status_check",
+      sql`${table.status} in ('pending', 'processing', 'processed', 'failed')`,
+    ),
+    check(
+      "notification_outbox_attempts_check",
+      sql`${table.attempts} between 0 and 10`,
+    ),
+    check(
+      "notification_outbox_actor_recipient_check",
+      sql`${table.actorUserId} is null or ${table.actorUserId} <> ${table.recipientUserId}`,
     ),
   ],
 );
@@ -1016,6 +1240,11 @@ export type AuthSession = typeof authSessions.$inferSelect;
 export type OAuthFlow = typeof oauthFlows.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Member = typeof members.$inferSelect;
+export type PushSubscription = typeof pushSubscriptions.$inferSelect;
+export type NotificationPreference = typeof notificationPreferences.$inferSelect;
+export type ConversationNotificationPreference =
+  typeof conversationNotificationPreferences.$inferSelect;
+export type NotificationOutboxEvent = typeof notificationOutbox.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type Receipt = typeof receipts.$inferSelect;
 export type MessageReaction = typeof messageReactions.$inferSelect;

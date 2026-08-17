@@ -5,11 +5,20 @@ import test from "node:test";
 const root = new URL("../", import.meta.url);
 
 test("builds the DChat workspace instead of the starter", async () => {
-  const [page, experience, shell, layout, welcomeStyles, builtAssets] = await Promise.all([
+  const [
+    page,
+    experience,
+    shell,
+    layout,
+    globalStyles,
+    welcomeStyles,
+    builtAssets,
+  ] = await Promise.all([
     readFile(new URL("app/page.tsx", root), "utf8"),
     readFile(new URL("app/DChatExperience.tsx", root), "utf8"),
     readFile(new URL("app/DChatShell.tsx", root), "utf8"),
     readFile(new URL("app/layout.tsx", root), "utf8"),
+    readFile(new URL("app/globals.css", root), "utf8"),
     readFile(new URL("app/welcome.css", root), "utf8"),
     readdir(new URL("dist/client/assets", root)),
   ]);
@@ -27,7 +36,10 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(experience, /welcome-dchat-v2\.webp/);
   assert.match(experience, /Ожидаем одобрения/);
   assert.match(experience, /После одобрения войдите тем же способом/);
+  assert.match(experience, /Безопасный вход и защищённая рабочая сессия/);
+  assert.doesNotMatch(experience, /Новые аккаунты активирует администратор/);
   assert.match(experience, /welcome-character-motion/);
+  assert.match(experience, /welcome-art-preview/);
   assert.match(experience, /welcome-feedback-slot/);
   assert.match(welcomeStyles, /\/icons\/dchat-mark\.svg/);
   assert.match(
@@ -35,9 +47,19 @@ test("builds the DChat workspace instead of the starter", async () => {
     /\.welcome-feedback-slot\s*\{[^}]*min-height:\s*46px/s,
   );
   assert.match(welcomeStyles, /animation-delay:\s*160ms/);
+  assert.match(globalStyles, /min-width:\s*280px/);
+  assert.match(
+    globalStyles,
+    /\.header-actions\s*>\s*\.icon-button:nth-child\(4\)/,
+  );
+  assert.match(globalStyles, /@media \(max-width:\s*359px\)/);
+  assert.match(globalStyles, /@media \(pointer:\s*coarse\)/);
+  assert.match(globalStyles, /@media \(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(globalStyles, /env\(safe-area-inset-left\)/);
   assert.match(shell, /DChat/);
-  assert.match(shell, /Проект Север/);
-  assert.match(shell, /Команда продукта/);
+  assert.doesNotMatch(shell, /Проект Север/);
+  assert.doesNotMatch(shell, /Команда продукта/);
+  assert.match(shell, /Выберите чат/);
   assert.match(shell, /Сохранённые контакты/);
   assert.match(shell, /Группы/);
   assert.match(shell, /function VideoNote/);

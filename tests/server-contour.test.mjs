@@ -15,6 +15,7 @@ test("workspace bootstrap hydrates every approved membership without account-typ
 
   assert.match(workspace, /eq\(members\.tenantId, viewer\.tenantId\)/);
   assert.match(workspace, /eq\(members\.userId, viewer\.id\)/);
+  assert.match(workspace, /eq\(conversations\.status, "active"\)/);
   assert.doesNotMatch(workspace, /viewer\.accountType === "customer"/);
   assert.match(workspace, /loadBoundedConversationMembers/);
 });

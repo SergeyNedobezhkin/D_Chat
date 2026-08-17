@@ -25,14 +25,11 @@ MinIO. Все опубликованные порты по
 
 Требуются Docker Engine и Docker Compose v2.
 
-```powershell
-Copy-Item .env.docker.example .env
-```
-
-Сгенерируйте независимые локальные секреты и TURN-учётные данные:
+Сгенерируйте локальный `.env` с независимыми секретами, VAPID-ключами и
+TURN-учётными данными. Скрипт не печатает значения секретов в консоль:
 
 ```powershell
-npm run env:release -- --update-local .env
+npm run env:release -- --output .env
 docker compose build
 docker compose up -d
 docker compose ps
@@ -41,8 +38,11 @@ docker compose ps
 `DCHAT_REGISTRATION_TENANT_ID` определяет пространство, куда поступают заявки
 самостоятельной регистрации и первого OAuth-входа. В инсталляции с ровно одним
 активным пространством его можно оставить пустым; при нескольких пространствах
-ID обязателен. Все такие аккаунты требуют одобрения владельца или
-администратора; до активации серверную сессию они не получают.
+ID обязателен. `DCHAT_REGISTRATION_APPROVAL=automatic` сразу допускает только
+новые OAuth-идентичности с подтверждённым email. Значение `required` отправляет
+и их на ручную проверку. Локальная регистрация email+пароль не доказывает
+владение почтой, поэтому всегда остаётся `invited` до активации владельцем или
+администратором и не получает серверную сессию.
 
 Для полностью свежей базы задайте `DCHAT_BOOTSTRAP_OWNER_EMAIL` и
 `DCHAT_BOOTSTRAP_OWNER_PASSWORD`. Только совпавшая с ними первая локальная
@@ -122,6 +122,15 @@ Docker web image сначала выполняет production `vinext build`, з
 готовый bundle в локальном Workerd через Wrangler. D1 сохраняется в named
 volume `dchat-web-state`. Этот runtime предназначен для закрытой локальной
 демонстрации, а не для публикации в интернет.
+
+В Cloudflare cron из `vite.config.ts` запускает Worker автоматически. Локальный
+`wrangler dev` этого не делает, поэтому Docker entrypoint включает внутренний
+scheduled hook, а отдельный runtime-wrapper вызывает его раз в минуту и
+корректно передаёт Wrangler сигналы остановки. Hook
+`/__dchat_internal_scheduled` принимает только HMAC, производный от
+`DCHAT_AUTH_SECRET`, и предназначен для loopback-вызова: cloud-профиль Caddy
+всегда отвечает на него `404`, а host-порт web остаётся привязанным к
+`127.0.0.1`.
 
 Для production есть два корректных пути:
 

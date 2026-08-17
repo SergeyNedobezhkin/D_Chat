@@ -24,7 +24,10 @@ import {
 } from "./http";
 import { isUniqueConstraintError } from "./idempotency";
 import { shouldUseSecureCookies } from "./session";
-import { resolveRegistrationTenant } from "./registration";
+import {
+  isRegistrationApprovalRequired,
+  resolveRegistrationTenant,
+} from "./registration";
 
 export const OAUTH_PROVIDERS = ["github", "google"] as const;
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
@@ -520,7 +523,13 @@ async function upsertOAuthIdentity(
     )
     .limit(1);
   if (existingAccount) {
-    assertAccountActive(existingAccount.viewer, existingAccount.tenantStatus);
+    assertTenantActive(existingAccount.tenantStatus);
+    const existingViewer = await activateInvitedOAuthViewer(
+      existingAccount.viewer,
+      requestId,
+      provider,
+    );
+    assertAccountActive(existingViewer, existingAccount.tenantStatus);
     await db.batch([
       db
         .update(authAccounts)
@@ -532,20 +541,20 @@ async function upsertOAuthIdentity(
           lastSeenAt: now,
           updatedAt: now,
         })
-        .where(eq(users.id, existingAccount.viewer.id)),
+        .where(eq(users.id, existingViewer.id)),
       db.insert(auditLog).values({
         id: `audit_${crypto.randomUUID()}`,
-        tenantId: existingAccount.viewer.tenantId,
-        actorId: existingAccount.viewer.id,
+        tenantId: existingViewer.tenantId,
+        actorId: existingViewer.id,
         action: `auth.oauth.${provider}.login`,
         entityType: "user",
-        entityId: existingAccount.viewer.id,
+        entityId: existingViewer.id,
         metadataJson: JSON.stringify({ requestId, provider }),
         occurredAt: now,
       }),
     ]);
     return {
-      ...existingAccount.viewer,
+      ...existingViewer,
       lastSeenAt: now,
       updatedAt: now,
     };
@@ -569,40 +578,94 @@ async function upsertOAuthIdentity(
         "This DChat account is not active.",
       );
     }
+    const isPending = existingUser.viewer.status === "invited";
+    const activateImmediately =
+      isPending && !isRegistrationApprovalRequired();
+    const [unverifiedLocalAccount] = isPending
+      ? await db
+          .select({ id: authAccounts.id })
+          .from(authAccounts)
+          .where(
+            and(
+              eq(authAccounts.userId, existingUser.viewer.id),
+              eq(authAccounts.provider, "local"),
+            ),
+          )
+          .limit(1)
+      : [];
+    const retireUnverifiedLocalCredential = Boolean(unverifiedLocalAccount);
+    const linkedViewer: User = activateImmediately
+      ? {
+          ...existingUser.viewer,
+          status: "active",
+          lastSeenAt: now,
+          updatedAt: now,
+        }
+      : existingUser.viewer;
     try {
       await db.batch([
         db.insert(authAccounts).values({
           id: `auth_${crypto.randomUUID()}`,
-          userId: existingUser.viewer.id,
+          userId: linkedViewer.id,
           provider,
           providerSubject: identity.subject,
           passwordHash: null,
           createdAt: now,
           updatedAt: now,
-          lastLoginAt:
-            existingUser.viewer.status === "active" ? now : null,
+          lastLoginAt: linkedViewer.status === "active" ? now : null,
         }),
+        ...(retireUnverifiedLocalCredential
+          ? [
+              db
+                .delete(authAccounts)
+                .where(eq(authAccounts.id, unverifiedLocalAccount!.id)),
+            ]
+          : []),
         db
           .update(users)
           .set({
+            status: linkedViewer.status,
             lastSeenAt:
-              existingUser.viewer.status === "active"
-                ? now
-                : existingUser.viewer.lastSeenAt,
+              linkedViewer.status === "active" ? now : linkedViewer.lastSeenAt,
             updatedAt: now,
           })
-          .where(eq(users.id, existingUser.viewer.id)),
+          .where(eq(users.id, linkedViewer.id)),
+        ...(activateImmediately
+          ? [
+              db.insert(auditLog).values({
+                id: `audit_${crypto.randomUUID()}`,
+                tenantId: linkedViewer.tenantId,
+                actorId: linkedViewer.id,
+                action: `auth.oauth.${provider}.access_activated`,
+                entityType: "user",
+                entityId: linkedViewer.id,
+                metadataJson: JSON.stringify({
+                  requestId,
+                  provider,
+                  policy: "automatic",
+                  retiredUnverifiedLocalCredential:
+                    retireUnverifiedLocalCredential,
+                }),
+                occurredAt: now,
+              }),
+            ]
+          : []),
         db.insert(auditLog).values({
           id: `audit_${crypto.randomUUID()}`,
-          tenantId: existingUser.viewer.tenantId,
-          actorId: existingUser.viewer.id,
+          tenantId: linkedViewer.tenantId,
+          actorId: linkedViewer.id,
           action:
-            existingUser.viewer.status === "active"
+            linkedViewer.status === "active"
               ? `auth.oauth.${provider}.link`
               : `auth.oauth.${provider}.access_requested`,
           entityType: "user",
-          entityId: existingUser.viewer.id,
-          metadataJson: JSON.stringify({ requestId, provider }),
+          entityId: linkedViewer.id,
+          metadataJson: JSON.stringify({
+            requestId,
+            provider,
+            retiredUnverifiedLocalCredential:
+              retireUnverifiedLocalCredential,
+          }),
           occurredAt: now,
         }),
       ]);
@@ -615,17 +678,16 @@ async function upsertOAuthIdentity(
       );
     }
     return {
-      ...existingUser.viewer,
+      ...linkedViewer,
       lastSeenAt:
-        existingUser.viewer.status === "active"
-          ? now
-          : existingUser.viewer.lastSeenAt,
+        linkedViewer.status === "active" ? now : linkedViewer.lastSeenAt,
       updatedAt: now,
     };
   }
 
   const registrationTenant = await resolveRegistrationTenant();
   const tenantId = registrationTenant.id;
+  const approvalRequired = isRegistrationApprovalRequired();
   const userId = `user_${crypto.randomUUID()}`;
   const viewer = {
     id: userId,
@@ -635,8 +697,8 @@ async function upsertOAuthIdentity(
     avatarUrl: identity.avatarUrl,
     role: "member" as const,
     accountType: "internal" as const,
-    status: "invited" as const,
-    lastSeenAt: null,
+    status: approvalRequired ? ("invited" as const) : ("active" as const),
+    lastSeenAt: approvalRequired ? null : now,
     createdAt: now,
     updatedAt: now,
   } satisfies typeof users.$inferInsert;
@@ -651,19 +713,21 @@ async function upsertOAuthIdentity(
         passwordHash: null,
         createdAt: now,
         updatedAt: now,
-        lastLoginAt: null,
+        lastLoginAt: approvalRequired ? null : now,
       }),
       db.insert(auditLog).values({
         id: `audit_${crypto.randomUUID()}`,
         tenantId,
         actorId: userId,
-        action: `auth.oauth.${provider}.access_requested`,
+        action: approvalRequired
+          ? `auth.oauth.${provider}.access_requested`
+          : `auth.oauth.${provider}.registered`,
         entityType: "user",
         entityId: userId,
         metadataJson: JSON.stringify({
           requestId,
           provider,
-          approvalRequired: true,
+          approvalRequired,
         }),
         occurredAt: now,
       }),
@@ -679,6 +743,51 @@ async function upsertOAuthIdentity(
     throw error;
   }
   return viewer as User;
+}
+
+async function activateInvitedOAuthViewer(
+  viewer: User,
+  requestId: string,
+  provider: OAuthProvider,
+): Promise<User> {
+  if (viewer.status !== "invited" || isRegistrationApprovalRequired()) {
+    return viewer;
+  }
+  const now = new Date().toISOString();
+  await getDb().batch([
+    getDb()
+      .delete(authAccounts)
+      .where(
+        and(
+          eq(authAccounts.userId, viewer.id),
+          eq(authAccounts.provider, "local"),
+        ),
+      ),
+    getDb()
+      .update(users)
+      .set({ status: "active", lastSeenAt: now, updatedAt: now })
+      .where(eq(users.id, viewer.id)),
+    getDb().insert(auditLog).values({
+      id: `audit_${crypto.randomUUID()}`,
+      tenantId: viewer.tenantId,
+      actorId: viewer.id,
+      action: `auth.oauth.${provider}.access_activated`,
+      entityType: "user",
+      entityId: viewer.id,
+      metadataJson: JSON.stringify({
+        requestId,
+        provider,
+        policy: "automatic",
+      }),
+      occurredAt: now,
+    }),
+  ]);
+  return {
+    ...viewer,
+    status: "active",
+    lastSeenAt: now,
+    updatedAt: now,
+  };
 }
 
 async function fetchJson(

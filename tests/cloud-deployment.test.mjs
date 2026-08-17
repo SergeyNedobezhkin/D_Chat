@@ -40,6 +40,11 @@ test("cloud profile exposes only the TLS ingress and fails closed on secrets", a
   assert.match(cloud, /cap_add:\s*[\s\S]*NET_BIND_SERVICE/);
   assert.match(caddyfile, /reverse_proxy @enterprise_api api:3001/);
   assert.match(caddyfile, /reverse_proxy web:3000/);
+  assert.match(
+    caddyfile,
+    /@internal_scheduled path \/__dchat_internal_scheduled \/__scheduled/,
+  );
+  assert.match(caddyfile, /respond @internal_scheduled 404/);
   assert.match(caddyfile, /camera=\(self\), microphone=\(self\)/);
 });
 

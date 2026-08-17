@@ -80,6 +80,7 @@ DCHAT_TRUST_PROXY_HEADERS=enabled
 DCHAT_TRUST_SITES_IDENTITY=disabled
 DCHAT_DEMO_BOOTSTRAP=disabled
 DCHAT_REGISTRATION_TENANT_ID=tenant-dchat-primary
+DCHAT_REGISTRATION_APPROVAL=automatic
 DCHAT_BOOTSTRAP_TENANT_NAME=DChat
 DCHAT_BOOTSTRAP_OWNER_EMAIL=owner@chat.example.com
 DCHAT_BOOTSTRAP_OWNER_PASSWORD=<одноразовый стойкий пароль>
@@ -92,8 +93,13 @@ DCHAT_BOOTSTRAP_OWNER_PASSWORD=<одноразовый стойкий парол
 При первом запуске зарегистрируйте локальный аккаунт с bootstrap email и
 паролем из env. Он станет владельцем только если база ещё пуста. После входа
 удалите `DCHAT_BOOTSTRAP_OWNER_EMAIL` и `DCHAT_BOOTSTRAP_OWNER_PASSWORD` из
-переменных сервиса и перезапустите контейнеры. Все последующие локальные,
-Google- и GitHub-регистрации будут ожидать одобрения в админ-панели.
+переменных сервиса и перезапустите контейнеры. При значении
+`DCHAT_REGISTRATION_APPROVAL=automatic` последующие Google- и
+GitHub-регистрации с подтверждённым email получают доступ сразу. Локальная
+регистрация email+пароль не подтверждает владение почтой и всегда остаётся
+`invited` до активации владельцем или администратором. Для закрытого
+корпоративного пространства можно отправлять на ручную проверку также OAuth,
+задав `required`.
 
 ## 3. Google OAuth
 
@@ -138,9 +144,10 @@ DCHAT_GITHUB_CLIENT_SECRET=...
 GitHub-вход использует PKCE, принимает только подтверждённый email и не
 сохраняет provider access token.
 
-Первый вход нового клиента через Google, GitHub или локальную форму создаёт
-заявку со статусом «Ожидает одобрения». До активации в админ-панели
-пользователь не получает сессию и не видит чаты или клиентские встречи.
+Первый вход нового клиента через Google или GitHub при `automatic` создаёт
+активный аккаунт и сессию. При `required` OAuth сохраняет заявку в очереди.
+Локальная форма всегда создаёт pending-заявку до активации в админ-панели,
+кроме одноразового bootstrap владельца в пустой базе.
 
 ## 4. WebRTC и TURN
 
@@ -176,6 +183,12 @@ Enterprise API доступен через `/api/v1`, его realtime Socket.IO 
 через `/socket.io`. Signaling 1:1-звонков текущего web-контура использует
 авторизованные HTTP endpoints D1, а не публичный WebSocket. Caddy
 автоматически получает и обновляет TLS-сертификат.
+
+Web-контейнер также запускает minute scheduler для очистки истёкших звонков и
+повторной доставки очереди push-уведомлений. Он обращается только через loopback
+к HMAC-защищённому hook `/__dchat_internal_scheduled`; Caddy блокирует этот путь
+снаружи ответом `404`. Не удаляйте scheduler-wrapper и этот запрет при адаптации
+Dockerfile или ingress.
 
 Для обновления:
 

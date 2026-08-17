@@ -52,6 +52,7 @@ COPY --from=build /workspace/dist ./dist
 COPY --from=build /workspace/drizzle ./migrations
 COPY docker/web-entrypoint.sh /usr/local/bin/dchat-web
 COPY docker/write-worker-env.mjs /usr/local/lib/dchat/write-worker-env.mjs
+COPY docker/run-worker.mjs /usr/local/lib/dchat/run-worker.mjs
 COPY docker/libsql-proxy.mjs /usr/local/lib/dchat/libsql-proxy.mjs
 COPY docker/s3-proxy.mjs /usr/local/lib/dchat/s3-proxy.mjs
 COPY docker/d1-baseline.sql /usr/local/lib/dchat/d1-baseline.sql
@@ -68,6 +69,7 @@ RUN mkdir -p \
       /app/node_modules/.mf \
     && chmod 0555 /usr/local/bin/dchat-web \
     && chmod 0444 /usr/local/lib/dchat/write-worker-env.mjs \
+    && chmod 0444 /usr/local/lib/dchat/run-worker.mjs \
     && chmod 0444 /usr/local/lib/dchat/libsql-proxy.mjs \
     && chmod 0444 /usr/local/lib/dchat/s3-proxy.mjs \
     && chmod 0444 /usr/local/lib/dchat/d1-baseline.sql

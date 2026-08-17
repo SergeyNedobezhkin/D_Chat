@@ -18,6 +18,59 @@ test("active conversations refresh new messages without a page reload", async ()
   );
 });
 
+test("workspace opens on the conversation list without demo or first-chat fallback", async () => {
+  const shell = await source("app/DChatShell.tsx");
+
+  assert.match(
+    shell,
+    /const \[selectedId, setSelectedId\] = useState\(""\)/,
+  );
+  assert.match(
+    shell,
+    /useState<"list" \| "chat">\("list"\)/,
+  );
+  assert.match(shell, /useState<Conversation\[\]>\(\[\]\)/);
+  assert.doesNotMatch(shell, /conversationItems\[0\]/);
+  assert.doesNotMatch(shell, /apiConversations\[0\]/);
+  assert.doesNotMatch(shell, /\/api\/demo\/bootstrap/);
+  assert.doesNotMatch(shell, /setDataMode\("demo"\)/);
+  assert.doesNotMatch(shell, /const demoConversations/);
+  assert.match(shell, /setWorkspaceError/);
+  assert.match(shell, /setWorkspaceLoadAttempt\(\(attempt\) => attempt \+ 1\)/);
+  assert.match(shell, /DChat не выбирает его за вас/);
+});
+
+test("unread badges clear only after a successful receipt from a visible chat", async () => {
+  const shell = await source("app/DChatShell.tsx");
+  const chooseStart = shell.indexOf("const chooseConversation");
+  const chooseEnd = shell.indexOf("const showToast", chooseStart);
+  const receiptStart = shell.indexOf("const markVisibleConversationRead");
+  const loaderStart = shell.indexOf("const loadConversationMessagePage");
+  assert.ok(
+    chooseStart > 0 &&
+      chooseEnd > chooseStart &&
+      receiptStart > chooseEnd &&
+      loaderStart > receiptStart,
+  );
+
+  const choose = shell.slice(chooseStart, chooseEnd);
+  const receipt = shell.slice(receiptStart, loaderStart);
+  const loader = shell.slice(loaderStart, shell.indexOf("useEffect", loaderStart));
+  assert.doesNotMatch(choose, /unread:\s*0/);
+  assert.doesNotMatch(choose, /\/read`/);
+  assert.match(receipt, /selectedConversationIdRef\.current !== conversationId/);
+  assert.match(receipt, /if \(!response\.ok\)/);
+  assert.ok(receipt.indexOf("unread: 0") > receipt.indexOf("if (!response.ok)"));
+  assert.match(receipt, /failedReadReceiptsRef\.current\.set/);
+  assert.match(receipt, /failedReceipt\.retryAfter > Date\.now\(\)/);
+  assert.match(receipt, /retryAfter: Date\.now\(\) \+ 7_000/);
+  assert.doesNotMatch(receipt, /setToast\(/);
+  assert.match(
+    loader,
+    /!prepend && cursor === null[\s\S]*markVisibleConversationRead/,
+  );
+});
+
 test("an owner can create an empty chat and add participants later", async () => {
   const [shell, mutations, route] = await Promise.all([
     source("app/DChatShell.tsx"),
@@ -271,6 +324,70 @@ test("voice and video media are membership gated, bounded and non-cacheable", as
   assert.match(downloadRoute, /requireViewer\(request\)/);
   assert.match(env, /MEDIA: R2Bucket/);
   assert.match(caddy, /request_body\s*\{\s*max_size 101MB\s*\}/);
+});
+
+test("recorded media retries reuse upload identity and respect read-only chats", async () => {
+  const shell = await source("app/DChatShell.tsx");
+
+  const pendingTypeStart = shell.indexOf("type PendingMedia =");
+  const pendingType = shell.slice(pendingTypeStart, pendingTypeStart + 500);
+  assert.ok(pendingTypeStart > 0);
+  assert.match(pendingType, /clientNonce: string/);
+  assert.match(pendingType, /upload\?: \{/);
+  assert.match(pendingType, /url: string/);
+  assert.match(pendingType, /mimeType: string/);
+
+  const mimeStart = shell.indexOf("function preferredRecorderMime");
+  const mimeSelection = shell.slice(mimeStart, mimeStart + 1_300);
+  assert.ok(mimeStart > 0);
+  assert.ok(
+    mimeSelection.indexOf("video/mp4;codecs=avc1") <
+      mimeSelection.indexOf("video/webm;codecs=vp8"),
+    "MP4/H264 must be preferred when MediaRecorder supports it",
+  );
+  assert.match(mimeSelection, /baseMimeType === "audio\/mp4"\) return "m4a"/);
+  assert.match(mimeSelection, /baseMimeType === "video\/mp4"\) return "mp4"/);
+
+  const startRecordingAt = shell.indexOf("const startMediaRecording = async");
+  const startRecording = shell.slice(startRecordingAt, startRecordingAt + 1_100);
+  assert.ok(startRecordingAt > 0);
+  const postGuard = startRecording.indexOf("selected.canPost === false");
+  const capture = startRecording.indexOf("navigator.mediaDevices?.getUserMedia");
+  assert.ok(postGuard > 0);
+  assert.ok(capture > postGuard, "posting rights must be checked before capture");
+
+  const uploadAt = shell.indexOf("const uploadPendingMedia = async");
+  const upload = shell.slice(uploadAt, uploadAt + 7_500);
+  assert.ok(uploadAt > 0);
+  assert.match(upload, /let mediaUpload = media\.upload/);
+  assert.match(upload, /if \(!mediaUpload\)/);
+  assert.match(upload, /clientNonce: media\.clientNonce/);
+  assert.match(upload, /current\?\.clientNonce === media\.clientNonce/);
+  assert.doesNotMatch(upload, /method: "DELETE"/);
+
+  const discardAt = shell.indexOf("const discardPendingMedia = useCallback");
+  const discard = shell.slice(discardAt, discardAt + 900);
+  assert.ok(discardAt > 0);
+  assert.match(discard, /media\.upload\?\.id/);
+  assert.match(discard, /method: "DELETE"/);
+  assert.match(shell, /mediaUploading \|\| selected\.canPost === false/);
+  assert.ok(
+    (shell.match(/selected\.canPost === false \|\|\s*mediaUploading/g) ?? [])
+      .length >= 2,
+    "voice and video controls must both be disabled for read-only chats",
+  );
+});
+
+test("read receipts retry after a quiet bounded backoff", async () => {
+  const shell = await source("app/DChatShell.tsx");
+  const receiptAt = shell.indexOf("const markVisibleConversationRead");
+  const receipt = shell.slice(receiptAt, receiptAt + 2_300);
+
+  assert.ok(receiptAt > 0);
+  assert.match(shell, /messageId: string; retryAfter: number/);
+  assert.match(receipt, /failedReceipt\.retryAfter > Date\.now\(\)/);
+  assert.match(receipt, /retryAfter: Date\.now\(\) \+ 7_000/);
+  assert.doesNotMatch(receipt, /setToast\(/);
 });
 
 test("files and links are uploaded, listed and opened from conversation history", async () => {

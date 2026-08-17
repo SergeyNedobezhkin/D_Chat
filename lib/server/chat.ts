@@ -15,6 +15,7 @@ import {
   mediaObjects,
   members,
   messages,
+  notificationOutbox,
   receipts,
   users,
   type Member,
@@ -125,6 +126,7 @@ export async function loadWorkspace(viewer: User): Promise<{
       and(
         eq(members.tenantId, viewer.tenantId),
         eq(members.userId, viewer.id),
+        eq(conversations.status, "active"),
       ),
     )
     .orderBy(desc(conversations.lastMessageAt), desc(conversations.createdAt))
@@ -467,10 +469,42 @@ export async function sendMessage(
   }
 
   const crmSyncEnabled = await isFeatureEnabled(viewer.tenantId, "crm_sync");
+  const notificationRecipients = await getDb()
+    .select({ userId: members.userId })
+    .from(members)
+    .innerJoin(
+      users,
+      and(
+        eq(users.id, members.userId),
+        eq(users.tenantId, members.tenantId),
+      ),
+    )
+    .where(
+      and(
+        eq(members.tenantId, viewer.tenantId),
+        eq(members.conversationId, conversationId),
+        ne(members.userId, viewer.id),
+        eq(users.status, "active"),
+      ),
+    );
   const now = new Date().toISOString();
   const messageId = `msg_${crypto.randomUUID()}`;
   const outboxEventId = crmSyncEnabled ? `outbox_${messageId}` : null;
   const auditId = `audit_${crypto.randomUUID()}`;
+  const notificationRows = notificationRecipients.map(({ userId }) => ({
+    id: `notification_${crypto.randomUUID()}`,
+    tenantId: viewer.tenantId,
+    recipientUserId: userId,
+    conversationId,
+    actorUserId: viewer.id,
+    eventKind: "message" as const,
+    entityId: messageId,
+    status: "pending" as const,
+    attempts: 0,
+    availableAt: now,
+    createdAt: now,
+    updatedAt: now,
+  })) satisfies (typeof notificationOutbox.$inferInsert)[];
   const messageRow = {
     id: messageId,
     tenantId: viewer.tenantId,
@@ -556,6 +590,9 @@ export async function sendMessage(
         }),
         occurredAt: now,
       }),
+      ...(notificationRows.length
+        ? [db.insert(notificationOutbox).values(notificationRows)]
+        : []),
       ...(outboxEventId
         ? [
             db.insert(crmOutbox).values({

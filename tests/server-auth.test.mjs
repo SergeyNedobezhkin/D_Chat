@@ -68,6 +68,9 @@ test("Sites identity remains first priority before the app-owned session", async
   );
   assert.match(auth, /method: "sites"/);
   assert.match(auth, /method: "session"/);
+  assert.match(auth, /loadActiveViewerByEmail\(sitesIdentity\.email, true\)/);
+  assert.match(auth, /auth\.sites\.access_activated/);
+  assert.match(auth, /eq\(authAccounts\.provider, "local"\)/);
 });
 
 test("OAuth is stateful, PKCE-protected, origin-pinned and token-ephemeral", async () => {
@@ -108,7 +111,7 @@ test("logout revokes server state and clears the browser cookie", async () => {
   assert.match(logoutRoute, /clearSessionCookie/);
 });
 
-test("self-registration and first OAuth login require administrator approval", async () => {
+test("local signup fails closed while verified OAuth keeps the configured admission policy", async () => {
   const [registration, localAuth, registerRoute, oauth, callbackRoute, admin] =
     await Promise.all([
       source("lib/server/registration.ts"),
@@ -120,6 +123,9 @@ test("self-registration and first OAuth login require administrator approval", a
     ]);
 
   assert.match(registration, /DCHAT_REGISTRATION_TENANT_ID/);
+  assert.match(registration, /DCHAT_REGISTRATION_APPROVAL/);
+  assert.match(registration, /"automatic"/);
+  assert.match(registration, /policy === "required"/);
   assert.match(registration, /owner\.role IN \('owner','admin'\)/);
   assert.match(registration, /owner\.account_type = 'internal'/);
   assert.match(registration, /owner\.status = 'active'/);
@@ -132,8 +138,12 @@ test("self-registration and first OAuth login require administrator approval", a
   assert.match(localAuth, /\("member" as const\)/);
   assert.match(localAuth, /accountType:\s*"internal" as const/);
   assert.match(localAuth, /\("invited" as const\)/);
-  assert.match(localAuth, /lastLoginAt:\s*ownerBootstrap \? now : null/);
+  assert.match(localAuth, /const approvalRequired = !ownerBootstrap/);
+  assert.match(localAuth, /const activateImmediately = Boolean\(ownerBootstrap\)/);
+  assert.doesNotMatch(localAuth, /isRegistrationApprovalRequired/);
+  assert.doesNotMatch(localAuth, /auth\.local\.registered/);
   assert.match(localAuth, /auth\.local\.access_requested/);
+  assert.doesNotMatch(localAuth, /auth\.local\.access_activated/);
   assert.match(localAuth, /ACCOUNT_PENDING_APPROVAL/);
   assert.match(localAuth, /auth\.local\.owner_bootstrap/);
   assert.match(localAuth, /DCHAT_BOOTSTRAP_OWNER_RECOVERY !== "enabled"/);
@@ -154,10 +164,20 @@ test("self-registration and first OAuth login require administrator approval", a
   assert.match(registerRoute, /status:\s*result\.deduplicated \? 200 : 202/);
 
   assert.match(oauth, /resolveRegistrationTenant\(\)/);
-  assert.match(oauth, /status:\s*"invited"/);
+  assert.match(oauth, /const approvalRequired = isRegistrationApprovalRequired\(\)/);
+  assert.match(oauth, /\("active" as const\)/);
+  assert.match(oauth, /\("invited" as const\)/);
   assert.match(oauth, /role:\s*"member" as const/);
   assert.match(oauth, /accountType:\s*"internal" as const/);
   assert.match(oauth, /auth\.oauth\.\$\{provider\}\.access_requested/);
+  assert.match(oauth, /auth\.oauth\.\$\{provider\}\.registered/);
+  assert.match(oauth, /auth\.oauth\.\$\{provider\}\.access_activated/);
+  assert.match(oauth, /retireUnverifiedLocalCredential/);
+  assert.match(oauth, /eq\(authAccounts\.provider, "local"\)/);
+  assert.match(
+    oauth,
+    /db\.batch\(\[[\s\S]*?db\.insert\(authAccounts\)[\s\S]*?db[\s\S]*?\.delete\(authAccounts\)/,
+  );
   assert.match(oauth, /ACCOUNT_PENDING_APPROVAL/);
   assert.match(callbackRoute, /result\.viewer\.status !== "active"/);
   assert.match(
@@ -168,4 +188,18 @@ test("self-registration and first OAuth login require administrator approval", a
   assert.match(admin, /const USER_STATUSES = \["active", "disabled"\]/);
   assert.match(admin, /admin\.user\.update/);
   assert.match(admin, /authSessions/);
+});
+
+test("registration UI does not promise immediate access for unverified local signup", async () => {
+  const experience = await source("app/DChatExperience.tsx");
+
+  assert.match(
+    experience,
+    /Зарегистрируйтесь, чтобы присоединиться к рабочему пространству\./u,
+  );
+  assert.equal(
+    (experience.match(/Войти или зарегистрироваться/gu) ?? []).length,
+    2,
+  );
+  assert.doesNotMatch(experience, /сразу переходите к общению/u);
 });

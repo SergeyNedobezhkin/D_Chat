@@ -13,6 +13,25 @@ export type OwnerBootstrap = {
 };
 
 /**
+ * Verified OAuth identities may be admitted immediately in consumer-style
+ * deployments. A closed corporate workspace can opt back into review. Local
+ * password registration deliberately ignores this policy and remains pending
+ * until email ownership can be verified or an administrator activates it.
+ */
+export function isRegistrationApprovalRequired(): boolean {
+  const policy =
+    process.env.DCHAT_REGISTRATION_APPROVAL?.trim().toLowerCase() ||
+    "automatic";
+  if (policy === "automatic") return false;
+  if (policy === "required") return true;
+  throw new ApiError(
+    500,
+    "REGISTRATION_POLICY_INVALID",
+    "DCHAT_REGISTRATION_APPROVAL must be automatic or required.",
+  );
+}
+
+/**
  * A fresh self-hosted installation has no administrator who can approve the
  * first account. Operators may claim exactly one initial owner by supplying
  * both bootstrap credentials through the server environment. The path closes
@@ -49,7 +68,8 @@ export async function resolveOwnerBootstrap(
 
 /**
  * Self-registration is always routed into one administrator-owned workspace.
- * New accounts remain pending until an owner or administrator approves them.
+ * Admission policy is evaluated by the identity-specific registration path;
+ * resolving a tenant alone never grants access.
  */
 export async function resolveRegistrationTenant(): Promise<RegistrationTenant> {
   const configured = process.env.DCHAT_REGISTRATION_TENANT_ID?.trim() ?? "";

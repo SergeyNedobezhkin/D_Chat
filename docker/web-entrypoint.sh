@@ -116,4 +116,4 @@ set -- \
   --show-interactive-dev-session=false \
   --env-file /tmp/dchat-worker.env
 
-exec "$@"
+exec node /usr/local/lib/dchat/run-worker.mjs "$@"

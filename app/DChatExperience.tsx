@@ -16,6 +16,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { DChatShell } from "./DChatShell";
+import { detachPushSubscriptionForSignOut } from "./notification-client";
 
 type ViewerIdentity = {
   id?: string;
@@ -390,6 +391,7 @@ export function DChatExperience({
 
   async function signOut() {
     if (auth.status !== "authenticated") return;
+    await detachPushSubscriptionForSignOut();
     if (auth.method === "sites") {
       window.location.assign(platformSignOutPath);
       return;
@@ -478,6 +480,30 @@ export function DChatExperience({
             <i key={index} />
           ))}
         </div>
+        <div className="welcome-art-copy">
+          <span className="welcome-art-label">
+            <i aria-hidden="true" />
+            Единое пространство
+          </span>
+          <h2>Всегда в контексте.</h2>
+          <p>
+            Обсуждения, звонки и закреплённые темы собраны в одном спокойном
+            рабочем ритме.
+          </p>
+          <div className="welcome-art-features" aria-label="Возможности DChat">
+            <span>Личные и групповые чаты</span>
+            <span>Аудио и видео</span>
+            <span>Закреплённые темы</span>
+          </div>
+        </div>
+        <div className="welcome-art-preview" aria-hidden="true">
+          <span className="welcome-art-preview-avatar">Д</span>
+          <span>
+            <strong>Команда на связи</strong>
+            <small>12 активных обсуждений</small>
+          </span>
+          <i>12</i>
+        </div>
       </section>
 
       <section
@@ -557,12 +583,12 @@ export function DChatExperience({
                 Деловая коммуникация
               </span>
               <h1>
-                {authMode === "login" ? "Вход в DChat" : "Заявка на доступ"}
+                {authMode === "login" ? "Вход в DChat" : "Создать аккаунт"}
               </h1>
               <p>
                 {authMode === "login"
                   ? "Чаты, встречи и звонки — в одном рабочем пространстве."
-                  : "Создайте аккаунт. Доступ откроет администратор."}
+                  : "Зарегистрируйтесь, чтобы присоединиться к рабочему пространству."}
               </p>
             </div>
 
@@ -622,7 +648,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="google" />
                         <span>
                           <strong>Google</strong>
-                          <small>Войти или запросить доступ</small>
+                          <small>Войти или зарегистрироваться</small>
                         </span>
                       </a>
                     ) : (
@@ -647,7 +673,7 @@ export function DChatExperience({
                         <ProviderGlyph provider="github" />
                         <span>
                           <strong>GitHub</strong>
-                          <small>Войти или запросить доступ</small>
+                          <small>Войти или зарегистрироваться</small>
                         </span>
                       </a>
                     ) : (
@@ -764,7 +790,7 @@ export function DChatExperience({
                     ) : (
                       <>
                         {authMode === "register"
-                          ? "Отправить заявку"
+                          ? "Создать аккаунт"
                           : "Продолжить в DChat"}
                         <ArrowRight size={18} />
                       </>
@@ -790,7 +816,7 @@ export function DChatExperience({
 
               <p className="welcome-security-note">
                 <ShieldCheck size={14} />
-                Новые аккаунты активирует администратор DChat.
+                Безопасный вход и защищённая рабочая сессия.
               </p>
             </div>
           </div>

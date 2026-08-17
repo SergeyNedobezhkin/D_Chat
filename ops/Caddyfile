@@ -21,6 +21,11 @@
 		-Server
 	}
 
+	# The container scheduler uses an HMAC-authenticated loopback-only maintenance
+	# hook. Never proxy either it or Wrangler's test hook from the public edge.
+	@internal_scheduled path /__dchat_internal_scheduled /__scheduled
+	respond @internal_scheduled 404
+
 	@enterprise_api path /api/v1/* /socket.io/*
 	reverse_proxy @enterprise_api api:3001 {
 		header_up X-Forwarded-For {http.request.remote.host}

@@ -55,10 +55,30 @@ test("trusted Caddy origin is canonical and client proxy headers are overwritten
     );
   }
   assert.equal(caddy.match(/header_up -Forwarded/g)?.length, 2);
+  const scheduledBlockPosition = caddy.indexOf(
+    "respond @internal_scheduled 404",
+  );
+  assert.match(
+    caddy,
+    /@internal_scheduled path \/__dchat_internal_scheduled \/__scheduled/,
+  );
+  assert.ok(
+    scheduledBlockPosition > 0 &&
+      scheduledBlockPosition < caddy.indexOf("reverse_proxy web:3000"),
+  );
 });
 
 test("Docker starts only after baseline detection and pending D1 migrations", async () => {
-  const [dockerfile, timewebDockerfile, entrypoint, envWriter, baseline, compose, s3Proxy] = await Promise.all([
+  const [
+    dockerfile,
+    timewebDockerfile,
+    entrypoint,
+    envWriter,
+    baseline,
+    compose,
+    s3Proxy,
+    workerRunner,
+  ] = await Promise.all([
     source("Dockerfile.web"),
     source("Dockerfile"),
     source("docker/web-entrypoint.sh"),
@@ -66,6 +86,7 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
     source("docker/d1-baseline.sql"),
     source("docker-compose.yml"),
     source("docker/s3-proxy.mjs"),
+    source("docker/run-worker.mjs"),
   ]);
 
   assert.match(dockerfile, /COPY --from=build \/workspace\/drizzle \.\/migrations/);
@@ -78,6 +99,7 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(envWriter, /migrations_dir:\s*"\/app\/migrations"/);
   for (const variable of [
     "DCHAT_REGISTRATION_TENANT_ID",
+    "DCHAT_REGISTRATION_APPROVAL",
     "DCHAT_BOOTSTRAP_OWNER_EMAIL",
     "DCHAT_BOOTSTRAP_OWNER_PASSWORD",
     "DCHAT_BOOTSTRAP_OWNER_RECOVERY",
@@ -90,6 +112,9 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
     "DCHAT_S3_ACCESS_KEY_ID",
     "DCHAT_S3_SECRET_ACCESS_KEY",
     "DCHAT_REQUIRE_DURABLE_STORAGE",
+    "DCHAT_VAPID_SUBJECT",
+    "DCHAT_VAPID_PUBLIC_KEY",
+    "DCHAT_VAPID_PRIVATE_KEY",
     "DCHAT_TURN_URLS",
     "DCHAT_TURN_USERNAME",
     "DCHAT_TURN_CREDENTIAL",
@@ -100,13 +125,19 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
     compose,
     /DCHAT_BOOTSTRAP_OWNER_RECOVERY:\s*\$\{DCHAT_BOOTSTRAP_OWNER_RECOVERY:-disabled\}/,
   );
+  assert.match(
+    compose,
+    /DCHAT_REGISTRATION_APPROVAL:\s*\$\{DCHAT_REGISTRATION_APPROVAL:-automatic\}/,
+  );
   const baselinePosition = entrypoint.indexOf("d1 execute DB");
   const migrationsPosition = entrypoint.indexOf("d1 migrations apply DB");
   const serverPosition = entrypoint.indexOf('node "$WRANGLER" dev');
+  const runnerPosition = entrypoint.indexOf("run-worker.mjs");
   assert.ok(
     baselinePosition > 0 &&
       migrationsPosition > baselinePosition &&
-      serverPosition > migrationsPosition,
+      serverPosition > migrationsPosition &&
+      runnerPosition > serverPosition,
   );
   assert.match(entrypoint, /set -eu/);
   assert.match(entrypoint, /timeout --signal=TERM --kill-after=2s 15s/);
@@ -121,11 +152,31 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(entrypoint, /DCHAT_LIBSQL_URL/);
   assert.match(entrypoint, /DCHAT_S3_ENDPOINT/);
   assert.match(entrypoint, /s3-proxy\.mjs/);
+  assert.doesNotMatch(entrypoint, /--test-scheduled/);
+  assert.match(entrypoint, /exec node \/usr\/local\/lib\/dchat\/run-worker\.mjs/);
+  assert.match(workerRunner, /method: "POST"/);
+  assert.match(workerRunner, /createHmac\("sha256", secret\)/);
+  assert.match(workerRunner, /x-dchat-scheduler-token/);
+  const tokenValidationPosition = workerRunner.indexOf(
+    "const token = schedulerToken()",
+  );
+  const childSpawnPosition = workerRunner.indexOf("const child = spawn");
+  assert.ok(
+    tokenValidationPosition >= 0 && childSpawnPosition > tokenValidationPosition,
+  );
   assert.match(envWriter, /DCHAT_S3_TRANSPORT_ENDPOINT/);
   assert.match(s3Proxy, /outside the configured bucket/);
   for (const runtimeDockerfile of [dockerfile, timewebDockerfile]) {
     assert.match(runtimeDockerfile, /docker\/s3-proxy\.mjs/);
+    assert.match(runtimeDockerfile, /docker\/run-worker\.mjs/);
   }
+  assert.match(workerRunner, /SCHEDULE_INTERVAL_MS = 60_000/);
+  assert.match(workerRunner, /http:\/\/127\.0\.0\.1:/);
+  assert.match(workerRunner, /new URL\("\/__dchat_internal_scheduled"/);
+  assert.match(workerRunner, /process\.once\("SIGTERM"/);
+  assert.match(workerRunner, /process\.once\("SIGINT"/);
+  assert.match(workerRunner, /child\.kill\(signal\)/);
+  assert.match(workerRunner, /activeController\?\.abort/);
   assert.match(entrypoint, /remote durable schema/);
   assert.match(baseline, /CREATE TABLE IF NOT EXISTS d1_migrations/);
   for (const name of migrationNames) {
@@ -231,7 +282,7 @@ test("D1 baseline upgrades fresh, pre-product and schema-init databases idempote
   }
 });
 
-test("call expiry cleanup is scheduled, indexed and removed from every signal poll", async () => {
+test("call cleanup and push retry dispatch are scheduled every minute", async () => {
   const [calls, maintenance, worker, vite, schema, migration] =
     await Promise.all([
       source("lib/server/calls.ts"),
@@ -248,7 +299,11 @@ test("call expiry cleanup is scheduled, indexed and removed from every signal po
   assert.match(maintenance, /tenant_id = \? AND active_key = 'active'/);
   assert.match(worker, /async scheduled\(/);
   assert.match(worker, /cleanupExpiredCallState\(env\.DB/);
-  assert.match(vite, /crons:\s*\["\*\/5 \* \* \* \*"\]/);
+  assert.match(worker, /INTERNAL_SCHEDULE_PATH = "\/__dchat_internal_scheduled"/);
+  assert.match(worker, /x-dchat-scheduler-token/);
+  assert.match(worker, /name: "HMAC", hash: "SHA-256"/);
+  assert.match(worker, /timingSafeAsciiEqual/);
+  assert.match(vite, /crons:\s*\["\* \* \* \* \*"\]/);
   assert.match(
     vite,
     /TIMEWEB_WORKER_COMPATIBILITY_DATE = "2026-08-06"/,
@@ -268,11 +323,12 @@ test("call expiry cleanup is scheduled, indexed and removed from every signal po
 });
 
 test("Docker ships a restricted TURN relay and a non-printing release env generator", async () => {
-  const [compose, localEnv, cloudEnv, generator] = await Promise.all([
+  const [compose, localEnv, cloudEnv, generator, releaseFlow] = await Promise.all([
     source("docker-compose.yml"),
     source(".env.docker.example"),
     source(".env.cloud.example"),
     source("scripts/generate-release-env.mjs"),
+    source("scripts/verify-release-flow.mjs"),
   ]);
 
   assert.match(compose, /coturn\/coturn:4\.15\.0-r0/);
@@ -303,9 +359,14 @@ test("Docker ships a restricted TURN relay and a non-printing release env genera
   }
   assert.match(generator, /DCHAT_AUTH_SECRET: secret\(48\)/);
   assert.match(generator, /DCHAT_BOOTSTRAP_OWNER_PASSWORD: secret\(32\)/);
+  assert.match(generator, /DCHAT_REGISTRATION_APPROVAL: "automatic"/);
+  assert.match(generator, /DCHAT_VAPID_PUBLIC_KEY: vapidPublicKey/);
+  assert.match(generator, /DCHAT_VAPID_PRIVATE_KEY: vapidPrivateKey/);
   assert.match(generator, /JWT_ACCESS_SECRET: secret\(48\)/);
   assert.match(generator, /Secrets were not printed/);
   assert.doesNotMatch(generator, /console\.log\(values\)/);
+  assert.match(releaseFlow, /text: "Release smoke: message delivery"/);
+  assert.doesNotMatch(releaseFlow, /body: "Release smoke: message delivery"/);
 });
 
 function applyPending(database, migrations) {

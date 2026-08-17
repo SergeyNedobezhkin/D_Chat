@@ -20,6 +20,7 @@
     "lint": "eslint . --ignore-pattern '**/dist/**' --ignore-pattern '.next/**' --ignore-pattern '.vinext/**'",
     "env:release": "node scripts/generate-release-env.mjs",
     "verify:release": "node scripts/verify-release-flow.mjs",
+    "notifications:vapid:generate": "node scripts/generate-vapid-keys.mjs",
     "db:generate": "drizzle-kit generate",
     "contracts:build": "npm run build -w @d-chat/contracts",
     "contracts:typecheck": "npm run typecheck -w @d-chat/contracts",
@@ -29,7 +30,8 @@
     "api:prisma:generate": "npm run prisma:generate -w @d-chat/api",
     "api:prisma:validate": "npm run prisma:validate -w @d-chat/api",
     "api:prisma:migrate": "npm run prisma:migrate:dev -w @d-chat/api",
-    "build:all": "npm run contracts:build && npm run api:prisma:generate && npm run api:build && npm run build"
+    "build:all": "npm run contracts:build && npm run api:prisma:generate && npm run api:build && npm run build",
+    "verify:ci": "npm run contracts:build && npm run api:prisma:generate && npm run api:build && npm run lint && npm run typecheck:web && npm run contracts:typecheck && npm run api:typecheck && npm run build && npm run test:unit"
   },
   "dependencies": {
     "@libsql/client": "^0.15.15",

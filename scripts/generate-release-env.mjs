@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, webcrypto } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -30,6 +30,27 @@ const origin = isLocal ? "http://localhost:3000" : `https://${domain}`;
 const turnHost = isLocal ? "localhost" : domain;
 const turnUsername = `dchat-${randomBytes(8).toString("hex")}`;
 const turnCredential = secret(32);
+const vapidKeyPair = await webcrypto.subtle.generateKey(
+  { name: "ECDSA", namedCurve: "P-256" },
+  true,
+  ["sign", "verify"],
+);
+const [vapidPublicJwk, vapidPrivateJwk] = await Promise.all([
+  webcrypto.subtle.exportKey("jwk", vapidKeyPair.publicKey),
+  webcrypto.subtle.exportKey("jwk", vapidKeyPair.privateKey),
+]);
+if (!vapidPublicJwk.x || !vapidPublicJwk.y || !vapidPrivateJwk.d) {
+  throw new Error("Web Crypto did not return a complete VAPID key pair.");
+}
+const vapidPublicKey = Buffer.concat([
+  Buffer.from([0x04]),
+  Buffer.from(vapidPublicJwk.x, "base64url"),
+  Buffer.from(vapidPublicJwk.y, "base64url"),
+]).toString("base64url");
+const vapidPrivateKey = Buffer.from(
+  vapidPrivateJwk.d,
+  "base64url",
+).toString("base64url");
 const values = {
   COMPOSE_PROJECT_NAME: "d-chat",
   DCHAT_DOMAIN: domain,
@@ -55,6 +76,7 @@ const values = {
   DCHAT_DEMO_BOOTSTRAP: "disabled",
   DCHAT_DEMO_OWNER_EMAIL: "",
   DCHAT_REGISTRATION_TENANT_ID: "tenant-dchat-primary",
+  DCHAT_REGISTRATION_APPROVAL: "automatic",
   DCHAT_BOOTSTRAP_TENANT_NAME: "DChat",
   DCHAT_BOOTSTRAP_OWNER_EMAIL: "owner@dchat.local",
   DCHAT_BOOTSTRAP_OWNER_PASSWORD: secret(32),
@@ -62,6 +84,11 @@ const values = {
   DCHAT_GITHUB_CLIENT_SECRET: "",
   DCHAT_GOOGLE_CLIENT_ID: "",
   DCHAT_GOOGLE_CLIENT_SECRET: "",
+  DCHAT_VAPID_SUBJECT: isLocal
+    ? "mailto:ops@dchat.local"
+    : `mailto:admin@${domain}`,
+  DCHAT_VAPID_PUBLIC_KEY: vapidPublicKey,
+  DCHAT_VAPID_PRIVATE_KEY: vapidPrivateKey,
   DCHAT_TURN_URLS: `turn:${turnHost}:3478?transport=udp,turn:${turnHost}:3478?transport=tcp`,
   DCHAT_TURN_USERNAME: turnUsername,
   DCHAT_TURN_CREDENTIAL: turnCredential,

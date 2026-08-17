@@ -17,7 +17,9 @@ class Client {
     const headers = new Headers(init.headers);
     headers.set("accept", "application/json");
     headers.set("origin", origin);
-    if (init.body !== undefined) headers.set("content-type", "application/json");
+    if (typeof init.body === "string") {
+      headers.set("content-type", "application/json");
+    }
     if (this.cookie) headers.set("cookie", this.cookie);
     const response = await fetch(new URL(path, origin), {
       ...init,
@@ -54,7 +56,7 @@ const adminAuth = (
     body: JSON.stringify({ email: adminEmail, password: adminPassword }),
   })
 ).payload;
-const requested = await member.request("/api/auth/register", {
+const registered = await member.request("/api/auth/register", {
   method: "POST",
   body: JSON.stringify({
     email: memberEmail,
@@ -64,22 +66,24 @@ const requested = await member.request("/api/auth/register", {
   }),
 });
 if (
-  requested.status !== 202 ||
-  requested.payload.viewer?.status !== "invited" ||
-  requested.payload.approval?.status !== "pending"
+  registered.status !== 202 ||
+  registered.payload.viewer?.status !== "invited" ||
+  registered.payload.approval?.status !== "pending"
 ) {
-  throw new Error("Registration did not enter the pending approval state.");
+  throw new Error("Unverified local registration did not remain pending.");
 }
-
 const approved = (
   await admin.request(
-    `/api/admin/users/${encodeURIComponent(requested.payload.viewer.id)}`,
+    `/api/admin/users/${encodeURIComponent(registered.payload.viewer.id)}`,
     {
       method: "PATCH",
       body: JSON.stringify({ status: "active" }),
     },
   )
 ).payload;
+if (approved.user?.status !== "active") {
+  throw new Error("Administrator did not activate the pending local account.");
+}
 const memberAuth = (
   await member.request("/api/auth/login", {
     method: "POST",
@@ -98,6 +102,57 @@ const conversation = (
       clientNonce: randomUUID(),
     }),
   })
+).payload;
+const textMessage = (
+  await admin.request(
+    `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "text",
+        text: "Release smoke: message delivery",
+        clientNonce: randomUUID(),
+      }),
+    },
+  )
+).payload;
+const mediaForm = new FormData();
+mediaForm.append(
+  "file",
+  new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], {
+    type: "video/webm",
+  }),
+  "release-video.webm",
+);
+mediaForm.append("purpose", "video-message");
+mediaForm.append("durationMs", "1000");
+const uploaded = (
+  await admin.request(
+    `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/media`,
+    { method: "POST", body: mediaForm },
+  )
+).payload;
+const videoMessage = (
+  await admin.request(
+    `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "video",
+        mediaId: uploaded.upload.id,
+        clientNonce: randomUUID(),
+      }),
+    },
+  )
+).payload;
+const readReceipt = (
+  await member.request(
+    `/api/conversations/${encodeURIComponent(conversation.conversation.id)}/read`,
+    {
+      method: "POST",
+      body: JSON.stringify({ messageId: videoMessage.message.id }),
+    },
+  )
 ).payload;
 const started = (
   await admin.request(
@@ -155,18 +210,30 @@ const iceServers = started.iceConfig?.iceServers ?? [];
 const urls = iceServers.flatMap((server) =>
   Array.isArray(server.urls) ? server.urls : [server.urls],
 );
+const relayConfigured = urls.some((url) => /^turns?:/u.test(url ?? ""));
+const requireRelay =
+  new URL(origin).protocol === "https:" &&
+  process.env.DCHAT_VERIFY_REQUIRE_TURN !== "disabled";
+if (requireRelay && !relayConfigured) {
+  throw new Error(
+    "Production call verification requires at least one TURN relay endpoint.",
+  );
+}
 
 process.stdout.write(
   `${JSON.stringify({
-    registration: requested.payload.approval.status,
+    registration: registered.payload.viewer.status,
     approval: approved.user.status,
     conversation: conversation.conversation.roomType,
+    textMessage: textMessage.message.kind,
+    videoMessage: videoMessage.message.kind,
+    readCount: readReceipt.readCount,
     joined: joined.call.status,
     offer: offer.event.type,
     answer: answer.event.type,
     eventCount: events.events.length,
     ended: ended.call.status,
     iceServerCount: iceServers.length,
-    relayConfigured: urls.some((url) => /^turns?:/u.test(url ?? "")),
+    relayConfigured,
   })}\n`,
 );

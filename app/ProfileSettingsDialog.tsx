@@ -12,8 +12,10 @@ import {
   KeyRound,
   LoaderCircle,
   LogOut,
+  MessageCircleMore,
   Mic2,
   Palette,
+  Phone,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -29,6 +31,14 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  getNotificationCapability,
+  installPushSubscriptionResync,
+  requestNotificationPermissionFromUserGesture,
+  subscribeToPushNotifications,
+  unsubscribeFromPushNotifications,
+  type NotificationCapability,
+} from "./notification-client";
 
 export type ProfileModel = {
   id: string;
@@ -59,7 +69,26 @@ export type ProfileModel = {
   updatedAt: string;
 };
 
-type SettingsTab = "profile" | "appearance" | "calls" | "access";
+type SettingsTab =
+  | "profile"
+  | "appearance"
+  | "notifications"
+  | "calls"
+  | "access";
+
+type NotificationPreferences = {
+  pushEnabled: boolean;
+  messageNotifications: boolean;
+  callNotifications: boolean;
+  showPreviews: boolean;
+  soundEnabled: boolean;
+  updatedAt: string | null;
+};
+
+type WebPushConfiguration = {
+  configured: boolean;
+  publicKey: string | null;
+};
 type ProviderAvailability = {
   local: boolean;
   github: boolean;
@@ -100,6 +129,7 @@ const tabs: Array<{
 }> = [
   { id: "profile", label: "Профиль", icon: UserRound },
   { id: "appearance", label: "Интерфейс", icon: Palette },
+  { id: "notifications", label: "Уведомления", icon: Bell },
   { id: "calls", label: "Звонки", icon: Headphones },
   { id: "access", label: "Доступ", icon: KeyRound },
 ];
@@ -129,6 +159,23 @@ export function ProfileSettingsDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationCapability, setNotificationCapability] =
+    useState<NotificationCapability>("unsupported");
+  const [notificationPreferences, setNotificationPreferences] =
+    useState<NotificationPreferences>({
+      pushEnabled: true,
+      messageNotifications: true,
+      callNotifications: true,
+      showPreviews: false,
+      soundEnabled: true,
+      updatedAt: null,
+    });
+  const [webPush, setWebPush] = useState<WebPushConfiguration>({
+    configured: false,
+    publicKey: null,
+  });
+  const [browserSubscribed, setBrowserSubscribed] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
@@ -142,13 +189,28 @@ export function ProfileSettingsDialog({
       setError("");
       setLoading(true);
       try {
-        const [profileResponse, providerResponse] = await Promise.all([
+        const [
+          profileResponse,
+          providerResponse,
+          notificationResponse,
+          subscriptionResponse,
+        ] = await Promise.all([
           fetch("/api/profile", {
             credentials: "same-origin",
             cache: "no-store",
             signal: controller.signal,
           }),
           fetch("/api/auth/providers", {
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          }),
+          fetch("/api/notifications/preferences", {
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          }),
+          fetch("/api/notifications/subscriptions", {
             credentials: "same-origin",
             cache: "no-store",
             signal: controller.signal,
@@ -169,6 +231,34 @@ export function ProfileSettingsDialog({
           };
           if (payload.providers) setProviders(payload.providers);
         }
+        if (notificationResponse.ok) {
+          const payload = (await notificationResponse.json()) as {
+            preferences?: NotificationPreferences;
+          };
+          if (payload.preferences) {
+            setNotificationPreferences(payload.preferences);
+          }
+        }
+        if (subscriptionResponse.ok) {
+          const payload = (await subscriptionResponse.json()) as {
+            webPush?: WebPushConfiguration;
+          };
+          if (payload.webPush) setWebPush(payload.webPush);
+        }
+
+        const capability = getNotificationCapability();
+        setNotificationCapability(capability);
+        if (
+          capability !== "unsupported" &&
+          capability !== "insecure" &&
+          "serviceWorker" in navigator
+        ) {
+          void navigator.serviceWorker
+            .getRegistration("/")
+            .then((registration) => registration?.pushManager.getSubscription())
+            .then((subscription) => setBrowserSubscribed(Boolean(subscription)))
+            .catch(() => setBrowserSubscribed(false));
+        }
       } catch (loadError) {
         if (
           !(loadError instanceof DOMException && loadError.name === "AbortError")
@@ -182,6 +272,25 @@ export function ProfileSettingsDialog({
     void load();
     return () => controller.abort();
   }, [onSaved, open]);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !webPush.publicKey ||
+      !browserSubscribed ||
+      !notificationPreferences.pushEnabled
+    ) {
+      return;
+    }
+    return installPushSubscriptionResync(webPush.publicKey, () => {
+      setError("Не удалось обновить подписку этого устройства.");
+    });
+  }, [
+    browserSubscribed,
+    notificationPreferences.pushEnabled,
+    open,
+    webPush.publicKey,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -275,6 +384,110 @@ export function ProfileSettingsDialog({
     }
   }
 
+  async function patchNotificationPreferences(
+    patch: Partial<
+      Pick<
+        NotificationPreferences,
+        | "pushEnabled"
+        | "messageNotifications"
+        | "callNotifications"
+        | "showPreviews"
+        | "soundEnabled"
+      >
+    >,
+  ): Promise<void> {
+    const response = await fetch("/api/notifications/preferences", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(patch),
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      preferences?: NotificationPreferences;
+      error?: { message?: string };
+    };
+    if (!response.ok || !payload.preferences) {
+      throw new Error(
+        payload.error?.message || "Не удалось сохранить настройки уведомлений.",
+      );
+    }
+    setNotificationPreferences(payload.preferences);
+    setSaved(true);
+  }
+
+  async function enableBrowserNotifications(): Promise<void> {
+    if (notificationBusy || !webPush.publicKey) return;
+    setNotificationBusy(true);
+    setSaved(false);
+    setError("");
+    try {
+      let permission = Notification.permission;
+      if (permission === "default") {
+        permission = await requestNotificationPermissionFromUserGesture();
+      }
+      setNotificationCapability(getNotificationCapability());
+      if (permission !== "granted") {
+        throw new Error(
+          permission === "denied"
+            ? "Уведомления заблокированы в настройках браузера."
+            : "Разрешение на уведомления не выдано.",
+        );
+      }
+      await subscribeToPushNotifications(webPush.publicKey);
+      await patchNotificationPreferences({ pushEnabled: true });
+      setBrowserSubscribed(true);
+    } catch (notificationError) {
+      setError(
+        notificationError instanceof Error
+          ? notificationError.message
+          : "Не удалось включить уведомления.",
+      );
+    } finally {
+      setNotificationBusy(false);
+    }
+  }
+
+  async function disableBrowserNotifications(): Promise<void> {
+    if (notificationBusy) return;
+    setNotificationBusy(true);
+    setSaved(false);
+    setError("");
+    try {
+      await unsubscribeFromPushNotifications();
+      setBrowserSubscribed(false);
+      setSaved(true);
+    } catch (notificationError) {
+      setError(
+        notificationError instanceof Error
+          ? notificationError.message
+          : "Не удалось отключить уведомления.",
+      );
+    } finally {
+      setNotificationBusy(false);
+    }
+  }
+
+  function updateNotificationPreference(
+    patch: Parameters<typeof patchNotificationPreferences>[0],
+  ): void {
+    if (notificationBusy) return;
+    setNotificationBusy(true);
+    setSaved(false);
+    setError("");
+    void patchNotificationPreferences(patch)
+      .catch((notificationError) => {
+        setError(
+          notificationError instanceof Error
+            ? notificationError.message
+            : "Не удалось сохранить настройки уведомлений.",
+        );
+      })
+      .finally(() => setNotificationBusy(false));
+  }
+
   async function uploadAvatar(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -341,6 +554,34 @@ export function ProfileSettingsDialog({
       setAvatarBusy(false);
     }
   }
+
+  const notificationUnavailable =
+    !webPush.configured ||
+    !webPush.publicKey ||
+    notificationCapability === "unsupported" ||
+    notificationCapability === "insecure";
+  const notificationStatus = !webPush.configured
+    ? "Сервис уведомлений ещё не настроен на сервере"
+    : notificationCapability === "unsupported"
+      ? "Этот браузер не поддерживает Web Push"
+      : notificationCapability === "insecure"
+        ? "Уведомления доступны только через защищённое соединение"
+        : notificationCapability === "denied"
+          ? "Уведомления заблокированы в настройках браузера"
+          : browserSubscribed && notificationPreferences.pushEnabled
+            ? "Уведомления активны на этом устройстве"
+            : browserSubscribed
+              ? "Push приостановлен для вашего аккаунта"
+              : "Включите уведомления для этого устройства";
+  const settingsStatus = error
+    ? error
+    : notificationBusy
+      ? "Сохраняем настройки уведомлений…"
+      : saved
+        ? "Настройки сохранены"
+        : tab === "notifications"
+          ? "Изменения применяются сразу"
+          : "Настройки профиля защищены";
 
   return (
     <div className="settings-layer">
@@ -735,6 +976,129 @@ export function ProfileSettingsDialog({
                 </>
               )}
 
+              {tab === "notifications" && (
+                <>
+                  <section className="notification-settings-hero">
+                    <span className="notification-settings-icon">
+                      <Bell size={24} />
+                    </span>
+                    <div>
+                      <strong>{notificationStatus}</strong>
+                      <small>
+                        Разрешение запрашивается только после вашего нажатия и
+                        действует отдельно на каждом устройстве.
+                      </small>
+                    </div>
+                    {browserSubscribed ? (
+                      <button
+                        type="button"
+                        className="notification-device-action is-secondary"
+                        disabled={notificationBusy}
+                        onClick={() => void disableBrowserNotifications()}
+                      >
+                        {notificationBusy ? "Удаляем…" : "Убрать устройство"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="notification-device-action"
+                        disabled={
+                          notificationBusy ||
+                          notificationUnavailable ||
+                          notificationCapability === "denied"
+                        }
+                        onClick={() => void enableBrowserNotifications()}
+                      >
+                        {notificationBusy ? "Подключаем…" : "Включить"}
+                      </button>
+                    )}
+                  </section>
+
+                  <section className="settings-section">
+                    <div className="settings-section-title">
+                      <span>
+                        <strong>Что присылать</strong>
+                        <small>
+                          Настройки синхронизируются между вашими устройствами
+                        </small>
+                      </span>
+                    </div>
+                    <SettingsSwitch
+                      icon={Bell}
+                      title="Push-уведомления"
+                      description="Главный выключатель уведомлений для вашего аккаунта"
+                      checked={notificationPreferences.pushEnabled}
+                      disabled={notificationBusy}
+                      onChange={(value) =>
+                        updateNotificationPreference({ pushEnabled: value })
+                      }
+                    />
+                    <SettingsSwitch
+                      icon={MessageCircleMore}
+                      title="Новые сообщения"
+                      description="Сообщать о новых репликах в активных чатах"
+                      checked={notificationPreferences.messageNotifications}
+                      disabled={notificationBusy}
+                      onChange={(value) =>
+                        updateNotificationPreference({
+                          messageNotifications: value,
+                        })
+                      }
+                    />
+                    <SettingsSwitch
+                      icon={Phone}
+                      title="Входящие звонки"
+                      description="Показывать звонок, когда DChat находится в фоне"
+                      checked={notificationPreferences.callNotifications}
+                      disabled={notificationBusy}
+                      onChange={(value) =>
+                        updateNotificationPreference({
+                          callNotifications: value,
+                        })
+                      }
+                    />
+                  </section>
+
+                  <section className="settings-section">
+                    <div className="settings-section-title">
+                      <span>
+                        <strong>Конфиденциальность</strong>
+                        <small>
+                          По умолчанию текст переписки скрыт на экране блокировки
+                        </small>
+                      </span>
+                    </div>
+                    <SettingsSwitch
+                      icon={ShieldCheck}
+                      title="Показывать текст сообщения"
+                      description="Добавлять отправителя и короткое превью в push"
+                      checked={notificationPreferences.showPreviews}
+                      disabled={notificationBusy}
+                      onChange={(value) =>
+                        updateNotificationPreference({ showPreviews: value })
+                      }
+                    />
+                    <SettingsSwitch
+                      icon={Bell}
+                      title="Звук уведомления"
+                      description="Разрешить системный звук для push-уведомлений"
+                      checked={notificationPreferences.soundEnabled}
+                      disabled={notificationBusy}
+                      onChange={(value) =>
+                        updateNotificationPreference({ soundEnabled: value })
+                      }
+                    />
+                  </section>
+
+                  {notificationCapability === "denied" && (
+                    <p className="settings-note is-warning">
+                      Разрешите уведомления для DChat в настройках браузера, затем
+                      снова откройте этот раздел.
+                    </p>
+                  )}
+                </>
+              )}
+
               {tab === "calls" && (
                 <>
                   <div className="call-settings-hero">
@@ -881,34 +1245,37 @@ export function ProfileSettingsDialog({
           <footer className="settings-footer">
             <span
               className={error ? "is-error" : saved ? "is-saved" : ""}
-              aria-label={
-                error
-                  ? error
-                  : saved
-                    ? "Настройки сохранены"
-                    : "Настройки профиля защищены"
-              }
-              title={
-                error
-                  ? error
-                  : saved
-                    ? "Настройки сохранены"
-                    : "Настройки профиля защищены"
-              }
+              aria-live={error ? "assertive" : "polite"}
+              role={error ? "alert" : "status"}
+              title={settingsStatus}
             >
-              {error ? error : saved ? <Check size={17} /> : <ShieldCheck size={17} />}
+              {!error &&
+                (saved ? <Check size={17} /> : <ShieldCheck size={17} />)}
+              {settingsStatus}
             </span>
-            <button type="button" onClick={onClose}>
-              Отмена
-            </button>
-            <button
-              type="submit"
-              className="settings-save"
-              disabled={saving || loading || !draft}
-            >
-              {saving ? <LoaderCircle size={16} /> : <Check size={16} />}
-              {saving ? "Сохраняем…" : "Сохранить"}
-            </button>
+            {tab === "notifications" ? (
+              <button
+                type="button"
+                className="settings-save"
+                onClick={onClose}
+              >
+                Готово
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={onClose}>
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  className="settings-save"
+                  disabled={saving || loading || !draft}
+                >
+                  {saving ? <LoaderCircle size={16} /> : <Check size={16} />}
+                  {saving ? "Сохраняем…" : "Сохранить"}
+                </button>
+              </>
+            )}
           </footer>
         </form>
       </section>
@@ -921,12 +1288,14 @@ function SettingsSwitch({
   title,
   description,
   checked,
+  disabled = false,
   onChange,
 }: {
   icon: typeof Bell;
   title: string;
   description: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (value: boolean) => void;
 }) {
   return (
@@ -941,6 +1310,7 @@ function SettingsSwitch({
       <input
         type="checkbox"
         checked={checked}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
       <i />

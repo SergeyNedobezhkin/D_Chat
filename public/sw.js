@@ -310,15 +310,27 @@ function safeNotificationUrl(value) {
 self.addEventListener("push", (event) => {
   const payload = readPushPayload(event);
   const showPreview = payload.preview === true;
+  const isIncomingCall = payload.type === "call";
   const title = showPreview
     ? safeText(payload.title, "D_Chat", 80)
     : "D_Chat";
   const body = showPreview
-    ? safeText(payload.body, "Новое сообщение", 180)
-    : "Новое сообщение. Откройте D_Chat, чтобы прочитать его.";
+    ? safeText(
+        payload.body,
+        isIncomingCall ? "Входящий звонок" : "Новое сообщение",
+        180,
+      )
+    : isIncomingCall
+      ? "Входящий звонок. Откройте D_Chat, чтобы ответить."
+      : "Новое сообщение. Откройте D_Chat, чтобы прочитать его.";
 
   event.waitUntil(
-    self.registration.showNotification(title, {
+    (async () => {
+      const foregroundClient = await broadcastSafePushEvent(payload);
+      if (foregroundClient) {
+        return;
+      }
+      await self.registration.showNotification(title, {
       actions: [{ action: "open", title: "Открыть" }],
       badge: "/icons/icon-192.png",
       body,
@@ -335,9 +347,57 @@ self.addEventListener("push", (event) => {
         payload.timestamp > 0
           ? payload.timestamp
           : Date.now(),
-    }),
+      });
+    })(),
   );
 });
+
+async function broadcastSafePushEvent(payload) {
+  const windows = await self.clients.matchAll({
+    includeUncontrolled: true,
+    type: "window",
+  });
+  const notificationType = ["message", "call", "system"].includes(
+    payload.type,
+  )
+    ? payload.type
+    : "system";
+  const message = {
+    type: "PUSH_RECEIVED",
+    notification: {
+      type: notificationType,
+      url: safeNotificationUrl(payload.url),
+      tag: safeTag(payload.tag),
+      timestamp:
+        typeof payload.timestamp === "number" &&
+        Number.isFinite(payload.timestamp) &&
+        payload.timestamp > 0
+          ? payload.timestamp
+          : Date.now(),
+    },
+  };
+  let foregroundClient = false;
+
+  for (const windowClient of windows) {
+    let clientUrl;
+    try {
+      clientUrl = new URL(windowClient.url);
+    } catch {
+      continue;
+    }
+    if (clientUrl.origin !== self.location.origin) {
+      continue;
+    }
+    if (
+      windowClient.focused === true ||
+      windowClient.visibilityState === "visible"
+    ) {
+      foregroundClient = true;
+    }
+    windowClient.postMessage(message);
+  }
+  return foregroundClient;
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

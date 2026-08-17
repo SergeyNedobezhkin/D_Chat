@@ -87,6 +87,38 @@ test("all call mutations are same-origin and call reads require a viewer", async
   }
 });
 
+test("call event polling exposes the current lease and terminates expired calls", async () => {
+  const [calls, eventsRoute] = await Promise.all([
+    source("lib/server/calls.ts"),
+    source("app/api/calls/[callId]/events/route.ts"),
+  ]);
+  const start = calls.indexOf("export async function listCallEvents");
+  const end = calls.indexOf("export async function relayCallSignal", start);
+  assert.ok(start > 0);
+  assert.ok(end > start);
+  const polling = calls.slice(start, end);
+
+  const authorization = polling.indexOf(
+    "await requireCallAccess(viewer, callId, true)",
+  );
+  const maintenance = polling.indexOf("await maybeCleanupExpiredCallState");
+  const leaseReload = polling.indexOf(
+    "let access = await requireCallAccess(viewer, callId, true)",
+  );
+  assert.ok(authorization >= 0);
+  assert.ok(maintenance > authorization);
+  assert.ok(leaseReload > maintenance);
+  assert.match(polling, /callLeaseIsPastDue\(access\.call\)/);
+  assert.match(polling, /cleanupExpiredCallState\(getD1Binding\(\),/);
+  assert.match(polling, /410,\s*"CALL_EXPIRED"/);
+  assert.match(polling, /\{ call \}/);
+  assert.match(polling, /call: toPublicCall\(access\.call\)/);
+  assert.match(
+    eventsRoute,
+    /apiJson\(\{ requestId, callId, \.\.\.page \}\)/,
+  );
+});
+
 test("orphan media cleanup is uploader-only, race-safe and audited", async () => {
   const [media, route] = await Promise.all([
     source("lib/server/media.ts"),
@@ -132,4 +164,48 @@ test("call UI requests media before creating a call and supports two-person meet
   assert.match(shell, /echoCancellation: true/);
   assert.match(shell, /noiseSuppression: true/);
   assert.match(shell, /acceptIncomingCall/);
+});
+
+test("call client observes terminal leases, advances poison events and closes reload leaks", async () => {
+  const shell = await source("app/DChatShell.tsx");
+
+  const pageHideStart = shell.indexOf("const endActiveCallOnPageHide");
+  const pageHide = shell.slice(pageHideStart, pageHideStart + 1_100);
+  assert.ok(pageHideStart > 0);
+  assert.match(pageHide, /\/api\/calls\/\$\{encodeURIComponent\(activeCall\.id\)\}\/end/);
+  assert.match(pageHide, /keepalive: true/);
+  assert.match(pageHide, /addEventListener\("pagehide"/);
+  assert.match(pageHide, /removeEventListener\("pagehide"/);
+
+  const activeStart = shell.indexOf("const refreshIncoming = async");
+  const activePolling = shell.slice(activeStart, activeStart + 3_600);
+  assert.ok(activeStart > 0);
+  assert.match(activePolling, /const staleCalls = activeCalls\.filter/);
+  assert.match(activePolling, /reconciledCallIdsRef/);
+  assert.match(activePolling, /reportedStaleCallIdsRef/);
+  assert.match(
+    activePolling,
+    /encodeURIComponent\(bundle\.call\.id\)\}\/end/,
+  );
+  assert.match(activePolling, /endResponse\.status !== 410/);
+
+  const eventsStart = shell.indexOf("const processEvents = async");
+  const eventsPolling = shell.slice(eventsStart, eventsStart + 8_500);
+  assert.ok(eventsStart > 0);
+  assert.match(eventsPolling, /call\?: ApiCall/);
+  assert.match(eventsPolling, /details\?: \{ call\?: ApiCall \}/);
+  assert.match(eventsPolling, /Date\.parse\(currentCall\.expiresAt\)/);
+  assert.match(eventsPolling, /currentCall\.status === "expired"/);
+  const cursorAdvance = eventsPolling.indexOf(
+    "callCursorRef.current = payload.cursor",
+  );
+  const eventLoop = eventsPolling.indexOf("for (const event of payload.events)");
+  assert.ok(cursorAdvance > 0);
+  assert.ok(eventLoop > cursorAdvance, "cursor must advance before event parsing");
+  assert.match(
+    eventsPolling,
+    /for \(const event of payload\.events\) \{[\s\S]*?try \{[\s\S]*?catch \{\s*eventFailure = true;/,
+  );
+  assert.match(eventsPolling, /setCallStatus\("error"\)/);
+  assert.match(eventsPolling, /повреждённое событие звонка/);
 });

@@ -19,7 +19,7 @@ const localBindingConfig = {
   compatibility_date: TIMEWEB_WORKER_COMPATIBILITY_DATE,
   compatibility_flags: ["nodejs_compat"],
   triggers: {
-    crons: ["*/5 * * * *"],
+    crons: ["* * * * *"],
   },
   d1_databases: d1
     ? [

@@ -11,6 +11,8 @@ web-срез, edge API для демонстрации и каркас enterpris
 - CRM-контекст сделки рядом с перепиской.
 - Поиск, фильтры, реакции, статусы доставки и интерактивный composer.
 - Installable PWA, offline fallback и Web Push handlers.
+- Backend-настройка Web Push, VAPID и privacy defaults описана в
+  [`docs/notifications.md`](docs/notifications.md).
 - Безопасный service worker: HTML переписки, API и auth-маршруты не кэшируются.
 - D1/Drizzle: пользователи, чаты, участники, сообщения, receipts, audit и CRM
   outbox.

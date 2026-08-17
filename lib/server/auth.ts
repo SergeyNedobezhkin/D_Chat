@@ -1,6 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { tenants, users, type User } from "@/db/schema";
+import {
+  auditLog,
+  authAccounts,
+  tenants,
+  users,
+  type User,
+} from "@/db/schema";
 import { ApiError } from "./http";
 import { findAppSessionViewer } from "./session";
 
@@ -70,7 +76,7 @@ export async function resolveRequestViewer(
   const sitesIdentity = getTrustedSitesIdentity(request);
   if (sitesIdentity) {
     return {
-      viewer: await loadActiveViewerByEmail(sitesIdentity.email),
+      viewer: await loadActiveViewerByEmail(sitesIdentity.email, true),
       method: "sites",
     };
   }
@@ -112,7 +118,10 @@ export function getTrustedSitesIdentity(
   return getRequestIdentity(request);
 }
 
-async function loadActiveViewerByEmail(email: string): Promise<User> {
+async function loadActiveViewerByEmail(
+  email: string,
+  activateTrustedInvitation = false,
+): Promise<User> {
   const [account] = await getDb()
     .select({
       viewer: users,
@@ -137,6 +146,40 @@ async function loadActiveViewerByEmail(email: string): Promise<User> {
       "TENANT_SUSPENDED",
       "This D_Chat workspace is not active.",
     );
+  }
+  if (viewer.status === "invited" && activateTrustedInvitation) {
+    const now = new Date().toISOString();
+    const db = getDb();
+    await db.batch([
+      db
+        .delete(authAccounts)
+        .where(
+          and(
+            eq(authAccounts.userId, viewer.id),
+            eq(authAccounts.provider, "local"),
+          ),
+        ),
+      db
+        .update(users)
+        .set({ status: "active", lastSeenAt: now, updatedAt: now })
+        .where(and(eq(users.id, viewer.id), eq(users.status, "invited"))),
+      db.insert(auditLog).values({
+        id: `audit_${crypto.randomUUID()}`,
+        tenantId: viewer.tenantId,
+        actorId: viewer.id,
+        action: "auth.sites.access_activated",
+        entityType: "user",
+        entityId: viewer.id,
+        metadataJson: JSON.stringify({
+          method: "sites",
+          retiredUnverifiedLocalCredential: true,
+        }),
+        occurredAt: now,
+      }),
+    ]);
+    // Re-read both account and tenant state so a concurrent disable/suspension
+    // cannot be overwritten into an authenticated response.
+    return loadActiveViewerByEmail(email);
   }
   if (viewer.status !== "active") {
     throw new ApiError(

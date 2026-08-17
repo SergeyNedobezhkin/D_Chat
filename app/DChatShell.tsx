@@ -32,6 +32,8 @@ import {
   Pause,
   Phone,
   PhoneOff,
+  Pin,
+  PinOff,
   Play,
   Reply,
   Search,
@@ -92,6 +94,7 @@ type Conversation = {
   unread: number;
   contour: Contour;
   kind: "group" | "direct" | "channel";
+  apiKind?: "direct" | "group" | "channel" | "customer";
   roomType: "chat" | "meeting";
   source?: "demo" | "api";
   online?: boolean;
@@ -99,6 +102,7 @@ type Conversation = {
   verified?: boolean;
   securityLevel?: "standard" | "confidential" | "restricted";
   canPost?: boolean;
+  memberRole?: ApiConversationMember["conversationRole"];
   crm?: { entityType: string; entityId: string } | null;
   members?: ApiConversationMember[];
   avatarUrl?: string | null;
@@ -128,6 +132,7 @@ type Message = {
   };
   reactions?: Array<{ emoji: string; count: number; mine?: boolean }>;
   status?: "pending" | "sent" | "read" | "failed";
+  recordStatus?: "visible" | "edited" | "deleted" | "redacted";
   sticker?: Pick<DChatSticker, "id" | "emoji" | "label" | "art" | "tone">;
   replyTo?: {
     id: string;
@@ -177,6 +182,7 @@ type ApiMessage = {
   conversationId: string;
   kind: "text" | "system" | "file" | "voice" | "video";
   body: string;
+  status: "visible" | "edited" | "deleted" | "redacted";
   createdAt: string;
   sender: ApiUser;
   deliveryStatus: "sent" | "delivered" | "read";
@@ -219,6 +225,7 @@ type ApiConversation = {
   lastMessagePreview: string | null;
   unreadCount: number;
   securityLevel: "standard" | "confidential" | "restricted";
+  memberRole: ApiConversationMember["conversationRole"];
   canPost: boolean;
   crm: { entityType: string; entityId: string } | null;
   members: ApiConversationMember[];
@@ -238,6 +245,12 @@ type ApiWorkspace = {
     memberPreviewLimit: number;
     previewedConversationIds: string[];
   };
+};
+
+type WorkspaceLoadError = {
+  kind: "signed-out" | "access" | "unavailable";
+  title: string;
+  message: string;
 };
 
 type ApiCall = {
@@ -290,6 +303,12 @@ type PendingMedia = {
   url: string;
   durationMs: number;
   mimeType: string;
+  clientNonce: string;
+  upload?: {
+    id: string;
+    url: string;
+    mimeType: string;
+  };
 };
 
 type PendingAttachment = {
@@ -298,6 +317,17 @@ type PendingAttachment = {
   originalFile: File;
   compressedFile?: File;
   sendMode: "compressed" | "original";
+};
+
+type ConversationPin = {
+  id: string;
+  body: string;
+  sender: {
+    displayName: string;
+  };
+  kind: "text" | "file" | "voice" | "video" | "system";
+  createdAt: string;
+  pinnedAt: string;
 };
 
 type ConversationMediaResource = {
@@ -358,176 +388,6 @@ const emptyWorkspaceConversation: Conversation = {
   securityLevel: "standard",
   canPost: false,
   members: [],
-};
-
-const demoConversations: Conversation[] = [
-  {
-    id: "north",
-    title: "Проект Север",
-    initials: "ПС",
-    color: "violet",
-    preview: "Мария: Подтверждаем встречу на 15:30",
-    time: "12:44",
-    unread: 3,
-    contour: "internal",
-    kind: "group",
-    roomType: "chat",
-  },
-  {
-    id: "product",
-    title: "Команда продукта",
-    initials: "КП",
-    color: "mint",
-    preview: "Илья: Макеты готовы к просмотру",
-    time: "11:58",
-    unread: 0,
-    contour: "internal",
-    kind: "group",
-    roomType: "chat",
-  },
-  {
-    id: "anna",
-    title: "Анна Крылова",
-    initials: "АК",
-    color: "rose",
-    preview: "Давайте синхронизируемся после обеда",
-    time: "10:21",
-    unread: 1,
-    contour: "internal",
-    kind: "direct",
-    roomType: "chat",
-    online: true,
-  },
-  {
-    id: "crm",
-    title: "Внедрение CRM",
-    initials: "CR",
-    color: "blue",
-    preview: "Webhook успешно принят",
-    time: "вчера",
-    unread: 0,
-    contour: "internal",
-    kind: "channel",
-    roomType: "chat",
-    muted: true,
-  },
-  {
-    id: "sales",
-    title: "Отдел продаж",
-    initials: "ОП",
-    color: "amber",
-    preview: "Никита: План на неделю закреплён",
-    time: "вчера",
-    unread: 0,
-    contour: "internal",
-    kind: "group",
-    roomType: "chat",
-  },
-  {
-    id: "security",
-    title: "Служба безопасности",
-    initials: "СБ",
-    color: "slate",
-    preview: "Обновлена политика доступа",
-    time: "пн",
-    unread: 0,
-    contour: "internal",
-    kind: "channel",
-    roomType: "chat",
-  },
-];
-
-const northMessages: Message[] = [
-  {
-    id: "m1",
-    author: "DChat",
-    initials: "D",
-    color: "system",
-    text: "Мария Волкова присоединилась к чату.",
-    time: "09:14",
-    system: true,
-  },
-  {
-    id: "m2",
-    author: "Мария Волкова",
-    initials: "МВ",
-    color: "rose",
-    text: "Доброе утро! Отправляю финальную версию требований. Добавили два сценария для региональных менеджеров.",
-    time: "09:18",
-    attachment: {
-      name: "Требования_DChat_v4.pdf",
-      meta: "2,4 МБ · проверено",
-      kind: "pdf",
-    },
-    reactions: [{ emoji: "👍", count: 2 }],
-  },
-  {
-    id: "m3",
-    author: "Артём Петров",
-    initials: "АП",
-    color: "blue",
-    text: "Принял, спасибо. Команда сегодня проверит новые сценарии. Все замечания привяжем к сделке, чтобы ничего не потерялось.",
-    time: "09:24",
-    own: true,
-    status: "read",
-    reactions: [{ emoji: "👌", count: 1 }],
-  },
-  {
-    id: "m4",
-    author: "Илья Соколов",
-    initials: "ИС",
-    color: "mint",
-    text: "Посмотрел документ. По первому сценарию вопросов нет, по второму предлагаю коротко пройтись на встрече.",
-    time: "11:42",
-    reactions: [{ emoji: "💡", count: 3, mine: true }],
-  },
-  {
-    id: "m5",
-    author: "Мария Волкова",
-    initials: "МВ",
-    color: "rose",
-    text: "Отлично. Подтверждаем встречу сегодня на 15:30. Со стороны заказчика будем я и Алексей.",
-    time: "12:44",
-    reactions: [
-      { emoji: "👍", count: 3 },
-      { emoji: "📅", count: 2 },
-    ],
-  },
-];
-
-const fallbackMessages: Record<string, Message[]> = {
-  product: [
-    {
-      id: "p1",
-      author: "Илья Соколов",
-      initials: "ИС",
-      color: "mint",
-      text: "Макеты основного чата готовы к просмотру. Добавил мобильные состояния и offline-режим.",
-      time: "11:58",
-      reactions: [{ emoji: "🔥", count: 4 }],
-    },
-  ],
-  anna: [
-    {
-      id: "a1",
-      author: "Анна Крылова",
-      initials: "АК",
-      color: "rose",
-      text: "Давайте синхронизируемся после обеда. Хочу сверить роли доступа.",
-      time: "10:21",
-    },
-  ],
-  crm: [
-    {
-      id: "c1",
-      author: "CRM Connector",
-      initials: "CR",
-      color: "blue",
-      text: "Webhook message.created успешно принят. Событие сохранено в outbox и ожидает доставки.",
-      time: "вчера",
-      system: true,
-    },
-  ],
 };
 
 const conversationRoleLabel: Record<
@@ -791,17 +651,33 @@ async function writeClipboardText(text: string): Promise<void> {
 
 function preferredRecorderMime(kind: "voice" | "video"): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
+  if (typeof MediaRecorder.isTypeSupported !== "function") return undefined;
   const candidates =
     kind === "video"
       ? [
-          "video/webm;codecs=vp9,opus",
-          "video/webm;codecs=vp8,opus",
-          "video/webm",
           "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
           "video/mp4",
+          "video/webm;codecs=vp8,opus",
+          "video/webm;codecs=vp9,opus",
+          "video/webm",
         ]
-      : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+      : ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
   return candidates.find((value) => MediaRecorder.isTypeSupported(value));
+}
+
+function recorderFileExtension(
+  mimeType: string,
+  kind: "voice" | "video",
+): string {
+  const baseMimeType = mimeType.toLowerCase().split(";", 1)[0]?.trim();
+  if (baseMimeType === "video/mp4") return "mp4";
+  if (baseMimeType === "audio/mp4") return "m4a";
+  if (baseMimeType === "video/quicktime") return "mov";
+  if (baseMimeType === "audio/ogg") return "ogg";
+  if (baseMimeType === "video/webm" || baseMimeType === "audio/webm") {
+    return "webm";
+  }
+  return kind === "video" ? "webm" : "webm";
 }
 
 function mapApiMessage(message: ApiMessage, viewerId: string): Message {
@@ -865,6 +741,7 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
     avatarUrl: message.sender.avatarUrl,
     presenceState: message.sender.presenceState,
     accentColor: message.sender.accentColor,
+    recordStatus: message.status,
     status:
       message.sender.id === viewerId
         ? message.deliveryStatus === "read"
@@ -898,10 +775,12 @@ function mapApiConversation(
     unread: conversation.unreadCount,
     contour: "internal",
     kind: conversation.kind === "customer" ? "group" : conversation.kind,
+    apiKind: conversation.kind,
     roomType: "chat",
     source: "api",
     verified: false,
     securityLevel: conversation.securityLevel,
+    memberRole: conversation.memberRole,
     canPost: conversation.canPost,
     crm: conversation.crm,
     members: conversation.members,
@@ -1097,11 +976,11 @@ export function DChatShell({
   authMethod?: "sites" | "session";
   onRequestSignOut?: () => void;
 }) {
-  const [selectedId, setSelectedId] = useState("north");
+  const [selectedId, setSelectedId] = useState("");
   const [filter, setFilter] = useState<ChatFilter>("all");
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
-  const [mobileView, setMobileView] = useState<"list" | "chat">("chat");
+  const [mobileView, setMobileView] = useState<"list" | "chat">("list");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [panelPreferencesReady, setPanelPreferencesReady] = useState(false);
@@ -1117,10 +996,22 @@ export function DChatShell({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [viewerProfile, setViewerProfile] = useState<ProfileModel | null>(null);
   const [online, setOnline] = useState(false);
-  const [dataMode, setDataMode] = useState<"demo" | "api">("demo");
+  const [dataMode, setDataMode] = useState<"demo" | "api">("api");
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [workspaceLoadAttempt, setWorkspaceLoadAttempt] = useState(0);
+  const [workspaceError, setWorkspaceError] =
+    useState<WorkspaceLoadError | null>(null);
   const [conversationItems, setConversationItems] =
-    useState<Conversation[]>(demoConversations);
+    useState<Conversation[]>([]);
+  const [mutingConversationIds, setMutingConversationIds] = useState<string[]>(
+    [],
+  );
+  const [pinnedMessagesByChat, setPinnedMessagesByChat] = useState<
+    Record<string, ConversationPin | null | undefined>
+  >({});
+  const [pinBusyConversationIds, setPinBusyConversationIds] = useState<
+    string[]
+  >([]);
   const [toast, setToast] = useState<string | null>(null);
   const [messageSearchOpen, setMessageSearchOpen] = useState(false);
   const [messageQuery, setMessageQuery] = useState("");
@@ -1240,10 +1131,7 @@ export function DChatShell({
     [],
   );
   const [messagesByChat, setMessagesByChat] = useState<Record<string, Message[]>>(
-    {
-      north: northMessages,
-      ...fallbackMessages,
-    },
+    {},
   );
   const searchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1264,6 +1152,12 @@ export function DChatShell({
   const messageMenuRef = useRef<HTMLDivElement>(null);
   const messageMenuTriggerRef = useRef<HTMLElement | null>(null);
   const pendingReactionKeysRef = useRef(new Set<string>());
+  const selectedConversationIdRef = useRef(selectedId);
+  const pendingReadReceiptsRef = useRef(new Map<string, string>());
+  const confirmedReadReceiptsRef = useRef(new Map<string, string>());
+  const failedReadReceiptsRef = useRef(
+    new Map<string, { messageId: string; retryAfter: number }>(),
+  );
   const longPressTimerRef = useRef<number | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -1286,17 +1180,22 @@ export function DChatShell({
   const callOfferSentRef = useRef(false);
   const callIceRestartedRef = useRef(false);
   const callEndingRef = useRef(false);
+  const reconciledCallIdsRef = useRef(new Set<string>());
+  const reportedStaleCallIdsRef = useRef(new Set<string>());
   const callPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const callAttemptRef = useRef(0);
   const callScreenTrackRef = useRef<MediaStreamTrack | null>(null);
   const endCallRef = useRef<() => void>(() => undefined);
 
+  useEffect(() => {
+    selectedConversationIdRef.current = selectedId;
+  }, [selectedId]);
+
   const selected =
     conversationItems.find(
       (conversation) => conversation.id === selectedId,
-    ) ??
-    conversationItems[0] ??
-    emptyWorkspaceConversation;
+    ) ?? emptyWorkspaceConversation;
+  const hasSelectedConversation = selected.id !== emptyWorkspaceConversation.id;
   const selectedActiveMembers =
     selected.members?.filter((member) => member.status !== "disabled") ?? [];
   const selectedViewerMembership = selected.members?.find(
@@ -1308,6 +1207,17 @@ export function DChatShell({
     selectedViewerMembership?.conversationRole === "admin";
   const canDeleteSelectedConversation =
     viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner";
+  const regularMemberCanManageSelectedPin =
+    (selected.apiKind === "direct" || selected.apiKind === "group") &&
+    selected.memberRole === "member" &&
+    selected.canPost === true;
+  const canManageSelectedPin =
+    currentUser.role !== "auditor" &&
+    (viewerIsAdmin ||
+      selected.memberRole === "owner" ||
+      selected.memberRole === "admin" ||
+      regularMemberCanManageSelectedPin);
+  const selectedPinnedMessage = pinnedMessagesByChat[selected.id] ?? null;
   const canStartCall =
     featureFlags.calls !== false &&
     dataMode === "api" &&
@@ -1398,31 +1308,7 @@ export function DChatShell({
   ).filter(
     (emoji) => !normalizedPickerQuery || emoji.includes(normalizedPickerQuery),
   );
-  const selectedMembers =
-    selected.members && selected.members.length > 0
-      ? selected.members
-      : dataMode === "demo"
-        ? [
-          {
-            id: "demo-owner",
-            displayName: viewerProfile?.displayName ?? currentUser.name,
-            conversationRole: "owner" as const,
-            canPost: true,
-          },
-          {
-            id: "demo-maria",
-            displayName: "Мария Волкова",
-            conversationRole: "member" as const,
-            canPost: true,
-          },
-          {
-            id: "demo-member",
-            displayName: "Илья Соколов",
-            conversationRole: "member" as const,
-            canPost: true,
-          },
-          ]
-        : [];
+  const selectedMembers = selected.members ?? [];
 
   const visibleConversations = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("ru");
@@ -1815,10 +1701,11 @@ export function DChatShell({
     };
   }, [recordingKind]);
 
+  const pendingMediaPreviewUrl = pendingMedia?.url;
   useEffect(() => {
-    if (!pendingMedia) return;
-    return () => URL.revokeObjectURL(pendingMedia.url);
-  }, [pendingMedia]);
+    if (!pendingMediaPreviewUrl) return;
+    return () => URL.revokeObjectURL(pendingMediaPreviewUrl);
+  }, [pendingMediaPreviewUrl]);
 
   const refreshMediaDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -2198,34 +2085,66 @@ export function DChatShell({
     const controller = new AbortController();
 
     const loadWorkspace = async () => {
+      setWorkspaceLoading(true);
+      setWorkspaceError(null);
+      pendingReadReceiptsRef.current.clear();
+      confirmedReadReceiptsRef.current.clear();
+      failedReadReceiptsRef.current.clear();
+      setPinnedMessagesByChat({});
       try {
-        let response = await fetch("/api/bootstrap", {
+        const response = await fetch("/api/bootstrap", {
           cache: "no-store",
           credentials: "same-origin",
           headers: { accept: "application/json" },
           signal: controller.signal,
         });
-        if (response.status === 401 || response.status === 403) {
-          response = await fetch("/api/demo/bootstrap", {
-            method: "POST",
-            cache: "no-store",
-            credentials: "same-origin",
-            headers: {
-              accept: "application/json",
-              "content-type": "application/json",
-            },
-            body: "{}",
-            signal: controller.signal,
-          });
-        }
-        if (!response.ok) return;
+        const payload = (await response.json().catch(() => ({}))) as
+          | ApiWorkspace
+          | { error?: { code?: string; message?: string } };
 
-        const workspace = (await response.json()) as ApiWorkspace;
+        if (!response.ok) {
+          const kind: WorkspaceLoadError["kind"] =
+            response.status === 401
+              ? "signed-out"
+              : response.status === 403
+                ? "access"
+                : "unavailable";
+          setConversationItems([]);
+          setMessagesByChat({});
+          setApiViewerId(null);
+          setSelectedId("");
+          setMobileView("list");
+          setDetailsOpen(false);
+          setWorkspaceError(
+            kind === "signed-out"
+              ? {
+                  kind,
+                  title: "Сессия завершена",
+                  message: "Войдите снова, чтобы загрузить рабочие чаты.",
+                }
+              : kind === "access"
+                ? {
+                    kind,
+                    title: "Нет доступа к пространству",
+                    message:
+                      "Аккаунт распознан, но доступ к рабочим чатам ещё не открыт.",
+                  }
+                : {
+                    kind,
+                    title: "Не удалось загрузить чаты",
+                    message:
+                      "Проверьте соединение и повторите загрузку рабочего пространства.",
+                  },
+          );
+          return;
+        }
+
+        const workspace = payload as ApiWorkspace;
         if (
           !workspace.viewer?.id ||
           !Array.isArray(workspace.conversations)
         ) {
-          return;
+          throw new Error("Bootstrap returned an invalid workspace");
         }
 
         const apiConversations = workspace.conversations.map((conversation) =>
@@ -2262,26 +2181,55 @@ export function DChatShell({
         }
         setLoadedMessageChatIds([]);
         setMessageCursorsByChat({});
-        setSelectedId((current) =>
-          apiConversations.some((conversation) => conversation.id === current)
-            ? current
-            : (apiConversations[0]?.id ?? ""),
-        );
+        const currentUrl = new URL(window.location.href);
+        const notificationConversationId =
+          currentUrl.searchParams.get("source") === "notification"
+            ? currentUrl.searchParams.get("conversation")
+            : null;
+        const notificationConversation = notificationConversationId
+          ? apiConversations.find(
+              (conversation) => conversation.id === notificationConversationId,
+            )
+          : undefined;
+        setSelectedId(notificationConversation?.id ?? "");
+        setMobileView(notificationConversation ? "chat" : "list");
+        if (
+          currentUrl.searchParams.has("conversation") ||
+          currentUrl.searchParams.has("source")
+        ) {
+          currentUrl.searchParams.delete("conversation");
+          currentUrl.searchParams.delete("source");
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+          );
+        }
+        setDetailsOpen(false);
         setDataMode("api");
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
-          // The polished demo remains usable when the database is not
-          // provisioned yet; no private response is persisted in the browser.
-          setDataMode("demo");
+          setConversationItems([]);
+          setMessagesByChat({});
+          setApiViewerId(null);
+          setSelectedId("");
+          setMobileView("list");
+          setDetailsOpen(false);
+          setWorkspaceError({
+            kind: "unavailable",
+            title: "Не удалось загрузить чаты",
+            message:
+              "Проверьте соединение и повторите загрузку рабочего пространства.",
+          });
         }
       } finally {
-        setWorkspaceLoading(false);
+        if (!controller.signal.aborted) setWorkspaceLoading(false);
       }
     };
 
     void loadWorkspace();
     return () => controller.abort();
-  }, []);
+  }, [workspaceLoadAttempt]);
 
   useEffect(() => {
     if (!toast) return;
@@ -2290,8 +2238,119 @@ export function DChatShell({
   }, [toast]);
 
   useEffect(() => {
+    if (
+      dataMode !== "api" ||
+      selected.source !== "api" ||
+      selected.id === emptyWorkspaceConversation.id
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    void fetch(
+      `/api/conversations/${encodeURIComponent(
+        selected.id,
+      )}/notification-preferences`,
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      },
+    )
+      .then(async (response) => {
+        if (!response.ok) return;
+        const payload = (await response.json()) as {
+          preferences?: {
+            mode?: "all" | "mentions" | "muted";
+            mutedUntil?: string | null;
+          };
+        };
+        if (!payload.preferences) return;
+        const mutedUntil = payload.preferences.mutedUntil
+          ? Date.parse(payload.preferences.mutedUntil)
+          : null;
+        const muted =
+          payload.preferences.mode === "muted" &&
+          (mutedUntil === null || mutedUntil > Date.now());
+        setConversationItems((current) =>
+          current.map((conversation) =>
+            conversation.id === selected.id
+              ? { ...conversation, muted }
+              : conversation,
+          ),
+        );
+      })
+      .catch((loadError) => {
+        if (!(loadError instanceof DOMException && loadError.name === "AbortError")) {
+          setToast("Не удалось загрузить настройки уведомлений чата");
+        }
+      });
+    return () => controller.abort();
+  }, [dataMode, selected.id, selected.source]);
+
+  useEffect(() => {
+    if (
+      dataMode !== "api" ||
+      selected.source !== "api" ||
+      selected.id === emptyWorkspaceConversation.id
+    ) {
+      return;
+    }
+    const conversationId = selected.id;
+    const controller = new AbortController();
+    void fetch(
+      `/api/conversations/${encodeURIComponent(conversationId)}/pin`,
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      },
+    )
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Pin API returned ${response.status}`);
+        }
+        const payload = (await response.json()) as {
+          pin?: ConversationPin | null;
+        };
+        setPinnedMessagesByChat((current) => ({
+          ...current,
+          [conversationId]: payload.pin ?? null,
+        }));
+      })
+      .catch((loadError) => {
+        if (!(loadError instanceof DOMException && loadError.name === "AbortError")) {
+          setPinnedMessagesByChat((current) => ({
+            ...current,
+            [conversationId]: null,
+          }));
+          setToast("Не удалось загрузить закреплённую тему");
+        }
+      });
+    return () => controller.abort();
+  }, [dataMode, selected.id, selected.source]);
+
+  useEffect(() => {
     messageEndRef.current?.scrollIntoView({ block: "nearest" });
   }, [messages.length, selectedId]);
+
+  const discardPendingMedia = useCallback(
+    (media: PendingMedia | null = pendingMedia) => {
+      if (!media) return;
+      setPendingMedia((current) =>
+        current?.clientNonce === media.clientNonce ? null : current,
+      );
+      if (dataMode !== "api" || !media.upload?.id) return;
+      void fetch(`/api/media/${encodeURIComponent(media.upload.id)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+        keepalive: true,
+      }).catch(() => undefined);
+    },
+    [dataMode, pendingMedia],
+  );
 
   const chooseConversation = (conversationId: string) => {
     if (conversationId !== selected.id) {
@@ -2312,7 +2371,7 @@ export function DChatShell({
       }
       recordingConversationIdRef.current = null;
       setRecordingRequestKind(null);
-      setPendingMedia(null);
+      discardPendingMedia();
       setMediaError("");
       setDraft("");
       if (clearedComposer) {
@@ -2332,33 +2391,7 @@ export function DChatShell({
     setReplyingTo(null);
     setForwardingMessage(null);
     setReportingMessage(null);
-
-    const conversation = conversationItems.find(
-      (item) => item.id === conversationId,
-    );
-    if (!conversation || conversation.unread === 0) return;
-
-    setConversationItems((current) =>
-      current.map((item) =>
-        item.id === conversationId ? { ...item, unread: 0 } : item,
-      ),
-    );
-    if (dataMode !== "api" || conversation.source !== "api") return;
-
-    const lastMessage = messagesByChat[conversationId]?.at(-1);
-    if (!lastMessage || lastMessage.id.startsWith("local-")) return;
-    void fetch(
-      `/api/conversations/${encodeURIComponent(conversationId)}/read`,
-      {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ messageId: lastMessage.id }),
-      },
-    );
+    failedReadReceiptsRef.current.delete(conversationId);
   };
 
   const showToast = (message: string) => setToast(message);
@@ -2373,7 +2406,7 @@ export function DChatShell({
 
   const openMessageMenu = (message: Message, x: number, y: number) => {
     const menuWidth = 224;
-    const menuHeight = 220;
+    const menuHeight = 270;
     setReactionPickerFor(null);
     setMessageMenu({
       messageId: message.id,
@@ -2460,6 +2493,88 @@ export function DChatShell({
       showToast("Не удалось получить доступ к буферу обмена");
     } finally {
       setMessageMenu(null);
+    }
+  };
+
+  const scrollToPinnedMessage = () => {
+    if (!selectedPinnedMessage) return;
+    const target = document.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(selectedPinnedMessage.id)}"]`,
+    );
+    if (!target) {
+      showToast("Закреплённая тема находится выше в истории");
+      return;
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("is-highlighted");
+    window.setTimeout(() => target.classList.remove("is-highlighted"), 1400);
+  };
+
+  const updatePinnedMessage = async (message: Message | null) => {
+    if (
+      !canManageSelectedPin ||
+      selected.source !== "api" ||
+      selected.id === emptyWorkspaceConversation.id ||
+      pinBusyConversationIds.includes(selected.id)
+    ) {
+      return;
+    }
+    if (
+      message &&
+      (message.id.startsWith("local-") ||
+        message.status === "pending" ||
+        message.status === "failed" ||
+        (message.recordStatus !== undefined &&
+          message.recordStatus !== "visible" &&
+          message.recordStatus !== "edited"))
+    ) {
+      showToast("Сначала дождитесь отправки сообщения");
+      return;
+    }
+    const conversationId = selected.id;
+    setPinBusyConversationIds((current) => [...current, conversationId]);
+    setMessageMenu(null);
+    try {
+      const response = await fetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}/pin`,
+        {
+          method: message ? "PUT" : "DELETE",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            ...(message ? { "content-type": "application/json" } : {}),
+          },
+          body: message ? JSON.stringify({ messageId: message.id }) : undefined,
+        },
+      );
+      const payload = (await response.json().catch(() => ({}))) as {
+        pin?: ConversationPin | null;
+        error?: { message?: string };
+      };
+      if (!response.ok) {
+        throw new Error(payload.error?.message || `Pin API returned ${response.status}`);
+      }
+      setPinnedMessagesByChat((current) => ({
+        ...current,
+        [conversationId]: payload.pin ?? null,
+      }));
+      showToast(
+        message
+          ? payload.pin
+            ? "Тема закреплена"
+            : "Сообщение уже недоступно для закрепления"
+          : "Закрепление снято",
+      );
+    } catch (pinError) {
+      showToast(
+        pinError instanceof Error
+          ? pinError.message
+          : "Не удалось изменить закреплённую тему",
+      );
+    } finally {
+      setPinBusyConversationIds((current) =>
+        current.filter((id) => id !== conversationId),
+      );
     }
   };
 
@@ -2674,6 +2789,10 @@ export function DChatShell({
 
   const startMediaRecording = async (kind: "voice" | "video") => {
     if (recordingKind || recordingRequestKind || mediaUploading) return;
+    if (!hasSelectedConversation || selected.canPost === false) {
+      setMediaError("В этом чате отправка сообщений отключена.");
+      return;
+    }
     if (
       (kind === "voice" && featureFlags.voice_messages === false) ||
       (kind === "video" && featureFlags.video_messages === false)
@@ -2692,7 +2811,7 @@ export function DChatShell({
       return;
     }
     setMediaError("");
-    setPendingMedia(null);
+    discardPendingMedia();
     discardRecordingRef.current = false;
     const captureRequestId = mediaCaptureRequestRef.current + 1;
     mediaCaptureRequestRef.current = captureRequestId;
@@ -2776,6 +2895,7 @@ export function DChatShell({
           url: URL.createObjectURL(blob),
           durationMs,
           mimeType: blob.type,
+          clientNonce: crypto.randomUUID(),
         });
       };
       recorder.start(1_000);
@@ -2831,7 +2951,12 @@ export function DChatShell({
   const appendMediaMessage = (conversationId: string, message: Message) => {
     setMessagesByChat((current) => ({
       ...current,
-      [conversationId]: [...(current[conversationId] ?? []), message],
+      [conversationId]: [
+        ...(current[conversationId] ?? []).filter(
+          (currentMessage) => currentMessage.id !== message.id,
+        ),
+        message,
+      ],
     }));
     setConversationItems((current) =>
       current.map((conversation) =>
@@ -2852,7 +2977,11 @@ export function DChatShell({
   };
 
   const uploadPendingMedia = async () => {
-    if (!pendingMedia || mediaUploading || selected.canPost === false) return;
+    if (!pendingMedia || mediaUploading) return;
+    if (!hasSelectedConversation || selected.canPost === false) {
+      setMediaError("В этом чате отправка сообщений отключена.");
+      return;
+    }
     const media = pendingMedia;
     if (media.conversationId !== selected.id) {
       setMediaError(
@@ -2861,48 +2990,61 @@ export function DChatShell({
       return;
     }
     const conversationId = selected.id;
-    const clientNonce = crypto.randomUUID();
-    let uploadedMediaId: string | null = null;
+    let mediaUpload = media.upload;
     setMediaUploading(true);
     setMediaError("");
     try {
       if (dataMode === "api" && selected.source === "api") {
-        const formData = new FormData();
-        const extension = media.mimeType.includes("mp4") ? "mp4" : "webm";
-        formData.append(
-          "file",
-          media.blob,
-          `dchat-${media.kind}-${clientNonce}.${extension}`,
-        );
-        formData.append(
-          "purpose",
-          media.kind === "video" ? "video-message" : "voice",
-        );
-        formData.append("durationMs", String(Math.max(1, media.durationMs)));
-        const uploadResponse = await fetch(
-          `/api/conversations/${encodeURIComponent(conversationId)}/media`,
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { accept: "application/json" },
-            body: formData,
-          },
-        );
-        const uploadPayload = (await uploadResponse.json().catch(() => ({}))) as {
-          upload?: {
-            id: string;
-            url: string;
-            mimeType?: string;
+        if (!mediaUpload) {
+          const formData = new FormData();
+          const extension = recorderFileExtension(media.mimeType, media.kind);
+          formData.append(
+            "file",
+            media.blob,
+            `dchat-${media.kind}-${media.clientNonce}.${extension}`,
+          );
+          formData.append(
+            "purpose",
+            media.kind === "video" ? "video-message" : "voice",
+          );
+          formData.append("durationMs", String(Math.max(1, media.durationMs)));
+          const uploadResponse = await fetch(
+            `/api/conversations/${encodeURIComponent(conversationId)}/media`,
+            {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { accept: "application/json" },
+              body: formData,
+            },
+          );
+          const uploadPayload = (await uploadResponse
+            .json()
+            .catch(() => ({}))) as {
+            upload?: {
+              id: string;
+              url: string;
+              mimeType?: string;
+            };
+            error?: { message?: string };
           };
-          error?: { message?: string };
-        };
-        if (!uploadResponse.ok || !uploadPayload.upload) {
-          throw new Error(
-            uploadPayload.error?.message ||
-              `Upload API returned ${uploadResponse.status}`,
+          if (!uploadResponse.ok || !uploadPayload.upload) {
+            throw new Error(
+              uploadPayload.error?.message ||
+                `Upload API returned ${uploadResponse.status}`,
+            );
+          }
+          mediaUpload = {
+            id: uploadPayload.upload.id,
+            url: uploadPayload.upload.url,
+            mimeType: uploadPayload.upload.mimeType || media.mimeType,
+          };
+          const retainedUpload = mediaUpload;
+          setPendingMedia((current) =>
+            current?.clientNonce === media.clientNonce
+              ? { ...current, upload: retainedUpload }
+              : current,
           );
         }
-        uploadedMediaId = uploadPayload.upload.id;
         const messageResponse = await fetch(
           `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
           {
@@ -2914,8 +3056,8 @@ export function DChatShell({
             },
             body: JSON.stringify({
               kind: media.kind,
-              mediaId: uploadPayload.upload.id,
-              clientNonce,
+              mediaId: mediaUpload.id,
+              clientNonce: media.clientNonce,
               replyToId:
                 replyingTo && !replyingTo.id.startsWith("local-")
                   ? replyingTo.id
@@ -2939,7 +3081,7 @@ export function DChatShell({
         );
       } else {
         appendMediaMessage(conversationId, {
-          id: `local-media-${clientNonce}`,
+          id: `local-media-${media.clientNonce}`,
           author: displayUserName,
           initials: initialsFor(displayUserName),
           color: "blue",
@@ -2969,7 +3111,9 @@ export function DChatShell({
           },
         });
       }
-      setPendingMedia(null);
+      setPendingMedia((current) =>
+        current?.clientNonce === media.clientNonce ? null : current,
+      );
       setReplyingTo(null);
       showToast(
         media.kind === "video"
@@ -2977,13 +3121,13 @@ export function DChatShell({
           : "Голосовое сообщение отправлено",
       );
     } catch (error) {
-      if (uploadedMediaId) {
-        void fetch(`/api/media/${encodeURIComponent(uploadedMediaId)}`, {
-          method: "DELETE",
-          credentials: "same-origin",
-          headers: { accept: "application/json" },
-          keepalive: true,
-        }).catch(() => undefined);
+      if (mediaUpload) {
+        const retainedUpload = mediaUpload;
+        setPendingMedia((current) =>
+          current?.clientNonce === media.clientNonce
+            ? { ...current, upload: retainedUpload }
+            : current,
+        );
       }
       const message =
         error instanceof Error && error.message
@@ -3002,7 +3146,7 @@ export function DChatShell({
       setMediaError("Размер файла должен быть от 1 байта до 100 МБ.");
       return;
     }
-    setPendingMedia(null);
+    discardPendingMedia();
     setAttachmentProcessing(file.type.startsWith("image/"));
     setPendingAttachment({
       conversationId: selected.id,
@@ -3428,6 +3572,26 @@ export function DChatShell({
     };
   }, [endCall]);
 
+  useEffect(() => {
+    if (dataMode !== "api") return;
+    const endActiveCallOnPageHide = () => {
+      const activeCall = callSessionRef.current;
+      if (!activeCall) return;
+      void fetch(`/api/calls/${encodeURIComponent(activeCall.id)}/end`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: "{}",
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", endActiveCallOnPageHide);
+    return () => window.removeEventListener("pagehide", endActiveCallOnPageHide);
+  }, [dataMode]);
+
   const beginCall = async (mode: "audio" | "video") => {
     if (callMode) return;
     if (!canStartCall) {
@@ -3749,8 +3913,9 @@ export function DChatShell({
         const payload = (await response.json()) as {
           calls?: ApiCallBundle[];
         };
+        const activeCalls = payload.calls ?? [];
         const nextIncoming =
-          payload.calls?.find(
+          activeCalls.find(
             (bundle) =>
               bundle.call.createdBy !== apiViewerId &&
               bundle.call.status === "ringing" &&
@@ -3761,6 +3926,46 @@ export function DChatShell({
               ),
           ) ?? null;
         if (!cancelled) setIncomingCall(nextIncoming);
+        const staleCalls = activeCalls.filter(
+          (bundle) => bundle.call.id !== nextIncoming?.call.id,
+        );
+        for (const bundle of staleCalls) {
+          if (reconciledCallIdsRef.current.has(bundle.call.id)) continue;
+          reconciledCallIdsRef.current.add(bundle.call.id);
+          if (
+            !cancelled &&
+            !reportedStaleCallIdsRef.current.has(bundle.call.id)
+          ) {
+            reportedStaleCallIdsRef.current.add(bundle.call.id);
+            setToast(
+              "Завершаем незакрытый звонок после обновления страницы…",
+            );
+          }
+          try {
+            const endResponse = await fetch(
+              `/api/calls/${encodeURIComponent(bundle.call.id)}/end`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: "{}",
+                keepalive: true,
+              },
+            );
+            if (
+              !endResponse.ok &&
+              endResponse.status !== 404 &&
+              endResponse.status !== 410
+            ) {
+              throw new Error(`Call end API returned ${endResponse.status}`);
+            }
+          } catch {
+            reconciledCallIdsRef.current.delete(bundle.call.id);
+          }
+        }
       } finally {
         busy = false;
       }
@@ -3844,88 +4049,158 @@ export function DChatShell({
             headers: { accept: "application/json" },
           },
         );
-        if (!response.ok) {
-          if (response.status === 410 || response.status === 404) {
-            endCall(false);
-          }
-          return;
-        }
-        const payload = (await response.json()) as {
-          events: ApiCallEvent[];
-          cursor: string | null;
+        const payload = (await response.json().catch(() => ({}))) as {
+          call?: ApiCall;
+          events?: ApiCallEvent[];
+          cursor?: string | null;
+          error?: {
+            message?: string;
+            details?: { call?: ApiCall };
+          };
         };
-        for (const event of payload.events) {
-          if (event.type === "participant.joined") {
-            const joinedUserId =
-              typeof event.payload.userId === "string"
-                ? event.payload.userId
-                : event.fromUserId;
-            if (joinedUserId) {
-              const participants = callParticipantsRef.current.map(
-                (participant) =>
-                  participant.userId === joinedUserId
-                    ? {
-                        ...participant,
-                        state: "joined" as const,
-                        joinedAt: event.createdAt,
-                      }
-                    : participant,
+        if (!response.ok) {
+          const terminalCall = payload.error?.details?.call;
+          if (response.status === 410 || response.status === 404 || terminalCall) {
+            if (!cancelled) {
+              showToast(
+                terminalCall?.status === "expired" || response.status === 410
+                  ? "Звонок завершён по тайм-ауту"
+                  : "Звонок уже завершён",
               );
-              callParticipantsRef.current = participants;
-              setCallParticipants(participants);
             }
-            continue;
-          }
-          if (event.type === "call.ended") {
-            showToast("Звонок завершён другим участником");
             endCall(false);
             return;
           }
-          if (
-            event.fromUserId === apiViewerId ||
-            !event.type.startsWith("signal.")
-          ) {
-            continue;
+          throw new Error(
+            payload.error?.message ||
+              `Call events API returned ${response.status}`,
+          );
+        }
+        if (!Array.isArray(payload.events)) {
+          throw new Error("Call events payload is invalid");
+        }
+
+        const currentCall = payload.call;
+        if (currentCall) {
+          if (currentCall.id !== callSession.id) {
+            throw new Error("Call events payload references another call");
           }
-          const peer = ensurePeerConnection();
-          if (!peer || !event.fromUserId) continue;
-          if (event.type === "signal.offer") {
-            const sdp =
-              typeof event.payload.sdp === "string" ? event.payload.sdp : "";
-            if (!sdp) continue;
-            await peer.setRemoteDescription({ type: "offer", sdp });
-            for (const candidate of callPendingIceRef.current.splice(0)) {
-              await peer.addIceCandidate(candidate);
+          const expiresAt = Date.parse(currentCall.expiresAt);
+          if (
+            currentCall.status === "ended" ||
+            currentCall.status === "expired" ||
+            (Number.isFinite(expiresAt) && expiresAt <= Date.now())
+          ) {
+            if (!cancelled) {
+              showToast(
+                currentCall.status === "expired" || expiresAt <= Date.now()
+                  ? "Звонок завершён по тайм-ауту"
+                  : "Звонок завершён другим участником",
+              );
             }
-            const answer = await peer.createAnswer();
-            await peer.setLocalDescription(answer);
-            await postCallSignal(
-              "answer",
-              { sdp: answer.sdp ?? "" },
-              event.fromUserId,
-            );
-          } else if (event.type === "signal.answer") {
-            const sdp =
-              typeof event.payload.sdp === "string" ? event.payload.sdp : "";
-            if (!sdp) continue;
-            await peer.setRemoteDescription({ type: "answer", sdp });
-            for (const candidate of callPendingIceRef.current.splice(0)) {
-              await peer.addIceCandidate(candidate);
-            }
-          } else if (event.type === "signal.ice") {
-            const candidate = event.payload as RTCIceCandidateInit;
-            if (peer.remoteDescription) {
-              await peer.addIceCandidate(candidate);
-            } else {
-              callPendingIceRef.current.push(candidate);
-            }
+            endCall(false);
+            return;
+          }
+          const previousCall = callSessionRef.current;
+          callSessionRef.current = currentCall;
+          if (
+            !previousCall ||
+            previousCall.status !== currentCall.status ||
+            previousCall.joinedAt !== currentCall.joinedAt ||
+            previousCall.endedAt !== currentCall.endedAt ||
+            previousCall.expiresAt !== currentCall.expiresAt
+          ) {
+            setCallSession(currentCall);
           }
         }
+
         if (payload.cursor) {
           callCursorRef.current = payload.cursor;
         }
+        let eventFailure = false;
+        for (const event of payload.events) {
+          try {
+            if (!event || typeof event.type !== "string") {
+              throw new Error("Malformed call event");
+            }
+            if (event.type === "participant.joined") {
+              const joinedUserId =
+                typeof event.payload.userId === "string"
+                  ? event.payload.userId
+                  : event.fromUserId;
+              if (joinedUserId) {
+                const participants = callParticipantsRef.current.map(
+                  (participant) =>
+                    participant.userId === joinedUserId
+                      ? {
+                          ...participant,
+                          state: "joined" as const,
+                          joinedAt: event.createdAt,
+                        }
+                      : participant,
+                );
+                callParticipantsRef.current = participants;
+                setCallParticipants(participants);
+              }
+              continue;
+            }
+            if (event.type === "call.ended") {
+              showToast("Звонок завершён другим участником");
+              endCall(false);
+              return;
+            }
+            if (
+              event.fromUserId === apiViewerId ||
+              !event.type.startsWith("signal.")
+            ) {
+              continue;
+            }
+            const peer = ensurePeerConnection();
+            if (!peer || !event.fromUserId) continue;
+            if (event.type === "signal.offer") {
+              const sdp =
+                typeof event.payload.sdp === "string" ? event.payload.sdp : "";
+              if (!sdp) continue;
+              await peer.setRemoteDescription({ type: "offer", sdp });
+              for (const candidate of callPendingIceRef.current.splice(0)) {
+                await peer.addIceCandidate(candidate);
+              }
+              const answer = await peer.createAnswer();
+              await peer.setLocalDescription(answer);
+              await postCallSignal(
+                "answer",
+                { sdp: answer.sdp ?? "" },
+                event.fromUserId,
+              );
+            } else if (event.type === "signal.answer") {
+              const sdp =
+                typeof event.payload.sdp === "string" ? event.payload.sdp : "";
+              if (!sdp) continue;
+              await peer.setRemoteDescription({ type: "answer", sdp });
+              for (const candidate of callPendingIceRef.current.splice(0)) {
+                await peer.addIceCandidate(candidate);
+              }
+            } else if (event.type === "signal.ice") {
+              const candidate = event.payload as RTCIceCandidateInit;
+              if (peer.remoteDescription) {
+                await peer.addIceCandidate(candidate);
+              } else {
+                callPendingIceRef.current.push(candidate);
+              }
+            }
+          } catch {
+            eventFailure = true;
+          }
+        }
+        if (eventFailure && !cancelled) {
+          setCallStatus("error");
+          setCallError(
+            "Получено повреждённое событие звонка. Запустите звонок заново.",
+          );
+        }
       } catch {
         if (!cancelled) {
+          setCallStatus("error");
           setCallError("Служба согласования звонка временно нестабильна.");
         }
       } finally {
@@ -3947,6 +4222,63 @@ export function DChatShell({
     ensurePeerConnection,
     postCallSignal,
   ]);
+
+  const markVisibleConversationRead = useCallback(
+    async (conversationId: string, messageId: string) => {
+      const failedReceipt = failedReadReceiptsRef.current.get(conversationId);
+      if (
+        selectedConversationIdRef.current !== conversationId ||
+        messageId.startsWith("local-") ||
+        confirmedReadReceiptsRef.current.get(conversationId) === messageId ||
+        (failedReceipt?.messageId === messageId &&
+          failedReceipt.retryAfter > Date.now()) ||
+        pendingReadReceiptsRef.current.has(conversationId)
+      ) {
+        return;
+      }
+
+      pendingReadReceiptsRef.current.set(conversationId, messageId);
+      try {
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/read`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ messageId }),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Read API returned ${response.status}`);
+        }
+
+        confirmedReadReceiptsRef.current.set(conversationId, messageId);
+        failedReadReceiptsRef.current.delete(conversationId);
+        setConversationItems((current) =>
+          current.map((conversation) =>
+            conversation.id === conversationId
+              ? { ...conversation, unread: 0 }
+              : conversation,
+          ),
+        );
+      } catch {
+        failedReadReceiptsRef.current.set(conversationId, {
+          messageId,
+          retryAfter: Date.now() + 7_000,
+        });
+      } finally {
+        if (
+          pendingReadReceiptsRef.current.get(conversationId) === messageId
+        ) {
+          pendingReadReceiptsRef.current.delete(conversationId);
+        }
+      }
+    },
+    [],
+  );
 
   const loadConversationMessagePage = useCallback(
     async (
@@ -4009,6 +4341,15 @@ export function DChatShell({
             ? current
             : [...current, conversationId],
         );
+        if (!prepend && cursor === null) {
+          const latestServerMessage = payload.messages.at(-1);
+          if (latestServerMessage) {
+            void markVisibleConversationRead(
+              conversationId,
+              latestServerMessage.id,
+            );
+          }
+        }
       } catch {
         if (!silent) setToast("Не удалось загрузить историю переписки");
       } finally {
@@ -4019,7 +4360,7 @@ export function DChatShell({
         }
       }
     },
-    [apiViewerId],
+    [apiViewerId, markVisibleConversationRead],
   );
 
   useEffect(() => {
@@ -4803,29 +5144,70 @@ export function DChatShell({
     }
   };
 
-  const toggleSelectedMuted = () => {
+  const toggleSelectedMuted = async () => {
+    if (
+      selected.id === emptyWorkspaceConversation.id ||
+      mutingConversationIds.includes(selected.id)
+    ) {
+      return;
+    }
+    const conversationId = selected.id;
+    const nextMuted = !selected.muted;
     setConversationItems((current) =>
       current.map((conversation) =>
-        conversation.id === selected.id
-          ? { ...conversation, muted: !conversation.muted }
+        conversation.id === conversationId
+          ? { ...conversation, muted: nextMuted }
           : conversation,
       ),
     );
-    showToast(selected.muted ? "Уведомления включены" : "Чат без звука");
+    if (dataMode !== "api" || selected.source !== "api") {
+      showToast(nextMuted ? "Чат без звука" : "Уведомления включены");
+      return;
+    }
+
+    setMutingConversationIds((current) => [...current, conversationId]);
+    try {
+      const response = await fetch(
+        `/api/conversations/${encodeURIComponent(
+          conversationId,
+        )}/notification-preferences`,
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            mode: nextMuted ? "muted" : "all",
+            mutedUntil: null,
+          }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(`Notification preferences returned ${response.status}`);
+      }
+      showToast(nextMuted ? "Чат без звука" : "Уведомления включены");
+    } catch {
+      setConversationItems((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId
+            ? { ...conversation, muted: !nextMuted }
+            : conversation,
+        ),
+      );
+      showToast("Не удалось изменить уведомления этого чата");
+    } finally {
+      setMutingConversationIds((current) =>
+        current.filter((id) => id !== conversationId),
+      );
+    }
   };
 
   const archiveSelectedConversation = () => {
-    const nextConversation = conversationItems.find(
-      (conversation) =>
-        conversation.id !== selected.id &&
-        !archivedIds.includes(conversation.id),
-    );
     setArchivedIds((current) => [...current, selected.id]);
-    if (nextConversation) {
-      setSelectedId(nextConversation.id);
-    } else {
-      setMobileView("list");
-    }
+    setSelectedId("");
+    setMobileView("list");
     setDetailsOpen(false);
     showToast("Чат перемещён в архив");
   };
@@ -4859,9 +5241,9 @@ export function DChatShell({
         delete next[selected.id];
         return next;
       });
-      setSelectedId(remaining[0]?.id ?? "");
+      setSelectedId("");
       setDetailsOpen(false);
-      if (remaining.length === 0) setMobileView("list");
+      setMobileView("list");
       showToast("Чат удалён");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Не удалось удалить чат");
@@ -5105,6 +5487,7 @@ export function DChatShell({
             <IconButton
               label="Новый чат"
               onClick={openNewConversationDialog}
+              disabled={workspaceLoading || Boolean(workspaceError)}
             >
               <CirclePlus size={19} />
             </IconButton>
@@ -5114,6 +5497,7 @@ export function DChatShell({
             type="button"
             className="sidebar-directory-button"
             onClick={openDirectory}
+            disabled={workspaceLoading || Boolean(workspaceError)}
           >
             <span className="sidebar-directory-icon">
               <Users size={18} />
@@ -5144,6 +5528,7 @@ export function DChatShell({
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Поиск по чатам"
               aria-label="Поиск по чатам"
+              disabled={workspaceLoading || Boolean(workspaceError)}
             />
             {query ? (
               <button
@@ -5171,6 +5556,7 @@ export function DChatShell({
                 type="button"
                 className={filter === value ? "active" : ""}
                 onClick={() => setFilter(value)}
+                disabled={workspaceLoading || Boolean(workspaceError)}
               >
                 {label}
                 {value === "unread" && unreadTotal > 0 && (
@@ -5181,7 +5567,36 @@ export function DChatShell({
           </nav>
 
           <div className="conversation-list">
-            {visibleConversations.length > 0 ? (
+            {workspaceLoading ? (
+              <div className="empty-search" role="status">
+                <Clock3 size={24} />
+                <strong>Загружаем чаты…</strong>
+                <span>Получаем актуальное рабочее пространство</span>
+              </div>
+            ) : workspaceError ? (
+              <div className="empty-search workspace-list-error" role="alert">
+                <Wifi size={24} />
+                <strong>{workspaceError.title}</strong>
+                <span>{workspaceError.message}</span>
+                <div className="workspace-state-actions">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setWorkspaceLoadAttempt((attempt) => attempt + 1)
+                    }
+                  >
+                    Повторить
+                  </button>
+                  {(workspaceError.kind === "signed-out" ||
+                    workspaceError.kind === "access") &&
+                    onRequestSignOut && (
+                      <button type="button" onClick={onRequestSignOut}>
+                        Сменить аккаунт
+                      </button>
+                    )}
+                </div>
+              </div>
+            ) : visibleConversations.length > 0 ? (
               visibleConversations.map((conversation) => (
                 <button
                   type="button"
@@ -5222,6 +5637,12 @@ export function DChatShell({
                   </span>
                 </button>
               ))
+            ) : conversationItems.length === 0 ? (
+              <div className="empty-search">
+                <MessageCircleMore size={24} />
+                <strong>Пока нет чатов</strong>
+                <span>Создайте личный диалог или рабочую группу</span>
+              </div>
             ) : (
               <div className="empty-search">
                 <Search size={24} />
@@ -5355,6 +5776,8 @@ export function DChatShell({
         </aside>
 
         <section className="chat-stage">
+          {hasSelectedConversation ? (
+            <>
           <header className="chat-header">
             <IconButton
               label={
@@ -5465,6 +5888,35 @@ export function DChatShell({
               </IconButton>
             </div>
           </header>
+
+          {selectedPinnedMessage && (
+            <button
+              type="button"
+              className="pinned-message"
+              onClick={scrollToPinnedMessage}
+              aria-label="Перейти к закреплённой теме"
+            >
+              <span className="pin-icon" aria-hidden="true">
+                <Pin size={15} />
+              </span>
+              <span>
+                <strong>
+                  Закреплённая тема · {selectedPinnedMessage.sender.displayName}
+                </strong>
+                <small>
+                  {selectedPinnedMessage.body ||
+                    (selectedPinnedMessage.kind === "video"
+                      ? "Видеосообщение"
+                      : selectedPinnedMessage.kind === "voice"
+                        ? "Голосовое сообщение"
+                        : selectedPinnedMessage.kind === "file"
+                          ? "Файл"
+                          : "Сообщение")}
+                </small>
+              </span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          )}
 
           {messageSearchOpen && (
             <div className="message-search-panel">
@@ -6068,7 +6520,7 @@ export function DChatShell({
                         type="button"
                         className="recorder-cancel"
                         disabled={mediaUploading}
-                        onClick={() => setPendingMedia(null)}
+                        onClick={() => discardPendingMedia()}
                       >
                         <Trash2 size={17} />
                         Удалить
@@ -6076,7 +6528,7 @@ export function DChatShell({
                       <button
                         type="button"
                         className="recorder-send"
-                        disabled={mediaUploading}
+                        disabled={mediaUploading || selected.canPost === false}
                         onClick={() => void uploadPendingMedia()}
                       >
                         <Send size={17} />
@@ -6354,6 +6806,8 @@ export function DChatShell({
                   }
                   disabled={
                     featureFlags.video_messages === false ||
+                    selected.canPost === false ||
+                    mediaUploading ||
                     Boolean(recordingKind || recordingRequestKind)
                   }
                   className={
@@ -6385,6 +6839,8 @@ export function DChatShell({
                   active={recordingKind === "voice"}
                   disabled={Boolean(
                     featureFlags.voice_messages === false ||
+                      selected.canPost === false ||
+                      mediaUploading ||
                       recordingRequestKind ||
                       (recordingKind && recordingKind !== "voice"),
                   )}
@@ -6409,6 +6865,71 @@ export function DChatShell({
               DChat · рабочая переписка
             </span>
           </form>
+            </>
+          ) : (
+            <div
+              className="workspace-placeholder"
+              role={workspaceError ? "alert" : "status"}
+              aria-live="polite"
+            >
+              <div className="empty-workspace-card">
+                <span className="brand-mark" aria-hidden="true">
+                  D
+                </span>
+                <strong>
+                  {workspaceLoading
+                    ? "Загружаем рабочие чаты…"
+                    : workspaceError
+                      ? workspaceError.title
+                      : conversationItems.length === 0
+                        ? "Начните первый рабочий диалог"
+                        : "Выберите чат"}
+                </strong>
+                <small>
+                  {workspaceLoading
+                    ? "Синхронизируем список разговоров и сообщения."
+                    : workspaceError
+                      ? workspaceError.message
+                      : conversationItems.length === 0
+                        ? "Создайте личный диалог или группу и добавьте участников."
+                        : "Откройте нужный разговор из списка слева — DChat не выбирает его за вас."}
+                </small>
+                {workspaceError ? (
+                  <div className="workspace-state-actions">
+                    <button
+                      type="button"
+                      className="primary-action"
+                      onClick={() =>
+                        setWorkspaceLoadAttempt((attempt) => attempt + 1)
+                      }
+                    >
+                      Повторить загрузку
+                    </button>
+                    {(workspaceError.kind === "signed-out" ||
+                      workspaceError.kind === "access") &&
+                      onRequestSignOut && (
+                        <button
+                          type="button"
+                          className="workspace-secondary-action"
+                          onClick={onRequestSignOut}
+                        >
+                          Сменить аккаунт
+                        </button>
+                      )}
+                  </div>
+                ) : !workspaceLoading && conversationItems.length === 0 ? (
+                  <button
+                    type="button"
+                    className="primary-action"
+                    onClick={openNewConversationDialog}
+                  >
+                    <CirclePlus size={18} />
+                    Создать чат
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          )}
         </section>
 
         <aside className="context-panel" id="conversation-context-panel">
@@ -6457,7 +6978,8 @@ export function DChatShell({
               <button
                 type="button"
                 className={selected.muted ? "is-active" : ""}
-                onClick={toggleSelectedMuted}
+                disabled={mutingConversationIds.includes(selected.id)}
+                onClick={() => void toggleSelectedMuted()}
               >
                 <Bell size={17} />
                 <small>{selected.muted ? "Без звука" : "Уведомления"}</small>
@@ -7929,6 +8451,37 @@ export function DChatShell({
             Копировать
             <kbd>Ctrl C</kbd>
           </button>
+          {canManageSelectedPin && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={
+                pinBusyConversationIds.includes(selected.id) ||
+                activeMenuMessage.id.startsWith("local-") ||
+                activeMenuMessage.status === "pending" ||
+                activeMenuMessage.status === "failed" ||
+                (activeMenuMessage.recordStatus !== undefined &&
+                  activeMenuMessage.recordStatus !== "visible" &&
+                  activeMenuMessage.recordStatus !== "edited")
+              }
+              onClick={() =>
+                void updatePinnedMessage(
+                  selectedPinnedMessage?.id === activeMenuMessage.id
+                    ? null
+                    : activeMenuMessage,
+                )
+              }
+            >
+              {selectedPinnedMessage?.id === activeMenuMessage.id ? (
+                <PinOff size={17} />
+              ) : (
+                <Pin size={17} />
+              )}
+              {selectedPinnedMessage?.id === activeMenuMessage.id
+                ? "Открепить"
+                : "Закрепить тему"}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

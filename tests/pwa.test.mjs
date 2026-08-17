@@ -53,7 +53,7 @@ async function loadServiceWorker(overrides = {}) {
     clients: {
       async claim() {},
       async matchAll() {
-        return [];
+        return overrides.windowClients ?? [];
       },
       async openWindow() {},
     },
@@ -255,4 +255,97 @@ test("push notifications hide message previews and reject external URLs by defau
   assert.equal(sw.notifications[0].title, "D_Chat");
   assert.doesNotMatch(sw.notifications[0].options.body, /Секретный/);
   assert.equal(sw.notifications[0].options.data.url, "/");
+});
+
+test("privacy-safe incoming call push remains identifiable without a preview", async () => {
+  const sw = await loadServiceWorker();
+  let pending;
+
+  sw.listeners.get("push")({
+    data: {
+      json() {
+        return {
+          type: "call",
+          preview: false,
+          title: "Скрытое имя",
+          body: "Скрытый звонок",
+          url: "/?source=notification&conversation=conv_test",
+        };
+      },
+    },
+    waitUntil(value) {
+      pending = value;
+    },
+  });
+
+  await pending;
+  assert.equal(sw.notifications[0].title, "D_Chat");
+  assert.match(sw.notifications[0].options.body, /Входящий звонок/u);
+  assert.doesNotMatch(sw.notifications[0].options.body, /Скрыт/u);
+  assert.equal(
+    sw.notifications[0].options.data.url,
+    "/?source=notification&conversation=conv_test",
+  );
+});
+
+test("a focused same-origin client suppresses the OS notification and receives metadata only", async () => {
+  const foregroundMessages = [];
+  const sw = await loadServiceWorker({
+    windowClients: [
+      {
+        focused: true,
+        url: "https://dchat.test/",
+        visibilityState: "visible",
+        postMessage(message) {
+          foregroundMessages.push(message);
+        },
+      },
+      {
+        focused: true,
+        url: "https://other.test/",
+        visibilityState: "visible",
+        postMessage() {
+          throw new Error("Cross-origin clients must not receive push metadata.");
+        },
+      },
+    ],
+  });
+  let pending;
+
+  sw.listeners.get("push")({
+    data: {
+      json() {
+        return {
+          type: "message",
+          preview: true,
+          title: "Секретное имя",
+          body: "Секретный текст",
+          tag: "dchat-conversation-conv_test",
+          timestamp: 1_800_000_000_000,
+          url: "/?source=notification&conversation=conv_test",
+        };
+      },
+    },
+    waitUntil(value) {
+      pending = value;
+    },
+  });
+
+  await pending;
+  assert.deepEqual(sw.notifications, []);
+  assert.equal(foregroundMessages.length, 1);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(foregroundMessages[0])),
+    {
+      type: "PUSH_RECEIVED",
+      notification: {
+        type: "message",
+        url: "/?source=notification&conversation=conv_test",
+        tag: "dchat-conversation-conv_test",
+        timestamp: 1_800_000_000_000,
+      },
+    },
+  );
+  assert.equal("title" in foregroundMessages[0].notification, false);
+  assert.equal("body" in foregroundMessages[0].notification, false);
 });

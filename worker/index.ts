@@ -2,10 +2,15 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { cleanupExpiredCallState } from "../lib/server/call-maintenance";
+import { dispatchNotificationOutboxBatch } from "../lib/server/notification-dispatch";
 
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  DCHAT_AUTH_SECRET?: string;
+  DCHAT_VAPID_PUBLIC_KEY?: string;
+  DCHAT_VAPID_PRIVATE_KEY?: string;
+  DCHAT_VAPID_SUBJECT?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -36,6 +41,13 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === INTERNAL_SCHEDULE_PATH) {
+      return withSecurityHeaders(
+        await handleInternalScheduledRequest(request, env),
+        request,
+      );
+    }
+
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
       const response = await handleImageOptimization(request, {
@@ -49,6 +61,13 @@ const worker = {
     }
 
     const response = await handler.fetch(request, env, ctx);
+    if (response.ok && isNotificationDispatchMutation(request, url)) {
+      ctx.waitUntil(
+        dispatchNotificationOutboxBatch(env.DB, env).catch(() => {
+          console.error("Notification outbox dispatch failed.");
+        }),
+      );
+    }
     return withSecurityHeaders(response, request);
   },
   async scheduled(
@@ -57,10 +76,108 @@ const worker = {
     ctx: ExecutionContext,
   ): Promise<void> {
     ctx.waitUntil(
-      cleanupExpiredCallState(env.DB, { deleteExpiredEvents: true }),
+      runScheduledMaintenance(env).catch(() => {
+        console.error("Scheduled DChat maintenance failed.");
+      }),
     );
   },
 };
+
+const INTERNAL_SCHEDULE_PATH = "/__dchat_internal_scheduled";
+const INTERNAL_SCHEDULE_CONTEXT = "dchat-internal-scheduler-v1";
+const INTERNAL_SCHEDULE_HEADER = "x-dchat-scheduler-token";
+
+async function handleInternalScheduledRequest(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  if (
+    request.method !== "POST" ||
+    !(await hasValidInternalScheduleToken(request, env.DCHAT_AUTH_SECRET))
+  ) {
+    return new Response(null, {
+      status: 404,
+      headers: { "cache-control": "no-store" },
+    });
+  }
+
+  try {
+    await runScheduledMaintenance(env);
+    return new Response(null, {
+      status: 204,
+      headers: { "cache-control": "no-store" },
+    });
+  } catch {
+    console.error("Internal DChat maintenance failed.");
+    return new Response(null, {
+      status: 503,
+      headers: { "cache-control": "no-store", "retry-after": "60" },
+    });
+  }
+}
+
+async function runScheduledMaintenance(env: Env): Promise<void> {
+  await Promise.all([
+    cleanupExpiredCallState(env.DB, { deleteExpiredEvents: true }),
+    dispatchNotificationOutboxBatch(env.DB, env),
+  ]);
+}
+
+async function hasValidInternalScheduleToken(
+  request: Request,
+  secret: string | undefined,
+): Promise<boolean> {
+  const normalizedSecret = secret?.trim() ?? "";
+  const provided = request.headers.get(INTERNAL_SCHEDULE_HEADER) ?? "";
+  if (new TextEncoder().encode(normalizedSecret).byteLength < 32 || !provided) {
+    return false;
+  }
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(normalizedSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = new Uint8Array(
+    await crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(INTERNAL_SCHEDULE_CONTEXT),
+    ),
+  );
+  const expected = bytesToBase64Url(signature);
+  return timingSafeAsciiEqual(provided, expected);
+}
+
+function bytesToBase64Url(value: Uint8Array): string {
+  let binary = "";
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/gu, "-")
+    .replace(/\//gu, "_")
+    .replace(/=+$/u, "");
+}
+
+function timingSafeAsciiEqual(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let mismatch = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    mismatch |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return mismatch === 0;
+}
+
+function isNotificationDispatchMutation(
+  request: Request,
+  url: URL,
+): boolean {
+  return (
+    request.method === "POST" &&
+    /^\/api\/conversations\/[^/]+\/(?:messages|calls)$/u.test(url.pathname)
+  );
+}
 
 function withSecurityHeaders(response: Response, request: Request): Response {
   const headers = new Headers(response.headers);

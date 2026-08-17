@@ -18,10 +18,7 @@ import { normalizeIdentityEmail } from "./auth";
 import { consumeAuthRateLimit } from "./auth-rate-limit";
 import { ApiError, requiredString } from "./http";
 import { isUniqueConstraintError } from "./idempotency";
-import {
-  resolveOwnerBootstrap,
-  resolveRegistrationTenant,
-} from "./registration";
+import { resolveOwnerBootstrap, resolveRegistrationTenant } from "./registration";
 
 const AUTH_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1_000;
 const DUMMY_PASSWORD_HASH =
@@ -112,6 +109,13 @@ export async function registerLocalAccount(
   const registrationTenant =
     ownerBootstrap ?? (await resolveRegistrationTenant());
   const tenantId = registrationTenant.id;
+  // A password proves knowledge of a secret chosen during signup, but it does
+  // not prove ownership of the supplied email address. Until local email
+  // verification exists, only the one-time configured owner bootstrap may be
+  // activated immediately. Verified OAuth and trusted Sites identities use
+  // their separate admission paths.
+  const approvalRequired = !ownerBootstrap;
+  const activateImmediately = Boolean(ownerBootstrap);
   const userId = `user_${crypto.randomUUID()}`;
   const accountId = `auth_${crypto.randomUUID()}`;
   const viewer = {
@@ -122,8 +126,8 @@ export async function registerLocalAccount(
     avatarUrl: null,
     role: ownerBootstrap ? ("owner" as const) : ("member" as const),
     accountType: "internal" as const,
-    status: ownerBootstrap ? ("active" as const) : ("invited" as const),
-    lastSeenAt: ownerBootstrap ? now : null,
+    status: activateImmediately ? ("active" as const) : ("invited" as const),
+    lastSeenAt: activateImmediately ? now : null,
     createdAt: now,
     updatedAt: now,
   } satisfies typeof users.$inferInsert;
@@ -137,7 +141,7 @@ export async function registerLocalAccount(
     passwordHash,
     createdAt: now,
     updatedAt: now,
-    lastLoginAt: ownerBootstrap ? now : null,
+    lastLoginAt: activateImmediately ? now : null,
   });
   const requestWrite = db.insert(authRequests).values({
     scope: "local.register",
@@ -161,7 +165,7 @@ export async function registerLocalAccount(
     metadataJson: JSON.stringify({
       requestId,
       method: "local",
-      approvalRequired: !ownerBootstrap,
+      approvalRequired,
       ownerBootstrap: Boolean(ownerBootstrap),
     }),
     occurredAt: now,
@@ -252,14 +256,15 @@ export async function authenticateLocalAccount(
       "This D_Chat workspace is not active.",
     );
   }
-  if (account.viewer.status === "invited") {
+  const viewer = account.viewer;
+  if (viewer.status === "invited") {
     throw new ApiError(
       403,
       "ACCOUNT_PENDING_APPROVAL",
       "An administrator must approve this DChat account before sign-in.",
     );
   }
-  if (account.viewer.status !== "active") {
+  if (viewer.status !== "active") {
     throw new ApiError(
       403,
       "ACCOUNT_DISABLED",
@@ -276,20 +281,20 @@ export async function authenticateLocalAccount(
     getDb()
       .update(users)
       .set({ lastSeenAt: now, updatedAt: now })
-      .where(eq(users.id, account.viewer.id)),
+      .where(eq(users.id, viewer.id)),
     getDb().insert(auditLog).values({
       id: `audit_${crypto.randomUUID()}`,
-      tenantId: account.viewer.tenantId,
-      actorId: account.viewer.id,
+      tenantId: viewer.tenantId,
+      actorId: viewer.id,
       action: "auth.local.login",
       entityType: "user",
-      entityId: account.viewer.id,
+      entityId: viewer.id,
       metadataJson: JSON.stringify({ requestId, method: "local" }),
       occurredAt: now,
     }),
   ]);
 
-  return { ...account.viewer, lastSeenAt: now, updatedAt: now };
+  return { ...viewer, lastSeenAt: now, updatedAt: now };
 }
 
 async function recoverConfiguredOwnerPassword(

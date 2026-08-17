@@ -15,6 +15,7 @@ import {
   callParticipants,
   calls,
   members,
+  notificationOutbox,
   users,
   type Call,
   type CallEvent,
@@ -297,11 +298,29 @@ export async function startCall(
     createdAt: now,
     updatedAt: now,
   })) satisfies (typeof callParticipants.$inferInsert)[];
+  const invitedUserId = participantRows.find(
+    ({ state }) => state === "invited",
+  )!.userId;
+  const notificationRow = {
+    id: `notification_${crypto.randomUUID()}`,
+    tenantId: viewer.tenantId,
+    recipientUserId: invitedUserId,
+    conversationId,
+    actorUserId: viewer.id,
+    eventKind: "call" as const,
+    entityId: callId,
+    status: "pending" as const,
+    attempts: 0,
+    availableAt: now,
+    createdAt: now,
+    updatedAt: now,
+  } satisfies typeof notificationOutbox.$inferInsert;
   try {
     const db = getDb();
     await db.batch([
       db.insert(calls).values(callRow),
       db.insert(callParticipants).values(participantRows),
+      db.insert(notificationOutbox).values(notificationRow),
       db.insert(callEvents).values({
         id: eventId,
         tenantId: viewer.tenantId,
@@ -458,9 +477,34 @@ export async function listCallEvents(
   callId: string,
   cursorValue: string | null,
   limit: number,
-): Promise<{ events: PublicCallEvent[]; cursor: string | null }> {
+): Promise<{
+  call: PublicCall;
+  events: PublicCallEvent[];
+  cursor: string | null;
+}> {
+  // Authorize the caller before tenant-scoped maintenance, then reload the
+  // lease so every poll reports state written by cleanup or another client.
   await requireCallAccess(viewer, callId, true);
   await maybeCleanupExpiredCallState(getD1Binding(), viewer.tenantId);
+  let access = await requireCallAccess(viewer, callId, true);
+  if (callLeaseIsPastDue(access.call)) {
+    // The isolate-wide lazy-cleanup gate can have been consumed by another
+    // tenant. Expire this tenant synchronously once its polled lease is due.
+    await cleanupExpiredCallState(getD1Binding(), {
+      tenantId: viewer.tenantId,
+      deleteExpiredEvents: false,
+    });
+    access = await requireCallAccess(viewer, callId, true);
+  }
+  if (access.call.status === "expired" || callLeaseIsPastDue(access.call)) {
+    const call = toPublicCall(access.call);
+    throw new ApiError(
+      410,
+      "CALL_EXPIRED",
+      "This call has expired.",
+      { call },
+    );
+  }
   const cursor = cursorValue ? decodeEventCursor(cursorValue) : null;
   const rows = await getDb()
     .select()
@@ -486,12 +530,23 @@ export async function listCallEvents(
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   return {
+    call: toPublicCall(access.call),
     events: page.map(toPublicCallEvent),
     cursor:
       page.length > 0
         ? encodeEventCursor(page[page.length - 1]!)
         : cursorValue,
   };
+}
+
+function callLeaseIsPastDue(
+  call: Pick<Call, "status" | "expiresAt">,
+  now = Date.now(),
+): boolean {
+  return (
+    (call.status === "ringing" || call.status === "active") &&
+    Date.parse(call.expiresAt) <= now
+  );
 }
 
 export async function relayCallSignal(
