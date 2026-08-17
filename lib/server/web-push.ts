@@ -264,10 +264,11 @@ export async function sendWebPush(
     vapid,
     options.now ?? Date.now(),
   );
+  const timeout = createTimeoutSignal(timeoutMs);
   const request = new Request(subscription.endpoint, {
     method: "POST",
     redirect: "error",
-    signal: createTimeoutSignal(timeoutMs),
+    signal: timeout.signal,
     headers: {
       authorization,
       "content-encoding": "aes128gcm",
@@ -289,6 +290,8 @@ export async function sendWebPush(
       retryable: true,
       retryAfter: null,
     };
+  } finally {
+    timeout.cancel();
   }
 
   const expired = response.status === 404 || response.status === 410;
@@ -305,13 +308,16 @@ export async function sendWebPush(
   };
 }
 
-function createTimeoutSignal(timeoutMs: number): AbortSignal {
-  if (typeof AbortSignal.timeout === "function") {
-    return AbortSignal.timeout(timeoutMs);
-  }
+function createTimeoutSignal(timeoutMs: number): {
+  signal: AbortSignal;
+  cancel: () => void;
+} {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), timeoutMs);
-  return controller.signal;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    cancel: () => clearTimeout(timer),
+  };
 }
 
 async function encryptPayload(
