@@ -312,7 +312,11 @@ test("notification outbox is recipient-scoped, preference-aware and consumed by 
     dispatcher,
     /\?source=notification&conversation=/u,
   );
-  assert.match(worker, /dispatchNotificationOutboxBatch\(env\.DB, env\)/u);
+  assert.match(
+    worker,
+    /dispatchNotificationOutboxBatch\(getD1Binding\(\), env\)/u,
+  );
+  assert.doesNotMatch(worker, /dispatchNotificationOutboxBatch\(env\.DB/u);
   assert.match(worker, /response\.ok && isNotificationDispatchMutation/u);
   assert.match(worker, /ctx\.waitUntil\(/u);
   assert.match(worker, /\(\?:messages\|calls\)\$/u);

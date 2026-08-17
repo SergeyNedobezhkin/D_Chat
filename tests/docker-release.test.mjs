@@ -311,7 +311,12 @@ test("call cleanup and push retry dispatch are scheduled every minute", async ()
   assert.match(maintenance, /LAZY_CLEANUP_INTERVAL_MS = 60_000/);
   assert.match(maintenance, /tenant_id = \? AND active_key = 'active'/);
   assert.match(worker, /async scheduled\(/);
-  assert.match(worker, /cleanupExpiredCallState\(env\.DB/);
+  assert.match(worker, /import \{ getD1Binding \} from "\.\.\/db"/);
+  assert.match(worker, /const database = getD1Binding\(\)/);
+  assert.match(worker, /cleanupExpiredCallState\(database/);
+  assert.match(worker, /dispatchNotificationOutboxBatch\(database, env\)/);
+  assert.match(worker, /dispatchNotificationOutboxBatch\(getD1Binding\(\), env\)/);
+  assert.doesNotMatch(worker, /(?:cleanupExpiredCallState|dispatchNotificationOutboxBatch)\(env\.DB/);
   assert.match(worker, /INTERNAL_SCHEDULE_PATH = "\/__dchat_internal_scheduled"/);
   assert.match(worker, /x-dchat-scheduler-token/);
   assert.match(worker, /name: "HMAC", hash: "SHA-256"/);

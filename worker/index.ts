@@ -3,6 +3,7 @@ import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } fr
 import handler from "vinext/server/app-router-entry";
 import { cleanupExpiredCallState } from "../lib/server/call-maintenance";
 import { dispatchNotificationOutboxBatch } from "../lib/server/notification-dispatch";
+import { getD1Binding } from "../db";
 
 interface Env {
   ASSETS: Fetcher;
@@ -63,7 +64,7 @@ const worker = {
     const response = await handler.fetch(request, env, ctx);
     if (response.ok && isNotificationDispatchMutation(request, url)) {
       ctx.waitUntil(
-        dispatchNotificationOutboxBatch(env.DB, env).catch(() => {
+        dispatchNotificationOutboxBatch(getD1Binding(), env).catch(() => {
           console.error("Notification outbox dispatch failed.");
         }),
       );
@@ -117,9 +118,13 @@ async function handleInternalScheduledRequest(
 }
 
 async function runScheduledMaintenance(env: Env): Promise<void> {
+  // Timeweb routes D1-compatible queries to durable libSQL through
+  // getD1Binding(). Using env.DB here would target Wrangler's disposable local
+  // database, which intentionally has no schema when remote storage is enabled.
+  const database = getD1Binding();
   await Promise.all([
-    cleanupExpiredCallState(env.DB, { deleteExpiredEvents: true }),
-    dispatchNotificationOutboxBatch(env.DB, env),
+    cleanupExpiredCallState(database, { deleteExpiredEvents: true }),
+    dispatchNotificationOutboxBatch(database, env),
   ]);
 }
 
