@@ -107,6 +107,10 @@ test("builds the DChat workspace instead of the starter", async () => {
     pinnedContrastStyles,
     /\.incoming-call-card\s*\{[\s\S]*?color-scheme:\s*light;[\s\S]*?rgba\(255, 255, 255, 0\.98\);/,
   );
+  assert.match(
+    pinnedContrastStyles,
+    /\.day-divider\s*\{[\s\S]*?position:\s*relative;[\s\S]*?top:\s*auto;/,
+  );
   assert.match(shell, /DChat/);
   assert.doesNotMatch(shell, /Проект Север/);
   assert.doesNotMatch(shell, /Команда продукта/);

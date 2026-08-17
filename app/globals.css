@@ -10032,3 +10032,11 @@ body,
 .incoming-call-card em {
   color: #6b657d;
 }
+
+/* Day labels remain in document flow. A sticky label can cover the first
+   message when a pinned topic reduces the mobile chat viewport. */
+.day-divider {
+  position: relative;
+  top: auto;
+  z-index: 1;
+}
