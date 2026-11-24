@@ -43,7 +43,7 @@ if [ -z "${DCHAT_LIBSQL_URL:-}" ]; then
 # receive just the missing migrations and fresh volumes still start at 0000.
 BASELINE_LOG="/tmp/dchat-baseline.log"
 set +e
-CI=1 timeout --signal=TERM --kill-after=2s 15s node "$WRANGLER" d1 execute DB \
+CI=1 timeout --signal=TERM --kill-after=2s 120s node "$WRANGLER" d1 execute DB \
   --local \
   --config "$MIGRATION_CONFIG" \
   --persist-to "$PERSISTENCE_ROOT" \
@@ -67,7 +67,7 @@ fi
 MIGRATIONS_LOG="/tmp/dchat-migrations.log"
 LAST_MIGRATION="$(node -e 'const fs=require("node:fs");const j=JSON.parse(fs.readFileSync("/app/migrations/meta/_journal.json","utf8"));process.stdout.write(j.entries.at(-1)?.tag||"")')"
 set +e
-CI=1 timeout --signal=TERM --kill-after=2s 15s node "$WRANGLER" d1 migrations apply DB \
+CI=1 timeout --signal=TERM --kill-after=2s 120s node "$WRANGLER" d1 migrations apply DB \
   --local \
   --config "$MIGRATION_CONFIG" \
   --persist-to "$PERSISTENCE_ROOT" >"$MIGRATIONS_LOG" 2>&1

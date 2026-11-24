@@ -17,9 +17,9 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({
-      // The production topology has one trusted ingress hop. Do not trust an
-      // arbitrary client-supplied X-Forwarded-For chain.
-      trustProxy: 1,
+      // The API is exposed only on loopback or through Caddy on private Docker
+      // networks. Trust forwarding headers only from those ingress addresses.
+      trustProxy: ["loopback", "linklocal", "uniquelocal"],
       logger: true,
       bodyLimit: 2 * 1024 * 1024,
     }),

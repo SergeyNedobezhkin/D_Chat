@@ -19,6 +19,7 @@ services:
       - ALL
     environment:
       NODE_ENV: production
+      CLOUDFLARE_CF_FETCH_ENABLED: "false"
       PORT: 3000
       DCHAT_AUTH_SECRET: ${DCHAT_AUTH_SECRET:?Set DCHAT_AUTH_SECRET in .env}
       DCHAT_PUBLIC_ORIGIN: http://localhost:${DCHAT_LOCAL_PORT:-3210}

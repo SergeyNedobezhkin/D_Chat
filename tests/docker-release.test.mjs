@@ -96,11 +96,12 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
   assert.match(dockerfile, /COPY --from=build \/workspace\/drizzle \.\/migrations/);
   assert.match(dockerfile, /docker\/d1-baseline\.sql/);
   for (const runtimeDockerfile of [dockerfile, timewebDockerfile]) {
-    assert.match(runtimeDockerfile, /wrangler@4\.120\.1/);
+    assert.match(runtimeDockerfile, /wrangler@4\.(?:120\.1|168\.0)/);
     assert.match(runtimeDockerfile, /--include=optional/);
     assert.match(runtimeDockerfile, /node -e "require\('workerd'\)"/);
     assert.doesNotMatch(runtimeDockerfile, /wrangler@4\.118\.0/);
   }
+  assert.match(timewebDockerfile, /wrangler@4\.120\.1/);
   assert.match(timewebDockerfile, /dchat-timeweb-runtime-npm-v3/);
   assert.match(
     timewebDockerfile,
@@ -153,7 +154,10 @@ test("Docker starts only after baseline detection and pending D1 migrations", as
       runnerPosition > serverPosition,
   );
   assert.match(entrypoint, /set -eu/);
-  assert.match(entrypoint, /timeout --signal=TERM --kill-after=2s 15s/);
+  assert.match(entrypoint, /timeout --signal=TERM --kill-after=2s 120s/);
+  assert.match(dockerfile, /wrangler@4\.168\.0/);
+  assert.match(dockerfile, /apt-get install -y --no-install-recommends ca-certificates/);
+  assert.match(await source("docker-compose.local.yml"), /CLOUDFLARE_CF_FETCH_ENABLED:\s*"false"/);
   assert.match(entrypoint, /BASELINE_STATUS/);
   assert.match(entrypoint, /MIGRATIONS_STATUS/);
   assert.match(entrypoint, /grep -q '\"success\": false'/);
