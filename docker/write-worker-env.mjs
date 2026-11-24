@@ -3,6 +3,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 const allowedEnvironment = [
   "NODE_ENV",
   "DCHAT_AUTH_SECRET",
+  "DCHAT_MAIL_PROVIDER",
+  "DCHAT_MAIL_API_KEY",
+  "DCHAT_MAIL_FROM",
   "DCHAT_LIBSQL_URL",
   "DCHAT_LIBSQL_AUTH_TOKEN",
   "DCHAT_S3_ENDPOINT",

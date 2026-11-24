@@ -29,12 +29,16 @@ type CallHistoryPanelProps = {
   active?: boolean;
   onBack?: () => void;
   onOpenConversation?: (conversationId: string) => void;
+  onCall?: (conversationId: string, mode: "audio" | "video") => void;
+  callDisabled?: boolean;
 };
 
 export function CallHistoryPanel({
   active = true,
   onBack,
   onOpenConversation,
+  onCall,
+  callDisabled = false,
 }: CallHistoryPanelProps) {
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
@@ -233,7 +237,7 @@ export function CallHistoryPanel({
               <h3 id={`call-day-${group.key}`}>{group.label}</h3>
               <ul className={styles.list} aria-label={`Звонки: ${group.label}`}>
                 {group.calls.map((call) => (
-                  <li key={call.id}>
+                  <li key={call.id} className={styles.callRow}>
                     <button
                       type="button"
                       className={styles.call}
@@ -259,6 +263,11 @@ export function CallHistoryPanel({
                         </small>
                       </span>
                     </button>
+                    {onCall && (
+                      <button type="button" className={styles.callback} disabled={callDisabled} onClick={() => onCall(call.conversation.id, call.mode)} aria-label={`${call.mode === "video" ? "Видеозвонок" : "Позвонить"}: ${call.peer.displayName}`}>
+                        {call.mode === "video" ? <Video size={20} /> : <Phone size={20} />}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

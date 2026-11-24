@@ -72,6 +72,18 @@ const schemaStatements = [
   `CREATE UNIQUE INDEX IF NOT EXISTS auth_accounts_provider_subject_uidx ON auth_accounts (provider, provider_subject)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS auth_accounts_user_provider_uidx ON auth_accounts (user_id, provider)`,
   `CREATE INDEX IF NOT EXISTS auth_accounts_user_idx ON auth_accounts (user_id)`,
+  `CREATE TABLE IF NOT EXISTS email_verifications (
+    challenge_hash TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES auth_accounts(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consumed_at TEXT
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS email_verifications_user_uidx ON email_verifications (user_id)`,
+  `CREATE INDEX IF NOT EXISTS email_verifications_expiry_idx ON email_verifications (expires_at)`,
   `CREATE TABLE IF NOT EXISTS auth_sessions (
     session_hash TEXT PRIMARY KEY NOT NULL,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

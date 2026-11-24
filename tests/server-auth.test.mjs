@@ -138,13 +138,13 @@ test("local signup fails closed while verified OAuth keeps the configured admiss
   assert.match(localAuth, /\("member" as const\)/);
   assert.match(localAuth, /accountType:\s*"internal" as const/);
   assert.match(localAuth, /\("invited" as const\)/);
-  assert.match(localAuth, /const approvalRequired = !ownerBootstrap/);
+  assert.match(localAuth, /const emailVerificationRequired = !ownerBootstrap/);
   assert.match(localAuth, /const activateImmediately = Boolean\(ownerBootstrap\)/);
   assert.doesNotMatch(localAuth, /isRegistrationApprovalRequired/);
   assert.doesNotMatch(localAuth, /auth\.local\.registered/);
-  assert.match(localAuth, /auth\.local\.access_requested/);
+  assert.match(localAuth, /auth\.local\.verification_requested/);
   assert.doesNotMatch(localAuth, /auth\.local\.access_activated/);
-  assert.match(localAuth, /ACCOUNT_PENDING_APPROVAL/);
+  assert.match(localAuth, /requireVerificationMail/);
   assert.match(localAuth, /auth\.local\.owner_bootstrap/);
   assert.match(localAuth, /DCHAT_BOOTSTRAP_OWNER_RECOVERY !== "enabled"/);
   assert.match(localAuth, /auth\.local\.owner_recovery/);
@@ -160,8 +160,8 @@ test("local signup fails closed while verified OAuth keeps the configured admiss
     "const token = await createAppSession",
   );
   assert.ok(pendingPosition > 0 && sessionPosition > pendingPosition);
-  assert.match(registerRoute, /status:\s*"pending"/);
-  assert.match(registerRoute, /status:\s*result\.deduplicated \? 200 : 202/);
+  assert.match(registerRoute, /issueEmailVerification\(request, result\.viewer\)/);
+  assert.match(registerRoute, /status:\s*202/);
 
   assert.match(oauth, /resolveRegistrationTenant\(\)/);
   assert.match(oauth, /const approvalRequired = isRegistrationApprovalRequired\(\)/);

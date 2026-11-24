@@ -175,6 +175,20 @@ export const users = sqliteTable(
   ],
 );
 
+export const emailVerifications = sqliteTable("email_verifications", {
+  challengeHash: text("challenge_hash").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  accountId: text("account_id").notNull().references(() => authAccounts.id, { onDelete: "cascade" }),
+  passwordHash: text("password_hash").notNull(),
+  codeHash: text("code_hash").notNull(),
+  expiresAt: text("expires_at").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  consumedAt: text("consumed_at"),
+}, (table) => [
+  uniqueIndex("email_verifications_user_uidx").on(table.userId),
+  index("email_verifications_expiry_idx").on(table.expiresAt),
+]);
+
 export const contacts = sqliteTable(
   "contacts",
   {

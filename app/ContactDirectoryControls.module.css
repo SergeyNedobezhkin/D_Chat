@@ -11,9 +11,9 @@
   align-items: center;
   gap: 7px;
   padding: 0 11px;
-  color: #50586d;
-  background: #f5f6f9;
-  border: 1px solid #e5e7ed;
+  color: var(--ui-muted);
+  background: var(--ui-surface-soft);
+  border: 1px solid var(--ui-border);
   border-radius: 13px;
   cursor: pointer;
   font: inherit;
@@ -25,18 +25,20 @@
 
 .desktopShortcut > svg {
   flex: 0 0 auto;
-  color: #6a60b9;
+  color: var(--ui-accent);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .desktopShortcut:hover:not(:disabled) {
-  color: #39317f;
-  background: #f0eef9;
-  border-color: #dfdbf3;
-  transform: translateY(-1px);
+  color: var(--ui-accent);
+  background: var(--ui-surface-soft);
+  border-color: var(--ui-border);
+}
 }
 
 .desktopShortcut:focus-visible {
-  outline: 3px solid rgb(105 91 205 / 23%);
+  outline: 3px solid rgb(8 127 116 / 23%);
   outline-offset: 2px;
 }
 

@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 const origin = process.env.DCHAT_VERIFY_ORIGIN ?? "http://localhost:3000";
 const adminEmail = process.env.DCHAT_VERIFY_ADMIN_EMAIL?.trim();
 const adminPassword = process.env.DCHAT_VERIFY_ADMIN_PASSWORD;
+const memberEmail = process.env.DCHAT_VERIFY_MEMBER_EMAIL?.trim();
+const memberPassword = process.env.DCHAT_VERIFY_MEMBER_PASSWORD;
 
-if (!adminEmail || !adminPassword) {
+if (!adminEmail || !adminPassword || !memberEmail || !memberPassword || adminEmail === memberEmail) {
   throw new Error(
-    "Set DCHAT_VERIFY_ADMIN_EMAIL and DCHAT_VERIFY_ADMIN_PASSWORD to an existing active DChat administrator.",
+    "Set DCHAT_VERIFY_ADMIN_EMAIL/PASSWORD and DCHAT_VERIFY_MEMBER_EMAIL/PASSWORD to two distinct active test accounts. This check creates test conversations and messages; use a QA environment.",
   );
 }
 
@@ -46,9 +48,6 @@ class Client {
 
 const admin = new Client();
 const member = new Client();
-const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
-const memberEmail = `release-member-${suffix}@dchat.test`;
-const password = `DChat-QA-${randomUUID()}!`;
 
 const adminAuth = (
   await admin.request("/api/auth/login", {
@@ -56,38 +55,10 @@ const adminAuth = (
     body: JSON.stringify({ email: adminEmail, password: adminPassword }),
   })
 ).payload;
-const registered = await member.request("/api/auth/register", {
-  method: "POST",
-  body: JSON.stringify({
-    email: memberEmail,
-    displayName: "Release Member",
-    password,
-    clientNonce: randomUUID(),
-  }),
-});
-if (
-  registered.status !== 202 ||
-  registered.payload.viewer?.status !== "invited" ||
-  registered.payload.approval?.status !== "pending"
-) {
-  throw new Error("Unverified local registration did not remain pending.");
-}
-const approved = (
-  await admin.request(
-    `/api/admin/users/${encodeURIComponent(registered.payload.viewer.id)}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ status: "active" }),
-    },
-  )
-).payload;
-if (approved.user?.status !== "active") {
-  throw new Error("Administrator did not activate the pending local account.");
-}
 const memberAuth = (
   await member.request("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: memberEmail, password }),
+    body: JSON.stringify({ email: memberEmail, password: memberPassword }),
   })
 ).payload;
 const conversation = (
@@ -243,8 +214,7 @@ if (requireRelay && !relayConfigured) {
 
 process.stdout.write(
   `${JSON.stringify({
-    registration: registered.payload.viewer.status,
-    approval: approved.user.status,
+    memberStatus: memberAuth.viewer.status,
     conversation: conversation.conversation.roomType,
     textMessage: textMessage.message.kind,
     videoMessage: videoMessage.message.kind,

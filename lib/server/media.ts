@@ -8,7 +8,7 @@ import {
   type User,
 } from "@/db/schema";
 import { requireConversationAccess, validateResourceId } from "./access";
-import { ApiError } from "./http";
+import { ApiError, readMultipartFormData } from "./http";
 import { requireFeatureEnabled } from "./feature-access";
 
 const PURPOSES = ["voice", "video-message", "attachment"] as const;
@@ -223,18 +223,16 @@ export async function uploadConversationMedia(
       "Upload must use multipart/form-data.",
     );
   }
-  const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (
-    Number.isFinite(declaredLength) &&
-    declaredLength > MIME_RULES.attachment.maxBytes + 1024 * 1024
-  ) {
-    throw new ApiError(413, "UPLOAD_TOO_LARGE", "Upload exceeds 100 MB.");
-  }
-
   let form: FormData;
   try {
-    form = await request.formData();
-  } catch {
+    form = await readMultipartFormData(
+      request,
+      MIME_RULES.attachment.maxBytes + 1024 * 1024,
+      () =>
+        new ApiError(413, "UPLOAD_TOO_LARGE", "Upload exceeds 100 MB."),
+    );
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(400, "INVALID_MULTIPART", "Upload body is invalid.");
   }
   const file = form.get("file");

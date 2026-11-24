@@ -84,11 +84,11 @@ test("desktop sidebar keeps contacts reachable while mobile uses bottom navigati
     source("app/ContactDirectoryControls.module.css"),
   ]);
 
-  assert.match(shell, /contactDirectoryStyles\.desktopShortcut/u);
+  assert.match(shell, /className="section-nav"/u);
   assert.match(
     shell,
-    /className=\{contactDirectoryStyles\.desktopShortcut\}[\s\S]*?onClick=\{openDirectory\}/u,
+    /className="section-nav"[\s\S]*?onClick=\{openDirectory\}/u,
   );
-  assert.match(shell, /aria-label="Открыть контакты"/u);
+  assert.match(shell, /aria-label="Разделы DChat"/u);
   assert.match(styles, /@media \(max-width: 767px\)[\s\S]*?display: none/u);
 });

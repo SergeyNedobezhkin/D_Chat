@@ -58,6 +58,7 @@ COPY docker/run-worker.mjs /usr/local/lib/dchat/run-worker.mjs
 COPY docker/libsql-proxy.mjs /usr/local/lib/dchat/libsql-proxy.mjs
 COPY docker/s3-proxy.mjs /usr/local/lib/dchat/s3-proxy.mjs
 COPY docker/d1-baseline.sql /usr/local/lib/dchat/d1-baseline.sql
+COPY docker/healthcheck.mjs /usr/local/lib/dchat/healthcheck.mjs
 
 RUN mkdir -p \
       /data/wrangler \
@@ -80,7 +81,7 @@ USER node
 
 EXPOSE 3000
 
-HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["sh", "-c", "kill -0 1"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+  CMD ["node", "/usr/local/lib/dchat/healthcheck.mjs"]
 
 ENTRYPOINT ["/usr/local/bin/dchat-web"]

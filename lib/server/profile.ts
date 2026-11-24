@@ -1,7 +1,12 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, getMediaBinding } from "@/db";
 import { auditLog, users, type User } from "@/db/schema";
-import { ApiError, optionalString, requiredString } from "./http";
+import {
+  ApiError,
+  optionalString,
+  requiredString,
+  readMultipartFormData,
+} from "./http";
 
 const PRESENCE_STATES = ["available", "focus", "away", "dnd"] as const;
 const ACCENT_COLORS = [
@@ -196,18 +201,15 @@ export async function uploadViewerAvatar(
       "Avatar upload must use multipart/form-data.",
     );
   }
-  const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (
-    Number.isFinite(declaredLength) &&
-    declaredLength > AVATAR_MAX_BYTES + 256 * 1024
-  ) {
-    throw new ApiError(413, "AVATAR_TOO_LARGE", "Avatar exceeds 5 MB.");
-  }
-
   let form: FormData;
   try {
-    form = await request.formData();
-  } catch {
+    form = await readMultipartFormData(
+      request,
+      AVATAR_MAX_BYTES + 256 * 1024,
+      () => new ApiError(413, "AVATAR_TOO_LARGE", "Avatar exceeds 5 MB."),
+    );
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(400, "INVALID_MULTIPART", "Avatar body is invalid.");
   }
   const file = form.get("file");

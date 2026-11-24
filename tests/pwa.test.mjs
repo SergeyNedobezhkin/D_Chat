@@ -111,7 +111,7 @@ test("mobile welcome uses the responsive light auth scene and the service worker
   assert.match(experience, /Всё важное — рядом/);
   assert.match(authStyles, /@media \(max-width:\s*560px\)/);
   assert.match(authStyles, /color-scheme:\s*light/);
-  assert.match(worker, /dchat-pwa-v4/);
+  assert.match(worker, /dchat-pwa-v5/);
   assert.match(worker, /\/icons\/dchat-mark\.svg/);
 });
 

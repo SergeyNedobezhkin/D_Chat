@@ -125,7 +125,8 @@ test("directory search and chat membership remain tenant scoped", async () => {
   assert.match(directory, /tenant_id = \?/);
   assert.match(directory, /status = 'active'/);
   assert.doesNotMatch(directory, /Customer accounts cannot browse/);
-  assert.match(directory, /LIKE \? ESCAPE/);
+  assert.match(directory, /instr\(/);
+  assert.match(directory, /caseFoldSearchSql/);
   assert.match(route, /requireViewer\(request\)/);
   assert.match(route, /ensureD1Schema\(\)/);
   assert.match(conversations, /input\.memberIds/);

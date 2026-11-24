@@ -8,6 +8,7 @@ import {
   requestIdFor,
 } from "@/lib/server/http";
 import { ensureD1Schema } from "@/lib/server/schema-init";
+import { issueEmailVerification } from "@/lib/server/email-verification";
 
 export const dynamic = "force-dynamic";
 
@@ -19,18 +20,16 @@ export async function POST(request: Request): Promise<Response> {
     const input = await readJsonObject(request);
     const result = await registerLocalAccount(request, input, requestId);
     if (result.viewer.status !== "active") {
+      const verification = await issueEmailVerification(request, result.viewer);
       return apiJson(
         {
           requestId,
           viewer: toPublicAuthViewer(result.viewer),
           auth: { method: "local" },
-          approval: {
-            status: "pending",
-            message: "Заявка отправлена администратору DChat.",
-          },
+          verification,
           deduplicated: result.deduplicated,
         },
-        { status: result.deduplicated ? 200 : 202 },
+        { status: 202 },
       );
     }
     const token = await createAppSession(request, result.viewer.id);

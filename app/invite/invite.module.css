@@ -540,10 +540,17 @@
   cursor: pointer;
 }
 
-.reveal:hover,
 .reveal:focus-visible {
   background: rgba(128, 144, 255, 0.08);
   color: #a8b3dc;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+.reveal:hover {
+  background: rgba(128, 144, 255, 0.08);
+  color: #a8b3dc;
+}
 }
 
 .field small {
@@ -592,17 +599,14 @@
   cursor: pointer;
 }
 
-.primary:hover:not(:disabled),
-.secondary:hover,
-.google:hover {
-  transform: translateY(-1px);
-}
+@media (hover: hover) and (pointer: fine) {
 
 .primary:hover:not(:disabled) {
   border-color: rgba(112, 243, 219, 0.5);
   background:
     linear-gradient(120deg, rgba(65, 204, 181, 0.29), rgba(105, 110, 255, 0.23)),
     #10243a;
+}
 }
 
 .primary:disabled {

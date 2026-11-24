@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
 import "./welcome.css";
+import "./design-tokens.css";
 import "./messenger-refresh.css";
 import { PwaRegister } from "./pwa-register";
 
@@ -18,7 +19,7 @@ const geistMono = Geist_Mono({
 
 export const viewport = {
   colorScheme: "light",
-  themeColor: "#f4f5fb",
+  themeColor: "#f3f6f5",
 };
 
 export async function generateMetadata(): Promise<Metadata> {

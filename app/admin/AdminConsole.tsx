@@ -14,7 +14,6 @@ import {
   CircleAlert,
   CircleDot,
   Copy,
-  ExternalLink,
   Eye,
   FileWarning,
   Fingerprint,
@@ -50,6 +49,7 @@ import {
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./admin-console.module.css";
+import { lockBodyScroll } from "../body-scroll-lock";
 
 type AdminSection =
   | "overview"
@@ -66,6 +66,7 @@ type ChatStatus = "active" | "archived" | "locked";
 type ReportStatus = "open" | "reviewing" | "resolved" | "dismissed";
 
 type Viewer = {
+  id?: string;
   displayName: string;
   email: string;
   role?: UserRole;
@@ -197,8 +198,8 @@ type NavItem = {
 const navItems: NavItem[] = [
   { id: "overview", label: "Обзор", caption: "Состояние системы", icon: Gauge },
   { id: "users", label: "Пользователи", caption: "Роли и доступ", icon: Users },
-  { id: "chats", label: "Пространства", caption: "Чаты и каналы", icon: MessageSquareMore },
-  { id: "invitations", label: "Приглашения", caption: "Онбординг", icon: UserPlus },
+  { id: "chats", label: "Чаты", caption: "Диалоги и группы", icon: MessageSquareMore },
+  { id: "invitations", label: "Приглашения", caption: "Ссылки доступа", icon: UserPlus },
   { id: "reports", label: "Модерация", caption: "Жалобы", icon: ShieldAlert },
   { id: "flags", label: "Возможности", caption: "Функции продукта", icon: SlidersHorizontal },
   { id: "audit", label: "Журнал аудита", caption: "История изменений", icon: BookOpenCheck },
@@ -217,14 +218,14 @@ const roleLabels: Record<UserRole, string> = {
   owner: "Владелец",
   admin: "Администратор",
   manager: "Менеджер",
-  member: "Сотрудник",
+  member: "Участник",
   auditor: "Аудитор",
-  guest: "Участник",
+  guest: "Гость",
 };
 
 const userStatusLabels: Record<UserStatus, string> = {
   active: "Активен",
-  invited: "Ожидает одобрения",
+  invited: "Не активирован",
   disabled: "Отключён",
 };
 
@@ -239,6 +240,11 @@ const reportStatusLabels: Record<ReportStatus, string> = {
   reviewing: "На проверке",
   resolved: "Решена",
   dismissed: "Отклонена",
+};
+
+const reportReasonLabels: Record<string, string> = {
+  spam: "Спам", harassment: "Оскорбления и травля", sensitive: "Нежелательный контент",
+  data_leak: "Утечка данных", other: "Другая причина",
 };
 
 const chatKindLabels: Record<AdminChat["kind"], string> = {
@@ -344,6 +350,18 @@ function initials(name: string): string {
 
 function humanizeAction(action: string): string {
   const labels: Record<string, string> = {
+    "admin.user.update": "Доступ пользователя изменён",
+    "admin.chat.status": "Статус чата изменён",
+    "admin.feature_flag.update": "Возможность продукта изменена",
+    "admin.report.update": "Жалоба обработана",
+    "invitation.revoke": "Приглашение отозвано",
+    "auth.login": "Вход в аккаунт",
+    "auth.local.login": "Вход в аккаунт",
+    "auth.local.owner_recovery": "Доступ владельца восстановлен",
+    "profile.updated": "Профиль обновлён",
+    "profile.avatar.updated": "Фото профиля обновлено",
+    "profile.avatar.deleted": "Фото профиля удалено",
+    "auth.register": "Аккаунт создан",
     "conversation.read": "Чат открыт",
     "conversation.create": "Чат создан",
     "conversation.update": "Чат обновлён",
@@ -387,6 +405,7 @@ const dialogFocusableSelector = [
 function useModalFocus(
   onClose: () => void,
   closeBlocked = false,
+  enabled = true,
 ): React.RefObject<HTMLElement | null> {
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
@@ -401,7 +420,7 @@ function useModalFocus(
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || !enabled) return;
     const activeDialog: HTMLElement = dialog;
     const previousFocus =
       document.activeElement instanceof HTMLElement
@@ -410,8 +429,10 @@ function useModalFocus(
     const focusable = () =>
       Array.from(
         activeDialog.querySelectorAll<HTMLElement>(dialogFocusableSelector),
-      ).filter((element) => element.getAttribute("aria-hidden") !== "true");
-    (focusable()[0] ?? activeDialog).focus();
+      ).filter((element) => element.getAttribute("aria-hidden") !== "true" && element.getClientRects().length > 0);
+    // Wait for the mobile drawer's visibility/inert styles to commit before focus.
+    const focusFrame = window.requestAnimationFrame(() => (focusable()[0] ?? activeDialog).focus());
+    const unlockBodyScroll = lockBodyScroll();
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -450,9 +471,11 @@ function useModalFocus(
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
+      window.cancelAnimationFrame(focusFrame);
+      unlockBodyScroll();
       if (previousFocus?.isConnected) previousFocus.focus();
     };
-  }, []);
+  }, [enabled]);
 
   return dialogRef;
 }
@@ -473,10 +496,11 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   const [flags, setFlags] = useState<AdminFeatureFlag[]>([]);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [auditCursor, setAuditCursor] = useState<string | null>(null);
-  const [phase, setPhase] = useState<LoadPhase>("idle");
+  const [phase, setPhase] = useState<LoadPhase>("loading");
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviteResult, setInviteResult] = useState<InviteResult | null>(null);
@@ -499,6 +523,11 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   const [auditAction, setAuditAction] = useState("");
 
   const requestSequence = useRef(0);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const navigationRef = useModalFocus(
+    () => setMobileNavigationOpen(false), false,
+    compactNavigation && mobileNavigationOpen,
+  );
 
   const currentNavItem =
     navItems.find((item) => item.id === activeSection) ?? navItems[0];
@@ -522,7 +551,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
                 : "API управления недоступен",
           }
         : {
-            title: "Рабочее пространство",
+            title: "DChat на связи",
             detail:
               phase === "ready"
                 ? "API управления отвечает"
@@ -542,11 +571,12 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
     [overview],
   );
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
+  const showToast = useCallback((message: string, error = false) => {
+    const notification = { message, error };
+    setToast(notification);
     window.setTimeout(() => {
-      setToast((current) => (current === message ? null : current));
-    }, 3200);
+      setToast((current) => (current === notification ? null : current));
+    }, error ? 7000 : 4000);
   }, []);
 
   const loadOverview = useCallback(
@@ -707,17 +737,28 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   }, []);
 
   useEffect(() => {
+    const syncSection = () => {
+      const section = window.location.hash.slice(1);
+      setActiveSection(navItems.find((item) => item.id === section)?.id ?? "overview");
+      setMobileNavigationOpen(false);
+    };
+    syncSection();
+    window.addEventListener("hashchange", syncSection);
+    return () => window.removeEventListener("hashchange", syncSection);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void apiRequest<{
-      viewer?: { displayName?: string; email?: string; role?: UserRole } | null;
-      user?: { displayName?: string; email?: string; role?: UserRole } | null;
+      viewer?: { id?: string; displayName?: string; email?: string; role?: UserRole } | null;
+      user?: { id?: string; displayName?: string; email?: string; role?: UserRole } | null;
     }>("/api/auth/me")
       .then((payload) => {
         const sessionViewer = payload.viewer ?? payload.user;
         const displayName = sessionViewer?.displayName;
         const email = sessionViewer?.email;
         if (active && displayName && email) {
-          setViewer({ displayName, email, role: sessionViewer?.role });
+          setViewer({ id: sessionViewer?.id, displayName, email, role: sessionViewer?.role });
         }
       })
       .catch(() => undefined);
@@ -741,6 +782,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
       successMessage: string,
     ) => {
       setBusyKey(key);
+      setMutationError(null);
       try {
         await apiRequest(path, init);
         await reloadAfterMutation();
@@ -750,7 +792,8 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
           error instanceof ApiError
             ? error.message
             : "Изменение не применено. Попробуйте ещё раз.";
-        showToast(message);
+        setMutationError(message);
+        showToast(message, true);
         throw error;
       } finally {
         setBusyKey(null);
@@ -760,17 +803,23 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   );
 
   function selectSection(section: AdminSection) {
+    window.history.pushState(null, "", `#${section}`);
     setActiveSection(section);
     setMobileNavigationOpen(false);
+    window.requestAnimationFrame(() => {
+      contentRef.current?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    });
   }
 
   function askUserStatusChange(user: AdminUser) {
+    setMutationError(null);
     const approving = user.status === "invited";
     const nextStatus: UserStatus =
       user.status === "disabled" || approving ? "active" : "disabled";
     setConfirmRequest({
       title: approving
-        ? "Одобрить заявку?"
+        ? "Активировать аккаунт вручную?"
         : nextStatus === "disabled"
           ? "Отключить пользователя?"
           : "Вернуть доступ?",
@@ -778,10 +827,10 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
         approving
           ? `${user.displayName} получит доступ к DChat. Решение будет записано в журнале аудита.`
           : nextStatus === "disabled"
-          ? `${user.displayName} потеряет доступ ко всем рабочим пространствам. Активные сессии будут отозваны.`
+          ? `${user.displayName} потеряет доступ к DChat. Активные сессии будут отозваны.`
           : `${user.displayName} снова сможет авторизоваться и работать в доступных чатах.`,
       confirmLabel: approving
-        ? "Одобрить доступ"
+        ? "Активировать вручную"
         : nextStatus === "disabled"
           ? "Отключить доступ"
           : "Активировать",
@@ -795,7 +844,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             body: JSON.stringify({ status: nextStatus }),
           },
           approving
-            ? "Заявка одобрена"
+            ? "Аккаунт активирован"
             : nextStatus === "disabled"
               ? "Доступ отключён"
               : "Доступ восстановлен",
@@ -805,6 +854,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
 
   function askUserRoleChange(user: AdminUser, role: UserRole) {
     if (role === user.role) return;
+    setMutationError(null);
     setConfirmRequest({
       title: "Изменить полномочия?",
       description: `${user.displayName}: ${roleLabels[user.role]} → ${roleLabels[role]}. Изменение будет записано в журнал аудита.`,
@@ -825,14 +875,15 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
 
   function askChatStatusChange(chat: AdminChat, status: ChatStatus) {
     if (chat.status === status) return;
+    setMutationError(null);
     const destructive = status === "archived" || status === "locked";
     setConfirmRequest({
       title:
         status === "archived"
-          ? "Архивировать пространство?"
+          ? "Архивировать чат?"
           : status === "locked"
             ? "Заблокировать отправку?"
-            : "Восстановить пространство?",
+            : "Восстановить чат?",
       description:
         status === "locked"
           ? `В «${chat.title}» нельзя будет отправлять новые сообщения до разблокировки.`
@@ -854,12 +905,13 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             method: "PATCH",
             body: JSON.stringify({ status }),
           },
-          "Статус пространства обновлён",
+          "Статус чата обновлён",
         ),
     });
   }
 
   function askInvitationRevoke(invitation: AdminInvitation) {
+    setMutationError(null);
     setConfirmRequest({
       title: "Отозвать приглашение?",
       description: `Ссылка для ${invitation.email} перестанет работать. Это действие нельзя отменить.`,
@@ -876,10 +928,11 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
   }
 
   function askFlagChange(flag: AdminFeatureFlag) {
+    setMutationError(null);
     const nextEnabled = !flag.enabled;
     setConfirmRequest({
       title: nextEnabled ? "Включить возможность?" : "Отключить возможность?",
-      description: `${flag.name ?? flag.key} будет ${nextEnabled ? "доступна" : "недоступна"} пользователям. Изменение применяется сразу.`,
+      description: `Функция «${flag.name ?? flag.key}» станет ${nextEnabled ? "доступна" : "недоступна"} пользователям. Изменение применяется сразу.`,
       confirmLabel: nextEnabled ? "Включить" : "Отключить",
       tone: nextEnabled ? "default" : "danger",
       action: () =>
@@ -948,17 +1001,19 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
 
   return (
     <main className={styles.viewport}>
-      <div className={styles.gridBackdrop} aria-hidden="true" />
-      <div className={styles.orbOne} aria-hidden="true" />
-      <div className={styles.orbTwo} aria-hidden="true" />
+      <a className={styles.skipLink} href="#admin-content" onClick={(event) => { event.preventDefault(); contentRef.current?.focus(); }}>Перейти к содержимому</a>
 
       <section
         className={styles.console}
         inert={modalOpen ? true : undefined}
       >
         <aside
+          ref={navigationRef}
           className={`${styles.sidebar} ${mobileNavigationOpen ? styles.sidebarOpen : ""}`}
           aria-label="Навигация центра управления"
+          role={compactNavigation && mobileNavigationOpen ? "dialog" : undefined}
+          aria-modal={compactNavigation && mobileNavigationOpen ? true : undefined}
+          tabIndex={-1}
           inert={
             compactNavigation && !mobileNavigationOpen ? true : undefined
           }
@@ -1043,7 +1098,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
           />
         ) : null}
 
-        <div className={styles.workspace}>
+        <div className={styles.workspace} inert={compactNavigation && mobileNavigationOpen ? true : undefined}>
           <header className={styles.topbar}>
             <button
               type="button"
@@ -1055,7 +1110,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
               <Menu size={19} />
             </button>
             <div className={styles.breadcrumb}>
-              <span>Control plane</span>
+              <span>DChat</span>
               <ChevronRight size={13} />
               <strong>{currentNavItem.label}</strong>
             </div>
@@ -1083,15 +1138,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             </div>
           </header>
 
-          <div className={styles.mobileSectionTitle}>
-            <currentNavItem.icon size={18} />
-            <span>
-              <strong>{currentNavItem.label}</strong>
-              <small>{currentNavItem.caption}</small>
-            </span>
-          </div>
-
-          <div className={styles.content}>
+          <div className={styles.content} id="admin-content" ref={contentRef} tabIndex={-1} aria-busy={phase === "loading"}>
             {loadError?.status === 401 || loadError?.status === 403 ? (
               <AccessState error={loadError} />
             ) : (
@@ -1115,6 +1162,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
                     status={userStatus}
                     role={userRole}
                     viewerRole={viewer?.role}
+                    viewerId={viewer?.id}
                     busyKey={busyKey}
                     onSearchDraft={setUserSearchDraft}
                     onSearch={() => setUserQuery(userSearchDraft.trim())}
@@ -1156,6 +1204,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
                     onSearch={() => setInviteQuery(inviteSearchDraft.trim())}
                     onStatus={setInviteStatus}
                     onCreate={() => {
+                      setMutationError(null);
                       setInviteResult(null);
                       setInviteDialogOpen(true);
                     }}
@@ -1173,7 +1222,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
                     busyKey={busyKey}
                     onStatus={setReportStatus}
                     onReview={(report) => void startReportReview(report)}
-                    onResolve={(report, status) => setResolveRequest({ report, status })}
+                    onResolve={(report, status) => { setMutationError(null); setResolveRequest({ report, status }); }}
                     onRetry={() => void loadActiveSection()}
                   />
                 ) : null}
@@ -1225,6 +1274,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
       {confirmRequest ? (
         <ConfirmDialog
           request={confirmRequest}
+          error={mutationError}
           busy={Boolean(busyKey)}
           onCancel={() => setConfirmRequest(null)}
           onConfirm={async () => {
@@ -1240,6 +1290,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
 
       {inviteDialogOpen ? (
         <InviteDialog
+          error={mutationError}
           result={inviteResult}
           busy={busyKey === "create-invite"}
           viewerRole={viewer?.role}
@@ -1252,10 +1303,11 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
             void navigator.clipboard
               .writeText(value)
               .then(() => showToast("Ссылка скопирована"))
-              .catch(() => showToast("Не удалось скопировать ссылку"));
+              .catch(() => showToast("Не удалось скопировать ссылку", true));
           }}
           onSubmit={async (values) => {
             setBusyKey("create-invite");
+            setMutationError(null);
             try {
               const payload = await apiRequest<{
                 inviteUrl?: string;
@@ -1279,11 +1331,9 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
               await reloadAfterMutation();
               showToast("Приглашение создано");
             } catch (error) {
-              showToast(
-                error instanceof ApiError
-                  ? error.message
-                  : "Не удалось создать приглашение",
-              );
+              const message = error instanceof ApiError ? error.message : "Не удалось создать приглашение";
+              setMutationError(message);
+              showToast(message, true);
             } finally {
               setBusyKey(null);
             }
@@ -1293,6 +1343,7 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
 
       {resolveRequest ? (
         <ResolveDialog
+          error={mutationError}
           request={resolveRequest}
           busy={busyKey === `report-${resolveRequest.report.id}`}
           onClose={() => setResolveRequest(null)}
@@ -1321,9 +1372,10 @@ export function AdminConsole({ initialViewer }: { initialViewer: Viewer | null }
       ) : null}
 
       {toast ? (
-        <div className={styles.toast} role="status">
-          <CheckCircle2 size={17} />
-          {toast}
+        <div className={`${styles.toast} ${toast.error ? styles.toastError : ""}`} role={toast.error ? "alert" : "status"}>
+          {toast.error ? <CircleAlert size={18} /> : <CheckCircle2 size={18} />}
+          <span>{toast.message}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label="Закрыть уведомление"><X size={16} /></button>
         </div>
       ) : null}
     </main>
@@ -1380,7 +1432,7 @@ function OverviewSection({
       section: "users" as AdminSection,
     },
     {
-      label: "Активные пространства",
+      label: "Активные чаты",
       value: overview.counts.chatsActive,
       note: "Все типы чатов",
       icon: Network,
@@ -1390,13 +1442,13 @@ function OverviewSection({
     {
       label: "Сообщений за 24 часа",
       value: overview.counts.messages24h,
-      note: "В рабочем пространстве",
+      note: "В DChat за последние сутки",
       icon: Activity,
       tone: "blue",
       section: "audit" as AdminSection,
     },
     {
-      label: "Требуют внимания",
+      label: "Активные жалобы",
       value: overview.counts.reportsOpen,
       note: `${formatNumber(overview.counts.invitesPending)} приглашений ожидают`,
       icon: BellRing,
@@ -1409,15 +1461,17 @@ function OverviewSection({
     <>
       <SectionHeading
         eyebrow="Центр управления DChat"
-        title="Пульс DChat"
-        description="Единая картина доступа, коммуникаций и событий безопасности."
+        title="Всё под контролем"
+        description="Люди, общение и безопасность — главное о вашем DChat."
         action={
           <div className={styles.liveStatus}>
             <span />
-            Актуальный снимок по запросу
+            {phase === "loading" ? "Обновляем данные…" : error ? "Данные не обновлены" : "Данные загружены"}
           </div>
         }
       />
+
+      {error ? <ErrorState error={error} onRetry={onRetry} /> : null}
 
       <div className={styles.metricGrid}>
         {metrics.map((metric) => {
@@ -1426,7 +1480,7 @@ function OverviewSection({
             <button
               type="button"
               key={metric.label}
-              className={`${styles.metricCard} ${styles[`tone${metric.tone}`]}`}
+              className={`${styles.metricCard} ${metric.tone === "rose" ? styles.tonerose : ""}`}
               onClick={() => onNavigate(metric.section)}
             >
               <span className={styles.metricIcon}>
@@ -1462,7 +1516,7 @@ function OverviewSection({
                   <strong>{flag.name ?? flag.key}</strong>
                   <small>{flag.description ?? flag.key}</small>
                 </span>
-                <b>{flag.enabled ? "ON" : "OFF"}</b>
+                <b>{flag.enabled ? "Вкл" : "Выкл"}</b>
               </div>
             ))}
             {!overview.featureFlags.length ? (
@@ -1540,6 +1594,7 @@ function UsersSection(props: {
   status: string;
   role: string;
   viewerRole?: UserRole;
+  viewerId?: string;
   busyKey: string | null;
   onSearchDraft: (value: string) => void;
   onSearch: () => void;
@@ -1554,11 +1609,11 @@ function UsersSection(props: {
       <SectionHeading
         eyebrow="Пользователи DChat"
         title="Пользователи"
-        description="Управляйте ролями, статусом аккаунтов и доступом сотрудников."
+        description="Люди в DChat: роли, активность и доступ к аккаунтам."
       />
       <FilterBar
         search={props.searchDraft}
-        placeholder="Имя или корпоративная почта"
+        placeholder="Имя или email"
         onSearchChange={props.onSearchDraft}
         onSubmit={props.onSearch}
       >
@@ -1587,26 +1642,26 @@ function UsersSection(props: {
       {props.phase === "loading" ? <LoadingState /> : null}
       {props.error ? <ErrorState error={props.error} onRetry={props.onRetry} /> : null}
       {props.phase === "ready" && !props.error ? (
-        <div className={styles.dataPanel}>
-          <div className={`${styles.dataRow} ${styles.userHeader}`} role="row">
+        <div className={styles.dataPanel} role="list" aria-label="Пользователи">
+          <div className={`${styles.dataRow} ${styles.userHeader}`} aria-hidden="true">
             <span>Пользователь</span>
-            <span>Система</span>
+            <span>Аккаунт</span>
             <span>Роль</span>
             <span>Активность</span>
             <span>Доступ</span>
           </div>
           {props.users.map((user) => (
-            <div className={`${styles.dataRow} ${styles.userRow}`} role="row" key={user.id}>
+            <div className={`${styles.dataRow} ${styles.userRow}`} role="listitem" aria-label={user.displayName} key={user.id}>
               <div className={styles.identityCell}>
                 <span className={styles.avatar}>{initials(user.displayName)}</span>
                 <span>
-                  <strong>{user.displayName}</strong>
+                  <strong>{user.displayName}{user.id === props.viewerId ? <em className={styles.youBadge}>Вы</em> : null}</strong>
                   <small>{user.email}</small>
                 </span>
               </div>
-              <div>
+              <div data-label="Аккаунт">
                 <StatusPill
-                  label={user.accountType === "internal" ? "Сотрудник" : "Пользователь"}
+                  label={user.accountType === "internal" ? "DChat" : "Внешний"}
                   tone={user.accountType === "internal" ? "mint" : "amber"}
                 />
               </div>
@@ -1617,9 +1672,9 @@ function UsersSection(props: {
                   onChange={(event) =>
                     props.onRoleChange(user, event.target.value as UserRole)
                   }
-                  disabled={Boolean(props.busyKey) || props.viewerRole !== "owner"}
+                  disabled={Boolean(props.busyKey) || props.viewerRole !== "owner" || user.id === props.viewerId}
                   title={
-                    props.viewerRole === "owner"
+                    user.id === props.viewerId ? "Нельзя изменить собственную роль" : props.viewerRole === "owner"
                       ? "Изменить роль"
                       : "Роли может менять только владелец"
                   }
@@ -1648,6 +1703,7 @@ function UsersSection(props: {
                 onClick={() => props.onStatusChange(user)}
                 disabled={
                   Boolean(props.busyKey) ||
+                  user.id === props.viewerId ||
                   (props.viewerRole !== "owner" &&
                     (user.role === "owner" || user.role === "admin"))
                 }
@@ -1660,7 +1716,7 @@ function UsersSection(props: {
                   <Ban size={14} />
                 )}
                 {user.status === "invited"
-                  ? "Одобрить"
+                  ? "Активировать"
                   : user.status === "disabled"
                     ? "Активировать"
                     : "Отключить"}
@@ -1692,13 +1748,13 @@ function ChatsSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Управление пространствами"
-        title="Пространства общения"
+        eyebrow="Общение"
+        title="Чаты"
         description="Управляйте личными диалогами, группами и каналами."
       />
       <FilterBar
         search={props.searchDraft}
-        placeholder="Название пространства"
+        placeholder="Название чата"
         onSearchChange={props.onSearchDraft}
         onSubmit={props.onSearch}
       >
@@ -1813,7 +1869,7 @@ function ChatsSection(props: {
               </footer>
             </article>
           ))}
-          {!props.chats.length ? <EmptyState title="Пространства не найдены" compact /> : null}
+          {!props.chats.length ? <EmptyState title="Чаты не найдены" description="Попробуйте другое название или измените фильтры." compact /> : null}
         </div>
       ) : null}
     </>
@@ -1837,7 +1893,7 @@ function InvitationsSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Secure onboarding"
+        eyebrow="Новые участники"
         title="Приглашения"
         description="Одноразовые ссылки с ограниченным сроком действия и заранее назначенной ролью."
         action={
@@ -1870,8 +1926,8 @@ function InvitationsSection(props: {
       {props.phase === "loading" ? <LoadingState /> : null}
       {props.error ? <ErrorState error={props.error} onRetry={props.onRetry} /> : null}
       {props.phase === "ready" && !props.error ? (
-        <div className={styles.dataPanel}>
-          <div className={`${styles.dataRow} ${styles.inviteHeader}`} role="row">
+        <div className={styles.dataPanel} role="list" aria-label="Приглашения">
+          <div className={`${styles.dataRow} ${styles.inviteHeader}`} aria-hidden="true">
             <span>Получатель</span>
             <span>Доступ</span>
             <span>Статус</span>
@@ -1881,7 +1937,8 @@ function InvitationsSection(props: {
           {props.invitations.map((invitation) => (
             <div
               className={`${styles.dataRow} ${styles.inviteRow}`}
-              role="row"
+              role="listitem"
+              aria-label={invitation.email}
               key={invitation.id}
             >
               <div className={styles.identityCell}>
@@ -1896,7 +1953,7 @@ function InvitationsSection(props: {
               <div className={styles.stackCell}>
                 <strong>{roleLabels[invitationRole(invitation)]}</strong>
                 <small>
-                  {invitation.accountType === "internal" ? "Сотрудник" : "Пользователь"}
+                  {invitation.accountType === "internal" ? "Аккаунт DChat" : "Внешний аккаунт"}
                 </small>
               </div>
               <StatusPill
@@ -1971,16 +2028,15 @@ function ReportsSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Trust & safety"
-        title="Центр модерации"
+        eyebrow="Безопасность общения"
+        title="Модерация"
         description="Разбирайте жалобы с контекстом сообщения и фиксируйте итоговое решение."
       />
-      <div className={styles.segmented} role="tablist" aria-label="Статус жалоб">
+      <div className={styles.segmented} role="group" aria-label="Статус жалоб">
         {tabs.map(([value, label]) => (
           <button
             type="button"
-            role="tab"
-            aria-selected={props.status === value}
+            aria-pressed={props.status === value}
             className={props.status === value ? styles.segmentActive : ""}
             onClick={() => props.onStatus(value)}
             key={value || "all"}
@@ -2001,7 +2057,7 @@ function ReportsSection(props: {
                   <Flag size={17} />
                 </span>
                 <div>
-                  <strong>{report.reason}</strong>
+                  <strong>{reportReasonLabels[report.reason] ?? report.reason}</strong>
                   <small>
                     {report.reporter.displayName ??
                       report.reporter.email ??
@@ -2097,7 +2153,7 @@ function FlagsSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Capability control"
+        eyebrow="Настройки DChat"
         title="Возможности продукта"
         description="Включайте модули поэтапно, не меняя конфигурацию и не перезапуская сервис."
       />
@@ -2129,7 +2185,7 @@ function FlagsSection(props: {
               <footer>
                 <span>
                   <small>Область</small>
-                  <strong>{flag.scope ?? "Рабочее пространство"}</strong>
+                  <strong>{!flag.scope || flag.scope === "tenant" ? "Ваш DChat" : flag.scope}</strong>
                 </span>
                 <button
                   type="button"
@@ -2172,7 +2228,7 @@ function AuditSection(props: {
   return (
     <>
       <SectionHeading
-        eyebrow="Immutable activity trail"
+        eyebrow="История действий"
         title="Журнал аудита"
         description="Хронология административных действий и событий безопасности без возможности изменения."
         action={
@@ -2183,7 +2239,7 @@ function AuditSection(props: {
       />
       <FilterBar
         search={props.actionDraft}
-        placeholder="Действие, например user.disabled"
+        placeholder="Действие, например admin.user.update"
         onSearchChange={props.onActionDraft}
         onSubmit={props.onSearch}
       />
@@ -2204,7 +2260,7 @@ function AuditSection(props: {
                 </header>
                 <p>
                   <strong>{entry.actorName ?? entry.actorEmail ?? "Система"}</strong>
-                  <span>изменил</span>
+                  <span>· объект</span>
                   <code>{entry.entityType}</code>
                   <small>{entry.entityId}</small>
                 </p>
@@ -2277,8 +2333,7 @@ function FilterSelect({
 }) {
   return (
     <label className={styles.filterSelect}>
-      <span className={styles.srOnly}>{label}</span>
-      <SlidersHorizontal size={14} />
+      <span>{label}</span>
       <select value={value} onChange={(event) => onChange(event.target.value)}>
         {options.map(([optionValue, optionLabel]) => (
           <option value={optionValue} key={optionValue || "all"}>
@@ -2302,9 +2357,9 @@ function StatusPill({
 
 function LoadingState({ variant = "list" }: { variant?: "list" | "overview" }) {
   return (
-    <div className={variant === "overview" ? styles.overviewSkeleton : styles.listSkeleton}>
+    <div className={variant === "overview" ? styles.overviewSkeleton : styles.listSkeleton} role="status" aria-label="Загрузка данных">
       {Array.from({ length: variant === "overview" ? 6 : 7 }).map((_, index) => (
-        <span key={index} />
+        <span key={index} aria-hidden="true" />
       ))}
     </div>
   );
@@ -2312,7 +2367,7 @@ function LoadingState({ variant = "list" }: { variant?: "list" | "overview" }) {
 
 function ErrorState({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
   return (
-    <div className={styles.errorState}>
+    <div className={styles.errorState} role="alert">
       <CircleAlert size={25} />
       <div>
         <strong>Данные не загрузились</strong>
@@ -2345,12 +2400,6 @@ function AccessState({ error }: { error: ApiError }) {
         <Link className={styles.primaryButton} href="/">
           <ArrowLeft size={15} /> На экран входа
         </Link>
-        <a
-          className={styles.secondaryButton}
-          href="/api/auth/oauth/google/start?returnTo=%2Fadmin"
-        >
-          <ExternalLink size={15} /> Войти через Google
-        </a>
       </div>
     </div>
   );
@@ -2384,11 +2433,13 @@ function EmptyInline({ text }: { text: string }) {
 
 function ConfirmDialog({
   request,
+  error,
   busy,
   onCancel,
   onConfirm,
 }: {
   request: ConfirmRequest;
+  error: string | null;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => Promise<void>;
@@ -2406,6 +2457,7 @@ function ConfirmDialog({
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-description"
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -2421,7 +2473,8 @@ function ConfirmDialog({
           )}
         </span>
         <h2 id="confirm-dialog-title">{request.title}</h2>
-        <p>{request.description}</p>
+        <p id="confirm-dialog-description">{request.description}</p>
+        {error ? <p className={styles.inlineError} role="alert">{error}</p> : null}
         <div className={styles.dialogActions}>
           <button type="button" onClick={onCancel} disabled={busy}>
             Отмена
@@ -2443,6 +2496,7 @@ function ConfirmDialog({
 
 function InviteDialog({
   result,
+  error,
   busy,
   viewerRole,
   onClose,
@@ -2450,6 +2504,7 @@ function InviteDialog({
   onSubmit,
 }: {
   result: InviteResult | null;
+  error: string | null;
   busy: boolean;
   viewerRole?: UserRole;
   onClose: () => void;
@@ -2553,14 +2608,14 @@ function InviteDialog({
           <form className={styles.inviteForm} onSubmit={submit}>
             <div className={styles.formGrid}>
               <label>
-                <span>Корпоративная почта</span>
+                <span>Email</span>
                 <input
                   required
                   type="email"
                   autoComplete="email"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  placeholder="name@company.ru"
+                  placeholder="name@example.com"
                 />
               </label>
               <label>
@@ -2596,6 +2651,7 @@ function InviteDialog({
                 </select>
               </label>
             </div>
+            {error ? <p className={styles.inlineError} role="alert">{error}</p> : null}
             <div className={styles.dialogActions}>
               <button type="button" onClick={onClose} disabled={busy}>
                 Отмена
@@ -2618,11 +2674,13 @@ function InviteDialog({
 
 function ResolveDialog({
   request,
+  error,
   busy,
   onClose,
   onSubmit,
 }: {
   request: ResolveRequest;
+  error: string | null;
   busy: boolean;
   onClose: () => void;
   onSubmit: (resolution: string) => Promise<void>;
@@ -2668,8 +2726,9 @@ function ResolveDialog({
             rows={4}
             maxLength={1000}
           />
-          <small>{resolution.length} / 1000</small>
+          <small>Не менее 3 символов · {resolution.length} / 1000</small>
         </label>
+        {error ? <p className={styles.inlineError} role="alert">{error}</p> : null}
         <div className={styles.dialogActions}>
           <button type="button" onClick={onClose} disabled={busy}>
             Отмена

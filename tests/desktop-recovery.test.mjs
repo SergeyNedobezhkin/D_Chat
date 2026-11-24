@@ -51,13 +51,13 @@ test("the service worker heals stale static assets online and keeps offline fall
 
 test("outgoing text, files and video notes use a calm light surface", async () => {
   const theme = await source("app/messenger-refresh.css");
-  const calmStart = theme.indexOf("/* Calm outgoing messages:");
+  const calmStart = theme.indexOf(".message-bubble {");
 
   assert.ok(calmStart > 0);
   const calmTheme = theme.slice(calmStart);
   assert.match(
     calmTheme,
-    /\.message-row\.own \.message-bubble:not\(\.is-sticker\)[\s\S]*?background:\s*linear-gradient\(145deg, #f5f4f8, #eceff4\);/u,
+    /\.message-row\.own \.message-bubble:not\(\.is-sticker\)[\s\S]*?background:\s*#eaf3ee;/u,
   );
   assert.match(
     calmTheme,

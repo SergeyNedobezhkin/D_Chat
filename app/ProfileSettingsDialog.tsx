@@ -660,6 +660,12 @@ export function ProfileSettingsDialog({
               <strong>Настройки</strong>
             </span>
           </header>
+          <label className={styles.mobileSection}>
+            <span>Раздел настроек</span>
+            <select value={tab} onChange={(event) => setTab(event.target.value as SettingsTab)}>
+              {tabs.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
           <nav aria-label="Разделы настроек">
             {tabs.map((item) => {
               const Icon = item.icon;
@@ -1032,7 +1038,7 @@ export function ProfileSettingsDialog({
                           <i />
                           <span>
                             {wallpaper === "midnight"
-                              ? "Лаванда"
+                              ? "Туман"
                               : wallpaper === "graphite"
                                 ? "Сетка"
                                 : wallpaper === "aurora"

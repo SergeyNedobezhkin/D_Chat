@@ -19,6 +19,7 @@ import { consumeAuthRateLimit } from "./auth-rate-limit";
 import { ApiError, requiredString } from "./http";
 import { isUniqueConstraintError } from "./idempotency";
 import { resolveOwnerBootstrap, resolveRegistrationTenant } from "./registration";
+import { requireVerificationMail } from "./verification-mail";
 
 const AUTH_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1_000;
 const DUMMY_PASSWORD_HASH =
@@ -92,11 +93,15 @@ export async function registerLocalAccount(
   }
 
   const [existingUser] = await db
-    .select({ id: users.id })
+    .select({ id: users.id, status: users.status })
     .from(users)
     .where(eq(users.email, email))
     .limit(1);
   if (existingUser) {
+    if (existingUser.status === "invited") {
+      const viewer = await verifyExistingRegistration(existingUser.id, email, password);
+      return { viewer, deduplicated: true };
+    }
     throw new ApiError(
       409,
       "ACCOUNT_EXISTS",
@@ -106,15 +111,12 @@ export async function registerLocalAccount(
 
   const passwordHash = await hashPassword(password);
   const ownerBootstrap = await resolveOwnerBootstrap(email, password);
+  if (!ownerBootstrap) requireVerificationMail();
   const registrationTenant =
     ownerBootstrap ?? (await resolveRegistrationTenant());
   const tenantId = registrationTenant.id;
-  // A password proves knowledge of a secret chosen during signup, but it does
-  // not prove ownership of the supplied email address. Until local email
-  // verification exists, only the one-time configured owner bootstrap may be
-  // activated immediately. Verified OAuth and trusted Sites identities use
-  // their separate admission paths.
-  const approvalRequired = !ownerBootstrap;
+  // Ordinary users stay invited until the email challenge succeeds. No admin approval.
+  const emailVerificationRequired = !ownerBootstrap;
   const activateImmediately = Boolean(ownerBootstrap);
   const userId = `user_${crypto.randomUUID()}`;
   const accountId = `auth_${crypto.randomUUID()}`;
@@ -159,13 +161,13 @@ export async function registerLocalAccount(
     actorId: userId,
     action: ownerBootstrap
       ? "auth.local.owner_bootstrap"
-      : "auth.local.access_requested",
+      : "auth.local.verification_requested",
     entityType: "user",
     entityId: userId,
     metadataJson: JSON.stringify({
       requestId,
       method: "local",
-      approvalRequired,
+      emailVerificationRequired,
       ownerBootstrap: Boolean(ownerBootstrap),
     }),
     occurredAt: now,
@@ -258,11 +260,7 @@ export async function authenticateLocalAccount(
   }
   const viewer = account.viewer;
   if (viewer.status === "invited") {
-    throw new ApiError(
-      403,
-      "ACCOUNT_PENDING_APPROVAL",
-      "An administrator must approve this DChat account before sign-in.",
-    );
+    return viewer; // Login route must return a challenge, never a session.
   }
   if (viewer.status !== "active") {
     throw new ApiError(

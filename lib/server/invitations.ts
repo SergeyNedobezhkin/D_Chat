@@ -30,6 +30,7 @@ import {
 import { requireFeatureEnabled } from "./feature-access";
 import { isUniqueConstraintError } from "./idempotency";
 import { getPublicOrigin } from "./oauth";
+import { caseFoldSearchSql } from "./search-pattern";
 
 const TENANT_ROLES = [
   "admin",
@@ -313,7 +314,6 @@ export async function listInvitations(
   if (query.length > 100) {
     throw new ApiError(400, "INVALID_QUERY", "q must not exceed 100 characters.");
   }
-  const queryPattern = `%${query.replace(/[\\%_]/g, (part) => `\\${part}`)}%`;
   const limit = Math.min(Math.max(options.limit, 1), 100);
   const rows = await getDb()
     .select({
@@ -334,8 +334,8 @@ export async function listInvitations(
         status ? eq(invitations.status, status) : undefined,
         query
           ? sql`(
-              lower(${invitations.email}) like ${queryPattern} escape '\'
-              or lower(coalesce(${invitations.displayName}, '')) like ${queryPattern} escape '\'
+              instr(${sql.raw(caseFoldSearchSql('"invitations"."email"', query))}, ${query}) > 0
+              or instr(${sql.raw(caseFoldSearchSql('"invitations"."display_name"', query))}, ${query}) > 0
             )`
           : undefined,
         cursor

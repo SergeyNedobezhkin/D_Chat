@@ -46,6 +46,8 @@ type ProviderAvailability = {
 };
 
 type AuthResponse = {
+  emailRegistrationAvailable?: boolean;
+  verification?: { challenge: string; email: string; expiresAt: string; resendAfterSeconds: number };
   viewer?: {
     id?: string;
     displayName?: string;
@@ -197,6 +199,10 @@ export function DChatExperience({
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [verification, setVerification] = useState<AuthResponse["verification"]>(undefined);
+  const [verificationCode, setVerificationCode] = useState("");
+  const [emailRegistrationAvailable, setEmailRegistrationAvailable] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [pendingAccess, setPendingAccess] = useState<{
@@ -294,6 +300,7 @@ export function DChatExperience({
         const payload = (await response.json().catch(() => ({}))) as AuthResponse;
         if (!cancelled) {
           if (response.ok) applyProviders(payload.providers);
+          if (response.ok) setEmailRegistrationAvailable(payload.emailRegistrationAvailable === true);
           setProvidersReady(true);
         }
       } catch {
@@ -317,14 +324,14 @@ export function DChatExperience({
     setShowWelcome(false);
   }
 
-  async function submitCredentials(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submitCredentials(event?: FormEvent<HTMLFormElement>, resend = false) {
+    event?.preventDefault();
     if (submitting) return;
 
     setSubmitting(true);
     setAuthError(null);
     const endpoint =
-      authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+      verification && !resend ? "/api/auth/verify-email" : authMode === "register" ? "/api/auth/register" : "/api/auth/login";
 
     try {
       const response = await fetch(endpoint, {
@@ -333,7 +340,7 @@ export function DChatExperience({
         headers: {
           "content-type": "application/json",
         },
-        body: JSON.stringify({
+        body: JSON.stringify(verification && !resend ? { challenge: verification.challenge, code: verificationCode } : {
           email,
           password,
           ...(authMode === "register" ? { displayName } : {}),
@@ -342,6 +349,12 @@ export function DChatExperience({
       });
       const payload = (await response.json().catch(() => ({}))) as AuthResponse;
 
+      if (response.ok && payload.verification) {
+        setVerification(payload.verification);
+        setVerificationCode("");
+        setResendAt(Date.now() + payload.verification.resendAfterSeconds * 1000);
+        return;
+      }
       if (
         response.status === 202 ||
         payload.approval?.status === "pending" ||
@@ -384,6 +397,7 @@ export function DChatExperience({
         method: payload.auth?.method === "sites" ? "sites" : "session",
       });
       setPassword("");
+      setVerification(undefined);
       rememberCompletedOnboarding();
       setShowWelcome(false);
     } catch {
@@ -460,9 +474,9 @@ export function DChatExperience({
       >
         <div className="auth-showcase-glow" aria-hidden="true" />
         <div className="auth-showcase-head" aria-hidden="true">
-          <span>DC / 01</span>
+          <span>DCHAT / БЛИЖЕ ДРУГ К ДРУГУ</span>
           <span className="auth-showcase-status">
-            <i /> 18 в сети
+            <i /> На связи
           </span>
         </div>
         <div className="welcome-art-copy">
@@ -477,7 +491,7 @@ export function DChatExperience({
           </p>
           <div className="welcome-art-features" aria-label="Возможности DChat">
             <span>Чаты</span>
-            <span>Встречи</span>
+            <span>Звонки</span>
             <span>Темы</span>
           </div>
         </div>
@@ -531,7 +545,7 @@ export function DChatExperience({
           </div>
           <div className="auth-showcase-call-card">
             <span className="auth-avatar auth-avatar-coral">МК</span>
-            <span><small>Командный звонок</small><strong>4 участника</strong></span>
+            <span><small>Видеозвонок</small><strong>Миша на связи</strong></span>
             <i><Video size={15} /></i>
           </div>
           <div className="auth-showcase-message-card">
@@ -558,6 +572,27 @@ export function DChatExperience({
           <div className="welcome-loading" role="status">
             <LoaderCircle size={22} className="welcome-spinner" />
             <span>Проверяем аккаунт…</span>
+          </div>
+        ) : verification ? (
+          <div className="welcome-returning">
+            <span className="welcome-kicker"><Mail size={16} />Подтверждение почты</span>
+            <h1>Проверьте почту</h1>
+            <p>Отправили код на {verification.email}. Он действует 15 минут.</p>
+            <form className="welcome-form" onSubmit={submitCredentials}>
+              <label className="welcome-field">
+                <span>Код из письма</span>
+                <span className="welcome-input-wrap">
+                  <input aria-label="Код из письма" value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, "").slice(0, 8))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} placeholder="00000000" required autoFocus />
+                </span>
+              </label>
+              {authError && <p className="welcome-form-error" role="alert">{authError}</p>}
+              <button className="welcome-primary" type="submit" disabled={submitting}>{submitting ? "Проверяем…" : "Подтвердить и войти"}<ArrowRight size={18} /></button>
+              <button className="welcome-secondary" type="button" disabled={submitting} onClick={() => {
+                if (Date.now() < resendAt) { setAuthError("Новый код можно запросить через минуту после предыдущего."); return; }
+                void submitCredentials(undefined, true);
+              }}>Отправить код ещё раз</button>
+              <button className="welcome-secondary" type="button" disabled={submitting} onClick={() => { setVerification(undefined); setVerificationCode(""); setAuthError(null); }}>Изменить данные</button>
+            </form>
           </div>
         ) : isPendingAccess ? (
           <div className="welcome-returning welcome-access-pending">
@@ -672,7 +707,7 @@ export function DChatExperience({
                 )}
               </div>
 
-              {providersReady && (
+              {providersReady && (providers.google || providers.github) && (
                 <>
                   <div className="welcome-provider-grid">
                     {providers.google ? (
@@ -686,20 +721,7 @@ export function DChatExperience({
                           <small>Войти или зарегистрироваться</small>
                         </span>
                       </a>
-                    ) : (
-                      <button
-                        type="button"
-                        className="welcome-provider is-unavailable"
-                        disabled
-                        title="Администратор ещё не подключил Google OAuth"
-                      >
-                        <ProviderGlyph provider="google" />
-                        <span>
-                          <strong>Google</strong>
-                          <small>Недоступно</small>
-                        </span>
-                      </button>
-                    )}
+                    ) : null}
                     {providers.github ? (
                       <a
                         className="welcome-provider"
@@ -711,20 +733,7 @@ export function DChatExperience({
                           <small>Войти или зарегистрироваться</small>
                         </span>
                       </a>
-                    ) : (
-                      <button
-                        type="button"
-                        className="welcome-provider is-unavailable"
-                        disabled
-                        title="Администратор ещё не подключил GitHub OAuth"
-                      >
-                        <ProviderGlyph provider="github" />
-                        <span>
-                          <strong>GitHub</strong>
-                          <small>Недоступно</small>
-                        </span>
-                      </button>
-                    )}
+                    ) : null}
                   </div>
                   {providers.local && (
                     <div className="welcome-divider">
@@ -736,6 +745,7 @@ export function DChatExperience({
 
               {providers.local ? (
                 <form className="welcome-form" onSubmit={submitCredentials}>
+                  {authMode === "register" && !emailRegistrationAvailable && <p className="welcome-form-error" role="status">Регистрация по почте откроется после подключения отправки писем. В существующий аккаунт можно войти сейчас.</p>}
                   {authMode === "register" && (
                     <label className="welcome-field">
                       <span>Имя и фамилия</span>
@@ -815,7 +825,7 @@ export function DChatExperience({
                   <button
                     type="submit"
                     className="welcome-primary"
-                    disabled={submitting}
+                    disabled={submitting || (authMode === "register" && !emailRegistrationAvailable)}
                   >
                     {submitting ? (
                       <>

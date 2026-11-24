@@ -191,6 +191,8 @@ export function requireSameOriginMutation(request: Request): void {
   }
 }
 
+export const JSON_BODY_LIMIT_BYTES = 64 * 1024;
+
 export async function readJsonObject(request: Request): Promise<
   Record<string, unknown>
 > {
@@ -203,9 +205,17 @@ export async function readJsonObject(request: Request): Promise<
     );
   }
 
+  let text: string;
+  try {
+    text = await readBoundedRequestText(request, JSON_BODY_LIMIT_BYTES);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(400, "INVALID_JSON", "Request body is not valid JSON.");
+  }
+
   let value: unknown;
   try {
-    value = await request.json();
+    value = JSON.parse(text);
   } catch {
     throw new ApiError(400, "INVALID_JSON", "Request body is not valid JSON.");
   }
@@ -215,6 +225,106 @@ export async function readJsonObject(request: Request): Promise<
   }
 
   return value as Record<string, unknown>;
+}
+
+async function readBoundedRequestText(
+  request: Request,
+  maxBytes: number,
+): Promise<string> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await request.body?.cancel().catch(() => undefined);
+    throw requestBodyTooLarge(maxBytes);
+  }
+
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel("Request body too large").catch(() => undefined);
+        throw requestBodyTooLarge(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(body);
+}
+
+export async function readMultipartFormData(
+  request: Request,
+  maxBytes: number,
+  createError: () => ApiError,
+): Promise<FormData> {
+  let bodyLimitError: ApiError | undefined;
+  const limitedRequest = await withRequestBodyLimit(request, maxBytes, () => {
+    bodyLimitError = createError();
+    return bodyLimitError;
+  });
+  try {
+    return await limitedRequest.formData();
+  } catch (error) {
+    // Chrome sanitizes a failed Request stream to TypeError("Failed to fetch").
+    // Preserve the bounded-stream decision as the public API error.
+    if (bodyLimitError) throw bodyLimitError;
+    throw error;
+  }
+}
+
+async function withRequestBodyLimit(
+  request: Request,
+  maxBytes: number,
+  createError: () => ApiError,
+): Promise<Request> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await request.body?.cancel().catch(() => undefined);
+    throw createError();
+  }
+
+  if (!request.body) return request;
+
+  let totalBytes = 0;
+  const limitedBody = request.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        totalBytes += chunk.byteLength;
+        if (totalBytes > maxBytes) {
+          controller.error(createError());
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+
+  return new Request(request, {
+    body: limitedBody,
+    duplex: "half",
+  } as RequestInit & { duplex: "half" });
+}
+
+function requestBodyTooLarge(maxBytes: number): ApiError {
+  return new ApiError(
+    413,
+    "REQUEST_BODY_TOO_LARGE",
+    `Request body must not exceed ${Math.floor(maxBytes / 1024)} KiB.`,
+  );
 }
 
 function parseApplicationOrigin(

@@ -1,6 +1,7 @@
 import { getD1Binding } from "@/db";
 import type { User } from "@/db/schema";
 import { ApiError } from "./http";
+import { caseFoldSearchSql } from "./search-pattern";
 
 export type DirectoryUser = {
   id: string;
@@ -31,8 +32,6 @@ export async function searchTenantUsers(
     throw new ApiError(400, "INVALID_QUERY", "q must not exceed 100 characters.");
   }
   const boundedLimit = Math.min(Math.max(limit, 1), 50);
-  const escaped = normalized.replace(/[\\%_]/g, (value) => `\\${value}`);
-  const pattern = `%${escaped}%`;
 
   const result = await getD1Binding()
     .prepare(
@@ -59,11 +58,11 @@ export async function searchTenantUsers(
          AND id <> ?
          AND (
            ? = ''
-           OR lower(display_name) LIKE ? ESCAPE '\\'
-           OR lower(email) LIKE ? ESCAPE '\\'
+           OR instr(${caseFoldSearchSql("display_name", normalized)}, ?) > 0
+           OR instr(${caseFoldSearchSql("email", normalized)}, ?) > 0
          )
        ORDER BY
-         CASE WHEN lower(display_name) = ? OR lower(email) = ? THEN 0 ELSE 1 END,
+         CASE WHEN ${caseFoldSearchSql("display_name", normalized)} = ? OR ${caseFoldSearchSql("email", normalized)} = ? THEN 0 ELSE 1 END,
          display_name COLLATE NOCASE,
          id
        LIMIT ?`,
@@ -72,8 +71,8 @@ export async function searchTenantUsers(
       viewer.tenantId,
       viewer.id,
       normalized,
-      pattern,
-      pattern,
+      normalized,
+      normalized,
       normalized,
       normalized,
       boundedLimit,

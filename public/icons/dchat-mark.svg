@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
-  <title id="title">DIMARK DChat</title>
-  <rect width="512" height="512" fill="#fcfcfd"/>
-  <path fill="#ff3b44" d="M116 132h157a124 124 0 0 1 0 248H116v-56h157a68 68 0 0 0 0-136H116v-56Z"/>
+  <title id="title">DChat</title>
+  <rect width="512" height="512" rx="152" fill="#087f74"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M151 123h91c90 0 143 48 143 133S332 389 242 389h-91V123Zm62 55v156h30c52 0 79-27 79-78s-27-78-79-78h-30Z"/>
 </svg>

@@ -8,6 +8,7 @@ dist
 work
 sources
 coverage
+outputs
 *.log
 .dev.vars
 .env

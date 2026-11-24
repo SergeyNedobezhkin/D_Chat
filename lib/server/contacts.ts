@@ -3,6 +3,7 @@ import type { User } from "@/db/schema";
 import { validateResourceId } from "./access";
 import type { DirectoryUser } from "./directory";
 import { ApiError } from "./http";
+import { caseFoldSearchSql } from "./search-pattern";
 
 export type ContactUser = DirectoryUser & { isContact: true };
 
@@ -16,8 +17,6 @@ export async function listContacts(
     throw new ApiError(400, "INVALID_QUERY", "q must not exceed 100 characters.");
   }
   const boundedLimit = Math.min(Math.max(limit, 1), 100);
-  const escaped = normalized.replace(/[\\%_]/g, (value) => `\\${value}`);
-  const pattern = `%${escaped}%`;
   const result = await getD1Binding()
     .prepare(
       `SELECT
@@ -47,8 +46,8 @@ export async function listContacts(
          AND user.status = 'active'
          AND (
            ? = ''
-           OR lower(user.display_name) LIKE ? ESCAPE '\\'
-           OR lower(user.email) LIKE ? ESCAPE '\\'
+           OR instr(${caseFoldSearchSql("user.display_name", normalized)}, ?) > 0
+           OR instr(${caseFoldSearchSql("user.email", normalized)}, ?) > 0
          )
        ORDER BY user.display_name COLLATE NOCASE, user.id
        LIMIT ?`,
@@ -57,8 +56,8 @@ export async function listContacts(
       viewer.tenantId,
       viewer.id,
       normalized,
-      pattern,
-      pattern,
+      normalized,
+      normalized,
       boundedLimit,
     )
     .all<ContactUser>();

@@ -66,6 +66,23 @@ cookie — только в виде SHA-256 digest в D1. На loopback HTTP д�
 аутентифицированный пользователь сможет создать или восстановить demo-owner.
 Значение по умолчанию в `.env.example` — `disabled`.
 
+## Один контейнер Docker
+
+Текущий мессенджер и админка запускаются без отдельного enterprise backend:
+
+```powershell
+# При первом запуске, только если .env отсутствует:
+node scripts/generate-release-env.mjs --output .env
+npm run docker:up
+# Локальный владелец для входа, даже если почта ещё не подключена:
+npm run docker:owner
+```
+
+Открыть `http://localhost:3210`. Контейнер `d-chat-web-1`, образ `dchat:local`.
+Данные сохраняются в named volume между перезапусками. `npm run docker:down`
+останавливает контейнер без удаления данных. Подробнее — [`docs/docker.md`](docs/docker.md).
+Данные для входа локального владельца: `outputs/local-access.txt` (не публиковать).
+
 ## Полный запуск в Docker
 
 Полный локальный контур поднимает web/PWA, enterprise API, PostgreSQL, Redis

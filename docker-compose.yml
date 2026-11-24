@@ -58,6 +58,9 @@ services:
       DCHAT_DEMO_OWNER_EMAIL: ${DCHAT_DEMO_OWNER_EMAIL:-}
       DCHAT_REGISTRATION_TENANT_ID: ${DCHAT_REGISTRATION_TENANT_ID:-}
       DCHAT_REGISTRATION_APPROVAL: ${DCHAT_REGISTRATION_APPROVAL:-automatic}
+      DCHAT_MAIL_PROVIDER: ${DCHAT_MAIL_PROVIDER:-}
+      DCHAT_MAIL_API_KEY: ${DCHAT_MAIL_API_KEY:-}
+      DCHAT_MAIL_FROM: ${DCHAT_MAIL_FROM:-}
       DCHAT_BOOTSTRAP_TENANT_NAME: ${DCHAT_BOOTSTRAP_TENANT_NAME:-DChat}
       DCHAT_BOOTSTRAP_OWNER_EMAIL: ${DCHAT_BOOTSTRAP_OWNER_EMAIL:-}
       DCHAT_BOOTSTRAP_OWNER_PASSWORD: ${DCHAT_BOOTSTRAP_OWNER_PASSWORD:-}
@@ -104,8 +107,7 @@ services:
         [
           "CMD",
           "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/offline.html').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+          "/usr/local/lib/dchat/healthcheck.mjs",
         ]
       interval: 10s
       timeout: 5s

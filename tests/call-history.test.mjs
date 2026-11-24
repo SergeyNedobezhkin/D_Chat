@@ -108,8 +108,9 @@ test("standalone calls panel keeps filtering compact and every attempt explicit"
   assert.match(styles, /@media \(max-width: 640px\)/);
   assert.match(styles, /@media \(max-width: 360px\)/);
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
-  assert.match(styles, /background: #ffffff/);
-  assert.match(styles, /color: #62697b/);
+  assert.match(styles, /background: var\(--ui-surface\)/);
+  assert.match(styles, /color: var\(--ui-muted\)/);
+  assert.match(component, /onCall\(call\.conversation\.id, call\.mode\)/);
   assert.doesNotMatch(styles, /#7a8194|#8a90a1|#7f8697|#70778a/);
   assert.doesNotMatch(styles, /#15162a|#0f1020|#101324/);
   assert.match(shell, /import \{ CallHistoryPanel \}/);

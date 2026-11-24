@@ -17,7 +17,6 @@ import {
   FileText,
   Forward,
   Expand,
-  Headphones,
   Info,
   Link2,
   LockKeyhole,
@@ -47,6 +46,7 @@ import {
   Sticker,
   Trash2,
   UserPlus,
+  CircleUserRound,
   Users,
   Video,
   VideoOff,
@@ -77,6 +77,7 @@ import {
 import { ContactProfileDialog } from "./ContactProfileDialog";
 import contactDirectoryStyles from "./ContactDirectoryControls.module.css";
 import newChatStyles from "./NewChatDialog.module.css";
+import { useMessageScroll } from "./useMessageScroll";
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "groups";
@@ -388,7 +389,7 @@ const emptyWorkspaceConversation: Conversation = {
   title: "DChat",
   initials: "D",
   color: "blue",
-  preview: "Создайте первый рабочий чат",
+  preview: "Создайте первый чат",
   time: "",
   unread: 0,
   contour: "internal",
@@ -1169,7 +1170,6 @@ export function DChatShell({
   );
   const searchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const messageEndRef = useRef<HTMLDivElement>(null);
   const newChatDialogRef = useRef<HTMLElement>(null);
   const directoryDialogRef = useRef<HTMLElement>(null);
   const resourceDialogRef = useRef<HTMLElement>(null);
@@ -1220,6 +1220,14 @@ export function DChatShell({
   const callAttemptRef = useRef(0);
   const callScreenTrackRef = useRef<MediaStreamTrack | null>(null);
   const endCallRef = useRef<() => void>(() => undefined);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const input = composerInputRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 144)}px`;
+  }, [draft, selectedId, mobileView]);
 
   useEffect(() => {
     selectedConversationIdRef.current = selectedId;
@@ -1271,7 +1279,7 @@ export function DChatShell({
       : selected.kind === "channel"
         ? "Звонки недоступны в каналах"
         : dataMode !== "api" || selected.source !== "api"
-          ? "Звонок станет доступен после подключения рабочего аккаунта"
+          ? "Звонок станет доступен после входа в аккаунт"
           : selectedActiveMembers.length !== 2
             ? "Для звонка нужен ровно один активный собеседник"
             : "";
@@ -1313,6 +1321,7 @@ export function DChatShell({
           .includes(normalizedMessageQuery),
       )
     : messages;
+  const { viewportRef: messageViewportRef, contentRef: messageContentRef, onScroll: onMessageScroll } = useMessageScroll(selected.id, visibleMessages, normalizedMessageQuery, !callHistoryOpen);
   const loadedMediaCount = messages.filter(
     (message) => message.attachment || message.media,
   ).length;
@@ -2181,20 +2190,20 @@ export function DChatShell({
               ? {
                   kind,
                   title: "Сессия завершена",
-                  message: "Войдите снова, чтобы загрузить рабочие чаты.",
+                  message: "Войдите снова, чтобы загрузить чаты.",
                 }
               : kind === "access"
                 ? {
                     kind,
                     title: "Нет доступа к пространству",
                     message:
-                      "Аккаунт распознан, но доступ к рабочим чатам ещё не открыт.",
+                      "Аккаунт распознан, но доступ к чатам ещё не открыт.",
                   }
                 : {
                     kind,
                     title: "Не удалось загрузить чаты",
                     message:
-                      "Проверьте соединение и повторите загрузку рабочего пространства.",
+                      "Проверьте соединение и повторите загрузку DChat.",
                   },
           );
           return;
@@ -2290,7 +2299,7 @@ export function DChatShell({
             kind: "unavailable",
             title: "Не удалось загрузить чаты",
             message:
-              "Проверьте соединение и повторите загрузку рабочего пространства.",
+              "Проверьте соединение и повторите загрузку DChat.",
           });
         }
       } finally {
@@ -2401,10 +2410,6 @@ export function DChatShell({
       });
     return () => controller.abort();
   }, [dataMode, selected.id, selected.source]);
-
-  useEffect(() => {
-    messageEndRef.current?.scrollIntoView({ block: "nearest" });
-  }, [messages.length, selectedId]);
 
   const discardPendingMedia = useCallback(
     (media: PendingMedia | null = pendingMedia) => {
@@ -3722,12 +3727,14 @@ export function DChatShell({
     return () => window.removeEventListener("pagehide", endActiveCallOnPageHide);
   }, [dataMode]);
 
-  const beginCall = async (mode: "audio" | "video") => {
+  const beginCall = async (mode: "audio" | "video", target = selected) => {
     if (callMode) return;
-    if (!canStartCall) {
-      showToast(callUnavailableLabel || "Звонок сейчас недоступен");
+    const activeMembers = target.members?.filter((member) => member.status !== "disabled") ?? [];
+    if (featureFlags.calls === false || dataMode !== "api" || target.source !== "api" || target.kind === "channel" || activeMembers.length !== 2) {
+      showToast(target.id === selected.id ? callUnavailableLabel || "Звонок сейчас недоступен" : "В этом чате сейчас нельзя начать звонок");
       return;
     }
+    if (target.id !== selected.id || callHistoryOpen) chooseConversation(target.id);
     setCallStatus("requesting");
     setCallError("");
     setCallSeconds(0);
@@ -3742,7 +3749,7 @@ export function DChatShell({
       await prepareCallMedia(mode);
       if (callAttemptRef.current !== attemptId) return;
       const response = await fetch(
-        `/api/conversations/${encodeURIComponent(selected.id)}/calls`,
+        `/api/conversations/${encodeURIComponent(target.id)}/calls`,
         {
           method: "POST",
           credentials: "same-origin",
@@ -4978,7 +4985,7 @@ export function DChatShell({
 
   const openMemberDialog = () => {
     if (selected.kind === "direct") {
-      showToast("Личный диалог нельзя превратить в группу — создайте рабочий чат");
+      showToast("Личный диалог нельзя превратить в группу — создайте новый чат");
       return;
     }
     resetConversationDialog();
@@ -5239,7 +5246,7 @@ export function DChatShell({
               ? conversation
                 ? "Чат создан — передайте одноразовые ссылки приглашённым"
                 : "Одноразовые ссылки готовы; чат создайте после входа приглашённых"
-              : "Чат создан и записан в аудит",
+              : "Чат создан",
         );
       } else {
         const conversationId = `demo-${crypto.randomUUID()}`;
@@ -5642,17 +5649,6 @@ export function DChatShell({
               </span>
             </div>
             <div className={contactDirectoryStyles.brandActions}>
-              <button
-                type="button"
-                className={contactDirectoryStyles.desktopShortcut}
-                onClick={openDirectory}
-                disabled={workspaceLoading || Boolean(workspaceError)}
-                aria-label="Открыть контакты"
-                title="Контакты"
-              >
-                <Users size={17} aria-hidden="true" />
-                <span>Контакты</span>
-              </button>
               <IconButton
                 label="Новый чат"
                 onClick={openNewConversationDialog}
@@ -5662,6 +5658,21 @@ export function DChatShell({
               </IconButton>
             </div>
           </header>
+
+          <nav className="section-nav" aria-label="Разделы DChat">
+            <button type="button" className={!callHistoryOpen && !directoryOpen && !settingsOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(false); setDirectoryOpen(false); setMobileView("list"); }}>
+              <MessageCircleMore size={20} /><span>Чаты</span>
+            </button>
+            <button type="button" className={directoryOpen ? "active" : ""} onClick={openDirectory}>
+              <Users size={20} /><span>Контакты</span>
+            </button>
+            <button type="button" title="История звонков" className={callHistoryOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(true); setDirectoryOpen(false); setDetailsOpen(false); setMobileView("chat"); }}>
+              <Phone size={20} /><span>Звонки</span>
+            </button>
+            <button type="button" className={settingsOpen ? "active" : ""} onClick={() => setSettingsOpen(true)}>
+              <CircleUserRound size={20} /><span>Профиль</span>
+            </button>
+          </nav>
 
           <PinnedChatsBar
             conversations={pinEligibleConversations}
@@ -5677,29 +5688,6 @@ export function DChatShell({
             onOpenConversation={chooseConversation}
             onUpdatePinnedConversationIds={updatePinnedConversationIds}
           />
-
-          <button
-            type="button"
-            className={`sidebar-calls-button ${
-              callHistoryOpen ? "is-active" : ""
-            }`}
-            onClick={() => {
-              setCallHistoryOpen(true);
-              setDirectoryOpen(false);
-              setDetailsOpen(false);
-              setMobileView("chat");
-            }}
-            disabled={workspaceLoading || Boolean(workspaceError)}
-          >
-            <span className="sidebar-directory-icon">
-              <Phone size={18} />
-            </span>
-            <span>
-              <strong>Звонки</strong>
-              <small>История звонков</small>
-            </span>
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
 
           <div className="sidebar-search">
             <Search size={17} aria-hidden="true" />
@@ -5752,7 +5740,7 @@ export function DChatShell({
               <div className="empty-search" role="status">
                 <Clock3 size={24} />
                 <strong>Загружаем чаты…</strong>
-                <span>Получаем актуальное рабочее пространство</span>
+                <span>Синхронизируем ваши разговоры</span>
               </div>
             ) : workspaceError ? (
               <div className="empty-search workspace-list-error" role="alert">
@@ -5822,7 +5810,7 @@ export function DChatShell({
               <div className="empty-search">
                 <MessageCircleMore size={24} />
                 <strong>Пока нет чатов</strong>
-                <span>Создайте личный диалог или рабочую группу</span>
+                <span>Создайте личный диалог или группу</span>
               </div>
             ) : (
               <div className="empty-search">
@@ -5961,6 +5949,12 @@ export function DChatShell({
             <div className="call-history-stage">
               <CallHistoryPanel
                 active
+                callDisabled={Boolean(callMode) || featureFlags.calls === false}
+                onCall={(conversationId, mode) => {
+                  const target = conversationItems.find((item) => item.id === conversationId);
+                  if (target) void beginCall(mode, target);
+                  else showToast("Чат больше недоступен");
+                }}
                 onBack={() => {
                   setCallHistoryOpen(false);
                   setMobileView("list");
@@ -6131,6 +6125,12 @@ export function DChatShell({
             </div>
           </header>
 
+          {selected.crm && (
+            <button type="button" className="crm-context-trigger" onClick={() => setDetailsOpen(true)} aria-controls="conversation-context-panel" aria-expanded={detailsOpen}>
+              <Link2 size={16} /><span>Связано с CRM · {selected.crm.entityType}</span><ChevronRight size={16} />
+            </button>
+          )}
+
           {selectedPinnedMessage && (
             <button
               type="button"
@@ -6194,7 +6194,7 @@ export function DChatShell({
             </div>
           )}
 
-          <div className="message-scroll">
+          <div className="message-scroll" ref={messageViewportRef} onScroll={onMessageScroll} tabIndex={0} role="region" aria-label="История сообщений">
             <div className="classification-watermark" aria-hidden="true">
               <span>
                 DChat
@@ -6207,7 +6207,7 @@ export function DChatShell({
                 <span className="brand-mark" aria-hidden="true">
                   D
                 </span>
-                <strong>Начните первый рабочий диалог</strong>
+                <strong>Начните первый разговор</strong>
                 <small>
                   Создайте личный диалог или группу и добавьте участников.
                 </small>
@@ -6248,7 +6248,7 @@ export function DChatShell({
                   <span>Сегодня</span>
                 </div>
 
-                <div className="message-stack">
+                <div className="message-stack" ref={messageContentRef}>
               {visibleMessages.length > 0 ? (
                 visibleMessages.map((message) =>
                   message.system ? (
@@ -6360,7 +6360,7 @@ export function DChatShell({
                             )}
                             <small>{message.sticker.label}</small>
                           </div>
-                        ) : !message.media ? (
+                        ) : !message.media && message.text && message.text !== message.attachment?.name ? (
                           <p>{message.text}</p>
                         ) : null}
 
@@ -6583,7 +6583,6 @@ export function DChatShell({
                   )}
                 </div>
               )}
-                  <div ref={messageEndRef} />
                 </div>
               </>
             )}
@@ -7072,14 +7071,10 @@ export function DChatShell({
                 <Paperclip size={20} />
               </IconButton>
               <textarea
+                ref={composerInputRef}
                 value={draft}
                 onChange={(event) => {
                   setDraft(event.target.value.slice(0, 4000));
-                  event.currentTarget.style.height = "auto";
-                  event.currentTarget.style.height = `${Math.min(
-                    event.currentTarget.scrollHeight,
-                    144,
-                  )}px`;
                 }}
                 onKeyDown={handleComposerKeyDown}
                 placeholder={
@@ -7165,7 +7160,7 @@ export function DChatShell({
             </div>
             <span className="composer-note">
               <LockKeyhole size={12} />
-              DChat · рабочая переписка
+              DChat · на связи
             </span>
           </form>
             </>
@@ -7181,11 +7176,11 @@ export function DChatShell({
                 </span>
                 <strong>
                   {workspaceLoading
-                    ? "Загружаем рабочие чаты…"
+                    ? "Загружаем чаты…"
                     : workspaceError
                       ? workspaceError.title
                       : conversationItems.length === 0
-                        ? "Начните первый рабочий диалог"
+                        ? "Начните первый разговор"
                         : "Выберите чат"}
                 </strong>
                 <small>
@@ -7258,6 +7253,15 @@ export function DChatShell({
               </IconButton>
             )}
           </header>
+
+          {selected.crm && (
+            <section className="crm-context-card" aria-label="Связь с CRM">
+              <h3><Link2 size={17} />Контекст CRM</h3>
+              <p>{selected.crm.entityType}</p>
+              <code>{selected.crm.entityId}</code>
+              <p>Детали связанной записи доступны в вашей CRM. Переписка и её участники управляются отдельно.</p>
+            </section>
+          )}
 
           <div className="context-hero">
             <Avatar
@@ -8864,7 +8868,7 @@ export function DChatShell({
         <button
           type="button"
           className={
-            !directoryOpen && !callHistoryOpen && !callMode ? "active" : ""
+            !directoryOpen && !callHistoryOpen && !callMode && !settingsOpen ? "active" : ""
           }
           onClick={() => {
             setCallHistoryOpen(false);
@@ -8894,15 +8898,16 @@ export function DChatShell({
             setMobileView("chat");
           }}
         >
-          <Headphones size={20} />
+          <Phone size={20} />
           <span>Звонки</span>
         </button>
         <button
           type="button"
+          className={settingsOpen ? "active" : ""}
           onClick={() => setSettingsOpen(true)}
         >
-          <SlidersHorizontal size={20} />
-          <span>Ещё</span>
+          <CircleUserRound size={20} />
+          <span>Профиль</span>
         </button>
       </nav>
     </main>

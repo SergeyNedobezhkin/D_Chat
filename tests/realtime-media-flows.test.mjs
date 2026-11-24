@@ -15,7 +15,7 @@ test("file, voice and video uploads are gated before persistence and compensated
   const access = upload.indexOf(
     'requireConversationAccess(viewer, conversationId, "post")',
   );
-  const multipart = upload.indexOf("request.formData()");
+  const multipart = upload.indexOf("readMultipartFormData(");
   const objectWrite = upload.indexOf("await bucket.put");
   const databaseWrite = upload.indexOf("db.insert(mediaObjects)");
   assert.ok(access > 0 && multipart > access);

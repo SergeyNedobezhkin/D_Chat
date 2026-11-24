@@ -1,0 +1,68 @@
+# Standalone local DChat. Uses the same durable web volume as the full stack.
+# Start: npm run docker:up (pins the project name independently of old QA .env files)
+name: d-chat
+
+services:
+  web:
+    image: dchat:local
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      target: runtime
+    init: true
+    restart: unless-stopped
+    read_only: true
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DCHAT_AUTH_SECRET: ${DCHAT_AUTH_SECRET:?Set DCHAT_AUTH_SECRET in .env}
+      DCHAT_PUBLIC_ORIGIN: http://localhost:${DCHAT_LOCAL_PORT:-3210}
+      DCHAT_SECURE_COOKIES: "false"
+      DCHAT_TRUST_PROXY_HEADERS: disabled
+      DCHAT_TRUST_SITES_IDENTITY: disabled
+      DCHAT_DEMO_BOOTSTRAP: disabled
+      DCHAT_BOOTSTRAP_TENANT_NAME: ${DCHAT_BOOTSTRAP_TENANT_NAME:-DChat}
+      DCHAT_BOOTSTRAP_OWNER_EMAIL: ${DCHAT_BOOTSTRAP_OWNER_EMAIL:-}
+      DCHAT_BOOTSTRAP_OWNER_PASSWORD: ${DCHAT_BOOTSTRAP_OWNER_PASSWORD:-}
+      DCHAT_BOOTSTRAP_OWNER_RECOVERY: disabled
+      # Operator CLI only; this is not forwarded to the public Worker.
+      DCHAT_LOCAL_OWNER_SETUP: enabled
+      DCHAT_REGISTRATION_TENANT_ID: ${DCHAT_REGISTRATION_TENANT_ID:-}
+      DCHAT_REGISTRATION_APPROVAL: automatic
+      DCHAT_MAIL_PROVIDER: ${DCHAT_MAIL_PROVIDER:-}
+      DCHAT_MAIL_API_KEY: ${DCHAT_MAIL_API_KEY:-}
+      DCHAT_MAIL_FROM: ${DCHAT_MAIL_FROM:-}
+      DCHAT_VAPID_SUBJECT: ${DCHAT_VAPID_SUBJECT:-}
+      DCHAT_VAPID_PUBLIC_KEY: ${DCHAT_VAPID_PUBLIC_KEY:-}
+      DCHAT_VAPID_PRIVATE_KEY: ${DCHAT_VAPID_PRIVATE_KEY:-}
+      # Local storage is intentional: never inherit a production libSQL/S3 URL.
+      DCHAT_LIBSQL_URL: ""
+      DCHAT_S3_ENDPOINT: ""
+      DCHAT_REQUIRE_DURABLE_STORAGE: disabled
+      # Use a separately configured relay; the local profile does not run Coturn.
+      DCHAT_TURN_URLS: ${DCHAT_LOCAL_TURN_URLS:-}
+      DCHAT_TURN_USERNAME: ${DCHAT_LOCAL_TURN_USERNAME:-}
+      DCHAT_TURN_CREDENTIAL: ${DCHAT_LOCAL_TURN_CREDENTIAL:-}
+    ports:
+      - "127.0.0.1:${DCHAT_LOCAL_PORT:-3210}:3000"
+    volumes:
+      - dchat-web-state:/data/wrangler
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+      - /app/.wrangler:rw,noexec,nosuid,uid=1000,gid=1000,mode=0700,size=32m
+      - /app/dist/server/.wrangler:rw,noexec,nosuid,uid=1000,gid=1000,mode=0700,size=32m
+      - /app/node_modules/.mf:rw,noexec,nosuid,uid=1000,gid=1000,mode=0700,size=16m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  dchat-web-state:
+    name: ${DCHAT_LOCAL_VOLUME:-d-chat_dchat-web-state}

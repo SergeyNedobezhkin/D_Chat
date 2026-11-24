@@ -28,16 +28,17 @@ test("profile settings use a scoped, overflow-safe mobile layout", async () => {
   assert.match(dialog, /ProfileSettingsDialog\.module\.css/u);
   assert.match(dialog, /settings-layer \$\{styles\.root\}/u);
   assert.match(styles, /\.root\s+:global\(\.settings-scroll\)[^{]*\{[^}]*overflow-x:\s*hidden/su);
-  assert.match(styles, /grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\)/u);
+  assert.match(dialog, /<label className=\{styles.mobileSection\}>/u);
+  assert.match(styles, /\.mobileSection select[\s\S]*?min-height: 44px/u);
   assert.match(styles, /max-width:\s*100vw/u);
-  assert.match(styles, /@media \(max-width: 320px\)/u);
+  assert.match(styles, /@media \(max-width: 767px\)/u);
   assert.match(
     styles,
     /\.root :global\(\.settings-scroll > \*\)\s*\{[\s\S]*?flex:\s*0 0 auto;/u,
   );
   assert.match(
     styles,
-    /@media \(max-width: 320px\)[\s\S]*settings-nav nav button > span[\s\S]*display:\s*none/u,
+    /@media \(max-width: 767px\)[\s\S]*settings-nav nav[\s\S]*display:\s*none/u,
   );
   assert.doesNotMatch(styles, /overflow-x:\s*auto/u);
 });
@@ -64,7 +65,7 @@ test("profile muted text keeps AA contrast on light surfaces", async () => {
     "utf8",
   );
 
-  assert.match(styles, /--profile-muted:\s*#64697b/u);
-  assert.match(styles, /input::placeholder[\s\S]*color:\s*#6b7082/u);
+  assert.match(styles, /--profile-muted:\s*var\(--ui-muted\)/u);
+  assert.match(styles, /input::placeholder[\s\S]*color:\s*var\(--ui-muted\)/u);
   assert.doesNotMatch(styles, /#71758e|#8b8da0|#8d90a3|#8f92a4|#9598a8/u);
 });

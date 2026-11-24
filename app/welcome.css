@@ -508,16 +508,21 @@
   opacity: 0.5;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .welcome-provider.is-unavailable:hover {
   transform: none;
   border-color: rgba(169, 185, 218, 0.15);
   background: rgba(255, 255, 255, 0.035);
 }
+}
+
+@media (hover: hover) and (pointer: fine) {
 
 .welcome-provider:hover {
-  transform: translateY(-1px);
   border-color: rgba(148, 163, 255, 0.36);
   background: rgba(255, 255, 255, 0.065);
+}
 }
 
 .welcome-provider:focus-visible {
@@ -668,9 +673,12 @@
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .welcome-password-toggle:hover {
   background: rgba(255, 255, 255, 0.045);
   color: #aab5ca;
+}
 }
 
 .welcome-form-error {
@@ -709,12 +717,11 @@
     filter 170ms ease;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .welcome-primary:hover:not(:disabled) {
-  transform: translateY(-1px);
   filter: brightness(1.07);
-  box-shadow:
-    0 16px 36px rgba(64, 77, 193, 0.36),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
 }
 
 .welcome-primary:disabled {
@@ -1086,10 +1093,17 @@
   color: #172033;
 }
 
-.welcome-provider:hover,
 .welcome-input-wrap:focus-within {
   border-color: rgba(53, 120, 229, 0.34);
   background: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+.welcome-provider:hover {
+  border-color: rgba(53, 120, 229, 0.34);
+  background: #ffffff;
+}
 }
 
 .welcome-input-wrap input {
@@ -1154,9 +1168,12 @@
   color: #53627a;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .welcome-password-toggle:hover {
   background: #eaf1fb;
   color: #174ea6;
+}
 }
 
 .welcome-auth-unavailable,

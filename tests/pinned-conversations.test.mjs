@@ -121,7 +121,8 @@ test("the sidebar rail contains only durable pins and keeps contacts and admin i
   assert.match(sidebarTop, /<PinnedChatsBar/);
   assert.doesNotMatch(sidebarTop, /<strong>Контакты<\/strong>/);
   assert.doesNotMatch(sidebarTop, /<strong>Управление<\/strong>/);
-  assert.match(sidebarTop, /<strong>Звонки<\/strong>/);
+  assert.match(sidebarTop, /<span>Звонки<\/span>/);
+  assert.match(sidebarTop, /className="section-nav"/);
   assert.match(shell, /href="\/admin"/);
   assert.match(shell, /openDirectory/);
   assert.doesNotMatch(shell, /const quickConversations/);
@@ -147,11 +148,11 @@ test("the sidebar rail contains only durable pins and keeps contacts and admin i
   assert.match(bar, /requestAnimationFrame\(\(\) => opener\?\.focus\(\)\)/);
   assert.match(
     styles,
-    /\.avatar\s*\{[\s\S]*?background:\s*var\(--pin-accent\);[\s\S]*?color-mix/,
+    /\.avatar\s*\{[\s\S]*?background:\s*var\(--ui-accent-soft\);[\s\S]*?color:\s*var\(--ui-accent-hover\)/,
   );
   assert.match(
     styles,
-    /\.miniAvatar\s*\{[\s\S]*?background:\s*var\(--pin-accent\);[\s\S]*?color-mix/,
+    /\.miniAvatar\s*\{[\s\S]*?background:\s*var\(--ui-accent-soft\);[\s\S]*?color:\s*var\(--ui-accent-hover\)/,
   );
   assert.match(
     styles,

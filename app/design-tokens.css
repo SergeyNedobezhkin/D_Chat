@@ -1,0 +1,60 @@
+/* DChat: a single shared visual language for the messenger and every dialog. */
+:root {
+  color-scheme: light;
+  --ui-canvas: #f3f6f5;
+  --ui-surface: #ffffff;
+  --ui-surface-soft: #f6f8f7;
+  --ui-surface-hover: #edf2f0;
+  --ui-ink: #202b29;
+  --ui-muted: #5d6d68;
+  --ui-subtle: #71807b;
+  --ui-border: #dfe7e3;
+  --ui-border-strong: #bdcdc6;
+  --ui-accent: #087f74;
+  --ui-accent-hover: #05665d;
+  --ui-accent-soft: #e2f2ed;
+  --ui-on-accent: #ffffff;
+  --ui-danger: #bd3948;
+  --ui-danger-soft: #fff0f1;
+  --ui-success: #13795a;
+  --ui-focus: #087f74;
+  --ui-scrim: rgb(20 38 31 / 32%);
+  --ui-shadow-sm: 0 2px 8px rgb(24 49 39 / 4%);
+  --ui-shadow-md: 0 12px 40px rgb(24 49 39 / 9%);
+  --ui-shadow-lg: 0 28px 90px rgb(24 49 39 / 16%);
+  --ui-radius-sm: 10px;
+  --ui-radius-md: 16px;
+  --ui-radius-lg: 24px;
+  --ui-duration-fast: 130ms;
+  --ui-duration: 200ms;
+  --ui-ease: cubic-bezier(.2,.8,.2,1);
+  --bg: var(--ui-canvas);
+  --panel: var(--ui-surface);
+  --panel-raised: var(--ui-surface);
+  --panel-soft: var(--ui-surface-soft);
+  --text: var(--ui-ink);
+  --muted: var(--ui-muted);
+  --muted-strong: var(--ui-muted);
+  --line: var(--ui-border);
+  --line-strong: var(--ui-border-strong);
+  --accent: var(--ui-accent);
+  --accent-bright: var(--ui-accent);
+  --accent-soft: var(--ui-accent-soft);
+  --danger: var(--ui-danger);
+  --shadow: var(--ui-shadow-lg);
+}
+
+html, body { background: var(--ui-canvas); color: var(--ui-ink); }
+body { font-family: var(--font-geist-sans), "Segoe UI", system-ui, sans-serif; }
+button, input, textarea, select { font: inherit; }
+button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
+button { touch-action: manipulation; }
+button:not(:disabled), a[href] { cursor: pointer; }
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 3px;
+}
+::selection { background: var(--ui-accent-soft); color: var(--ui-ink); }
+@media (prefers-reduced-motion: reduce) {
+  :root { --ui-duration-fast: 0ms; --ui-duration: 0ms; }
+}

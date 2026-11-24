@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Existing feature layouts remain in a lower layer while shared components
+   migrate to the token-based DChat design system. */
+@layer legacy {
+
 :root {
   --bg: #050a12;
   --panel: #091321;
@@ -37,7 +41,8 @@ body {
   color: var(--text);
   font-family: var(--font-geist-sans), Inter, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: auto;
 }
 
 button,
@@ -241,11 +246,19 @@ button,
     transform 160ms ease;
 }
 
-.icon-button:hover,
 .icon-button.is-active {
   border-color: var(--line);
   background: rgba(146, 161, 190, 0.09);
   color: var(--text);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.icon-button:hover {
+  border-color: var(--line);
+  background: rgba(146, 161, 190, 0.09);
+  color: var(--text);
+}
 }
 
 .icon-button:active {
@@ -272,9 +285,12 @@ button,
   transition: border-color 160ms ease, background 160ms ease;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .workspace-card:hover {
   border-color: var(--line-strong);
   background: rgba(23, 38, 61, 0.86);
+}
 }
 
 .workspace-copy {
@@ -321,10 +337,17 @@ button,
   transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
 }
 
-.sidebar-directory-button:hover,
 .sidebar-directory-button:focus-visible {
   border-color: rgba(126, 144, 255, 0.34);
   background: rgba(126, 144, 255, 0.11);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.sidebar-directory-button:hover {
+  border-color: rgba(126, 144, 255, 0.34);
+  background: rgba(126, 144, 255, 0.11);
+}
 }
 
 .sidebar-directory-button:active {
@@ -440,8 +463,11 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .chat-filters button:hover {
   color: var(--muted-strong);
+}
 }
 
 .chat-filters button.active {
@@ -484,8 +510,11 @@ button,
   transition: background 150ms ease, border-color 150ms ease;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .conversation-row:hover {
   background: rgba(143, 161, 191, 0.055);
+}
 }
 
 .conversation-row.selected {
@@ -871,9 +900,12 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .profile-signout:hover {
   border-color: rgba(255, 126, 145, 0.25);
   background: rgba(255, 126, 145, 0.1);
+}
 }
 
 .chat-stage {
@@ -983,8 +1015,11 @@ button,
   z-index: 3;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .pinned-message:hover {
   background: rgba(18, 32, 52, 0.86);
+}
 }
 
 .pin-icon {
@@ -1329,10 +1364,17 @@ button,
   transition: border-color 150ms ease, background 150ms ease;
 }
 
-.attachment-card:hover,
 .attachment-card:focus-visible {
   border-color: rgba(126, 144, 255, 0.3);
   background: rgba(126, 144, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.attachment-card:hover {
+  border-color: rgba(126, 144, 255, 0.3);
+  background: rgba(126, 144, 255, 0.08);
+}
 }
 
 .attachment-card > span:first-child {
@@ -1421,8 +1463,11 @@ button,
   transition: opacity 150ms ease;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .message-row:hover .add-reaction {
   opacity: 1;
+}
 }
 
 .composer-wrap {
@@ -1503,9 +1548,12 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .picker-close:hover {
   background: rgba(151, 172, 204, 0.08);
   color: var(--text);
+}
 }
 
 .picker-search {
@@ -1579,10 +1627,17 @@ button,
   cursor: pointer;
 }
 
-.picker-categories button:hover,
 .picker-categories button.is-active {
   border-color: rgba(118, 135, 255, 0.22);
   background: var(--accent-soft);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.picker-categories button:hover {
+  border-color: rgba(118, 135, 255, 0.22);
+  background: var(--accent-soft);
+}
 }
 
 .sticker-grid,
@@ -1629,11 +1684,13 @@ button,
   content: none;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .sticker-tile:hover {
   z-index: 1;
   border-color: rgba(173, 184, 255, 0.34);
   filter: brightness(1.08);
-  transform: translateY(-2px) scale(1.025);
+}
 }
 
 .sticker-tile:active {
@@ -1649,20 +1706,12 @@ button,
   transition: transform 170ms ease;
 }
 
-.sticker-tile:hover > span {
-  transform: rotate(-5deg) scale(1.08);
-}
-
 .sticker-tile > img {
   width: 92%;
   height: 92%;
   object-fit: contain;
   filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.24));
   transition: transform 170ms ease;
-}
-
-.sticker-tile:hover > img {
-  transform: translateY(-2px) scale(1.06);
 }
 
 .sticker-tile > small {
@@ -1704,10 +1753,12 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .emoji-grid > button:hover {
   border-color: rgba(118, 135, 255, 0.2);
   background: var(--accent-soft);
-  transform: scale(1.08);
+}
 }
 
 .picker-empty {
@@ -1805,8 +1856,11 @@ button,
   transition: transform 150ms ease, filter 150ms ease;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .send-button:hover {
   filter: brightness(1.08);
+}
 }
 
 .send-button:active {
@@ -1938,9 +1992,12 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .context-hero > div button:hover {
   border-color: var(--line-strong);
   color: var(--text);
+}
 }
 
 .context-hero > div small {
@@ -2309,8 +2366,11 @@ button,
   background: transparent;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .reaction-picker button:hover {
   background: var(--accent-soft);
+}
 }
 
 .recording-status {
@@ -2383,9 +2443,12 @@ button,
   font-size: 12px;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .load-history:hover:not(:disabled) {
   color: var(--text-primary);
   border-color: rgba(126, 144, 255, 0.42);
+}
 }
 
 .load-history:disabled {
@@ -2978,10 +3041,17 @@ button,
   cursor: pointer;
 }
 
-.message-context-menu > button:hover,
 .message-context-menu > button:focus-visible {
   background: rgba(127, 143, 255, 0.12);
   color: white;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.message-context-menu > button:hover {
+  background: rgba(127, 143, 255, 0.12);
+  color: white;
+}
 }
 
 .message-context-menu > button:disabled {
@@ -2989,9 +3059,12 @@ button,
   opacity: 0.38;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .message-context-menu > button:disabled:hover {
   background: transparent;
   color: #ced8e8;
+}
 }
 
 .message-context-menu > button.is-danger {
@@ -3229,9 +3302,12 @@ button,
   text-decoration: none;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .profile-admin:hover {
   border-color: rgba(126, 144, 255, 0.3);
   background: rgba(126, 144, 255, 0.12);
+}
 }
 
 .new-chat-dialog {
@@ -3377,9 +3453,15 @@ button,
   transition: background 150ms ease, transform 150ms ease;
 }
 
-.directory-contact:hover,
 .directory-contact:focus-visible {
   background: rgba(126, 144, 255, 0.09);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.directory-contact:hover {
+  background: rgba(126, 144, 255, 0.09);
+}
 }
 
 .directory-contact:active {
@@ -3632,10 +3714,17 @@ button,
   text-decoration: none;
 }
 
-.resource-link-card:hover,
 .resource-link-card:focus-visible {
   border-color: rgba(74, 218, 195, 0.28);
   background: rgba(74, 218, 195, 0.055);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.resource-link-card:hover {
+  border-color: rgba(74, 218, 195, 0.28);
+  background: rgba(74, 218, 195, 0.055);
+}
 }
 
 .resource-link-icon {
@@ -3822,9 +3911,15 @@ button,
   cursor: pointer;
 }
 
-.directory-results > button:hover,
 .directory-results > button:focus-visible {
   background: rgba(126, 144, 255, 0.09);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.directory-results > button:hover {
+  background: rgba(126, 144, 255, 0.09);
+}
 }
 
 .directory-results > button > span {
@@ -4021,9 +4116,12 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .forward-chat-list > button:hover {
   border-color: var(--line);
   background: rgba(126, 144, 255, 0.08);
+}
 }
 
 .forward-chat-list > button > span {
@@ -4089,8 +4187,11 @@ button,
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .report-dialog fieldset label:hover {
   background: rgba(126, 144, 255, 0.07);
+}
 }
 
 .report-dialog input[type="radio"] {
@@ -4503,10 +4604,6 @@ button,
 }
 
 @media (max-width: 767px) {
-  body {
-    overflow: hidden;
-  }
-
   .messenger-shell {
     display: block;
   }
@@ -5038,11 +5135,18 @@ button,
     0 7px 16px rgba(62, 49, 128, 0.12);
 }
 
-.quick-chat-item:hover,
 .quick-chat-item:focus-visible,
 .quick-chat-item.is-active {
   color: #4c3ab3;
   outline: none;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.quick-chat-item:hover {
+  color: #4c3ab3;
+  outline: none;
+}
 }
 
 .quick-chat-item.is-active .avatar {
@@ -5094,13 +5198,22 @@ button,
   color: #948da7;
 }
 
-.sidebar-calls-button:hover:not(:disabled),
 .sidebar-calls-button:focus-visible:not(:disabled),
 .sidebar-calls-button.is-active {
   border-color: rgba(101, 84, 217, 0.22);
   background: #eeeafd;
   color: #4d3bb5;
   outline: none;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.sidebar-calls-button:hover:not(:disabled) {
+  border-color: rgba(101, 84, 217, 0.22);
+  background: #eeeafd;
+  color: #4d3bb5;
+  outline: none;
+}
 }
 
 .sidebar-calls-button:disabled {
@@ -5288,11 +5401,19 @@ body,
   box-shadow: 0 8px 24px rgba(69, 55, 149, 0.08);
 }
 
-.pinned-message:hover,
 .pinned-message:focus-visible {
   border-color: rgba(101, 84, 217, 0.28);
   background:
     linear-gradient(90deg, rgba(101, 84, 217, 0.15), #ffffff 74%);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.pinned-message:hover {
+  border-color: rgba(101, 84, 217, 0.28);
+  background:
+    linear-gradient(90deg, rgba(101, 84, 217, 0.15), #ffffff 74%);
+}
 }
 
 .pinned-message .pin-icon {
@@ -5387,12 +5508,20 @@ body,
   box-shadow: 0 5px 15px rgba(55, 44, 111, 0.08);
 }
 
-.reaction-row button:hover:not(:disabled),
 .reaction-row button:focus-visible:not(:disabled),
 .reaction-row button.mine {
   border-color: rgba(101, 84, 217, 0.25);
   background: #eeeafd;
   color: #5140bd;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.reaction-row button:hover:not(:disabled) {
+  border-color: rgba(101, 84, 217, 0.25);
+  background: #eeeafd;
+  color: #5140bd;
+}
 }
 
 .author,
@@ -5486,13 +5615,21 @@ body,
   color: #655f78;
 }
 
-.call-card .call-controls button:hover:not(:disabled),
-.call-top-actions > button:hover:not(:disabled),
 .call-top-actions > button.is-active,
 .call-card .call-controls button.is-active {
   border-color: rgba(101, 84, 217, 0.26);
   background: #eeeafd;
   color: #4f3db7;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.call-card .call-controls button:hover:not(:disabled),
+.call-top-actions > button:hover:not(:disabled) {
+  border-color: rgba(101, 84, 217, 0.26);
+  background: #eeeafd;
+  color: #4f3db7;
+}
 }
 
 .call-card .call-controls button.is-off,
@@ -5946,10 +6083,12 @@ main.welcome-screen.welcome-screen {
   color: #27243d;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .welcome-screen .welcome-provider:hover {
   border-color: rgba(103, 87, 217, 0.28);
   background: #ffffff;
-  box-shadow: 0 10px 24px rgba(68, 55, 139, 0.08);
+}
 }
 
 .welcome-screen .welcome-provider strong {
@@ -6009,12 +6148,6 @@ main.welcome-screen.welcome-screen {
     0 14px 30px rgba(78, 61, 185, 0.25),
     inset 0 1px 0 rgba(255, 255, 255, 0.24);
   font-size: 14px;
-}
-
-.welcome-screen .welcome-primary:hover:not(:disabled) {
-  box-shadow:
-    0 18px 36px rgba(78, 61, 185, 0.31),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .welcome-screen .welcome-security-note {
@@ -6519,9 +6652,15 @@ body {
   color: #344258;
 }
 
-.directory-results > button:hover,
 .directory-results > button:focus-visible {
   background: #eaf1fb;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.directory-results > button:hover {
+  background: #eaf1fb;
+}
 }
 
 .invite-entry button {
@@ -6564,10 +6703,13 @@ body {
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .sidebar-directory-button:hover,
 .sidebar-admin-button:hover {
   border-color: rgba(53, 120, 229, 0.2);
   background: #edf4ff;
+}
 }
 
 .sidebar-admin-button > svg:first-child {
@@ -6624,8 +6766,11 @@ body {
   color: var(--text);
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .conversation-row:hover {
   background: rgba(53, 120, 229, 0.055);
+}
 }
 
 .messenger-shell .conversation-row.selected {
@@ -6799,13 +6944,15 @@ body {
   opacity: 0;
 }
 
-.video-note.is-playing:hover .video-note-play,
 .video-note.is-playing:focus-within .video-note-play {
   opacity: 1;
 }
 
-.video-note-play:hover {
-  transform: translate(-50%, -50%) scale(1.06);
+@media (hover: hover) and (pointer: fine){
+
+.video-note.is-playing:hover .video-note-play {
+  opacity: 1;
+}
 }
 
 .video-note-duration {
@@ -7023,8 +7170,11 @@ body {
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .directory-contact-main:hover {
   background: rgba(53, 120, 229, 0.06);
+}
 }
 
 .directory-contact-action {
@@ -7052,9 +7202,12 @@ body {
   color: #23856e;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .member-list button.can-remove:hover {
   background: rgba(217, 75, 97, 0.07);
   color: #bd354c;
+}
 }
 
 .danger-icon {
@@ -7369,9 +7522,12 @@ body {
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .profile-settings:hover {
   border-color: rgba(143, 160, 255, 0.27);
   background: rgba(120, 138, 255, 0.1);
+}
 }
 
 /* Profile and product settings */
@@ -7483,9 +7639,12 @@ body {
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .settings-nav nav button:hover {
   background: rgba(255, 255, 255, 0.03);
   color: #d8dfec;
+}
 }
 
 .settings-nav nav button.is-active {
@@ -8360,9 +8519,11 @@ body {
     background 150ms ease;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .call-controls button:hover:not(:disabled) {
-  transform: translateY(-2px);
   border-color: rgba(156, 172, 207, 0.25);
+}
 }
 
 .call-controls button.is-active {
@@ -8754,6 +8915,8 @@ body {
   color: #53627a;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .icon-button:hover:not(:disabled),
 .mobile-call-launch:hover:not(:disabled),
 .sidebar-collapse:hover,
@@ -8761,6 +8924,7 @@ body {
 .picker-close:hover {
   background: #eaf1fb;
   color: #174ea6;
+}
 }
 
 .icon-button.is-active {
@@ -8812,11 +8976,14 @@ body {
   color: #344258;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .profile-settings:hover,
 .profile-popover nav button:hover,
 .profile-popover > button:hover {
   background: #eef4fc;
   color: #174ea6;
+}
 }
 
 .profile-admin {
@@ -8876,15 +9043,28 @@ body {
     #ffffff;
 }
 
-.message-context-menu > button,
-.message-context-menu > button:disabled:hover {
+.message-context-menu > button {
   color: #344258;
 }
 
-.message-context-menu > button:hover:not(:disabled),
+@media (hover: hover) and (pointer: fine){
+
+.message-context-menu > button:disabled:hover {
+  color: #344258;
+}
+}
+
 .message-context-menu > button:focus-visible:not(:disabled) {
   background: #eaf1fb;
   color: #174ea6;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.message-context-menu > button:hover:not(:disabled) {
+  background: #eaf1fb;
+  color: #174ea6;
+}
 }
 
 .message-context-menu > button.is-danger {
@@ -9020,9 +9200,12 @@ body {
   color: #46546b;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .settings-nav nav button:hover {
   background: #eaf1fb;
   color: #174ea6;
+}
 }
 
 .settings-nav nav button.is-active {
@@ -9153,12 +9336,20 @@ body {
   color: #344258;
 }
 
-.context-hero > div button:hover,
 .context-hero > div button:focus-visible,
 .context-hero > div button.is-active {
   border-color: rgba(37, 99, 199, 0.2);
   background: #e6efff;
   color: #174ea6;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.context-hero > div button:hover {
+  border-color: rgba(37, 99, 199, 0.2);
+  background: #e6efff;
+  color: #174ea6;
+}
 }
 
 .deal-card,
@@ -9179,11 +9370,17 @@ body {
   border-bottom-color: rgba(35, 54, 81, 0.09);
 }
 
-.member-list > button:hover,
 .member-list > button:focus-visible,
-.context-links > button:hover,
 .context-links > button:focus-visible {
   background: #eaf1fb;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.member-list > button:hover,
+.context-links > button:hover {
+  background: #eaf1fb;
+}
 }
 
 .context-security {
@@ -9204,10 +9401,17 @@ body {
   color: #46546b;
 }
 
-.resource-tabs > button:hover,
 .resource-tabs > button:focus-visible {
   background: #eef3fa;
   color: #174ea6;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.resource-tabs > button:hover {
+  background: #eef3fa;
+  color: #174ea6;
+}
 }
 
 .resource-tabs > button.is-active {
@@ -9228,11 +9432,18 @@ body {
   color: #344258;
 }
 
-.resource-media-card:hover,
-.resource-link-card:hover,
 .resource-link-card:focus-visible {
   border-color: rgba(37, 99, 199, 0.2);
   background: #eaf1fb;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.resource-media-card:hover,
+.resource-link-card:hover {
+  border-color: rgba(37, 99, 199, 0.2);
+  background: #eaf1fb;
+}
 }
 
 .resource-preview {
@@ -9323,10 +9534,17 @@ body {
   color: #344258;
 }
 
-.report-dialog fieldset label:hover,
 .report-dialog fieldset label:focus-within {
   background: #eef3fa;
   color: #172033;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.report-dialog fieldset label:hover {
+  background: #eef3fa;
+  color: #172033;
+}
 }
 
 .report-dialog input[type="radio"] {
@@ -9350,11 +9568,19 @@ body {
   color: #a61f36;
 }
 
-.report-submit:hover,
 .report-submit:focus-visible {
   border-color: rgba(166, 31, 54, 0.32);
   background: #ffe5ea;
   color: #8f172b;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.report-submit:hover {
+  border-color: rgba(166, 31, 54, 0.32);
+  background: #ffe5ea;
+  color: #8f172b;
+}
 }
 
 .forward-dialog blockquote {
@@ -9374,10 +9600,17 @@ body {
   color: #172033;
 }
 
-.forward-chat-list > button:hover,
 .forward-chat-list > button:focus-visible {
   border-color: rgba(37, 99, 199, 0.16);
   background: #eaf1fb;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.forward-chat-list > button:hover {
+  border-color: rgba(37, 99, 199, 0.16);
+  background: #eaf1fb;
+}
 }
 
 .forward-chat-list strong {
@@ -9411,11 +9644,18 @@ body {
     color: #53627a;
   }
 
-  .mobile-nav button:hover,
   .mobile-nav button:focus-visible {
     background: #eef4fc;
     color: #174ea6;
   }
+
+  @media (hover: hover) and (pointer: fine){
+
+  .mobile-nav button:hover {
+    background: #eef4fc;
+    color: #174ea6;
+  }
+}
 
   .mobile-nav button.active {
     background: #e6efff;
@@ -9647,13 +9887,21 @@ body,
 }
 
 .pinned-message,
-.pinned-message:hover,
 .pinned-message:focus-visible {
   border-color: rgba(101, 84, 217, 0.18);
   background:
     linear-gradient(90deg, rgba(101, 84, 217, 0.12), rgba(255, 255, 255, 0.97) 74%);
   color: #211f35;
-  box-shadow: 0 8px 24px rgba(69, 55, 149, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.pinned-message:hover {
+  border-color: rgba(101, 84, 217, 0.18);
+  background:
+    linear-gradient(90deg, rgba(101, 84, 217, 0.12), rgba(255, 255, 255, 0.97) 74%);
+  color: #211f35;
+}
 }
 
 .pinned-message .pin-icon {
@@ -9744,12 +9992,20 @@ body,
   box-shadow: 0 5px 15px rgba(55, 44, 111, 0.08);
 }
 
-.reaction-row button:hover:not(:disabled),
 .reaction-row button:focus-visible:not(:disabled),
 .reaction-row button.mine {
   border-color: rgba(101, 84, 217, 0.25);
   background: #eeeafd;
   color: #5140bd;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.reaction-row button:hover:not(:disabled) {
+  border-color: rgba(101, 84, 217, 0.25);
+  background: #eeeafd;
+  color: #5140bd;
+}
 }
 
 .author,
@@ -9844,13 +10100,21 @@ body,
   color: #655f78;
 }
 
-.call-card .call-controls button:hover:not(:disabled),
-.call-top-actions > button:hover:not(:disabled),
 .call-top-actions > button.is-active,
 .call-card .call-controls button.is-active {
   border-color: rgba(101, 84, 217, 0.26);
   background: #eeeafd;
   color: #4f3db7;
+}
+
+@media (hover: hover) and (pointer: fine){
+
+.call-card .call-controls button:hover:not(:disabled),
+.call-top-actions > button:hover:not(:disabled) {
+  border-color: rgba(101, 84, 217, 0.26);
+  background: #eeeafd;
+  color: #4f3db7;
+}
 }
 
 .call-card .call-controls button.is-off,
@@ -9927,7 +10191,6 @@ body,
 /* Pinned topic contrast guard. This is intentionally the final theme rule so
    legacy wallpaper styles cannot restore a dark banner behind dark text. */
 .chat-stage > .pinned-message.pinned-topic-banner,
-.chat-stage > .pinned-message.pinned-topic-banner:hover,
 .chat-stage > .pinned-message.pinned-topic-banner:focus-visible,
 .chat-stage > .pinned-message.pinned-topic-banner:active {
   color-scheme: light;
@@ -9935,7 +10198,15 @@ body,
   background-color: #f8f6ff;
   background-image: linear-gradient(90deg, #eeeafd 0%, #f8f6ff 42%, #ffffff 100%);
   color: #28233f;
-  box-shadow: 0 8px 24px rgba(69, 55, 149, 0.08);
+}
+@media (hover: hover) and (pointer: fine){
+.chat-stage > .pinned-message.pinned-topic-banner:hover {
+  color-scheme: light;
+  border-color: rgba(83, 67, 174, 0.18);
+  background-color: #f8f6ff;
+  background-image: linear-gradient(90deg, #eeeafd 0%, #f8f6ff 42%, #ffffff 100%);
+  color: #28233f;
+}
 }
 
 .chat-stage > .pinned-topic-banner .pinned-topic-copy {
@@ -9978,12 +10249,17 @@ body,
 
 @media (max-width: 767px) {
   .chat-stage > .pinned-message.pinned-topic-banner,
-  .chat-stage > .pinned-message.pinned-topic-banner:hover,
   .chat-stage > .pinned-message.pinned-topic-banner:focus-visible,
   .chat-stage > .pinned-message.pinned-topic-banner:active {
     background-color: #f8f6ff;
     background-image: linear-gradient(90deg, #ece8fc 0%, #f8f6ff 55%, #ffffff 100%);
   }
+  @media (hover: hover) and (pointer: fine){
+  .chat-stage > .pinned-message.pinned-topic-banner:hover {
+    background-color: #f8f6ff;
+    background-image: linear-gradient(90deg, #ece8fc 0%, #f8f6ff 55%, #ffffff 100%);
+  }
+}
 }
 
 /* Media and reply metadata keep explicit contrast on both light incoming and
@@ -10039,4 +10315,5 @@ body,
   position: relative;
   top: auto;
   z-index: 1;
+}
 }

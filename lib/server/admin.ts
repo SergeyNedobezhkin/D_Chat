@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { validateResourceId } from "./access";
 import { requireTenantRole } from "./auth";
+import { caseFoldSearchSql } from "./search-pattern";
 import {
   ApiError,
   optionalString,
@@ -189,7 +190,6 @@ export async function listAdminUsers(
     : null;
   const query = normalizeQuery(options.query);
   const cursor = options.cursor ? decodeCursor(options.cursor) : null;
-  const pattern = `%${escapeLike(query)}%`;
   const result = await getD1Binding()
     .prepare(
       `SELECT
@@ -209,8 +209,8 @@ export async function listAdminUsers(
          AND (? IS NULL OR role = ?)
          AND (
            ? = ''
-           OR lower(display_name) LIKE ? ESCAPE '\\'
-           OR lower(email) LIKE ? ESCAPE '\\'
+           OR instr(${caseFoldSearchSql("display_name", query)}, ?) > 0
+           OR instr(${caseFoldSearchSql("email", query)}, ?) > 0
          )
          AND (
            ? IS NULL
@@ -227,8 +227,8 @@ export async function listAdminUsers(
       role,
       role,
       query,
-      pattern,
-      pattern,
+      query,
+      query,
       cursor?.createdAt ?? null,
       cursor?.createdAt ?? null,
       cursor?.createdAt ?? null,
@@ -425,7 +425,6 @@ export async function listAdminChats(
     ? parseEnum(options.kind, "kind", CHAT_KINDS)
     : null;
   const query = normalizeQuery(options.query);
-  const pattern = `%${escapeLike(query)}%`;
   const cursor = options.cursor ? decodeCursor(options.cursor) : null;
   const result = await getD1Binding()
     .prepare(
@@ -445,7 +444,7 @@ export async function listAdminChats(
        WHERE c.tenant_id = ?
          AND (? IS NULL OR c.status = ?)
          AND (? IS NULL OR c.kind = ?)
-         AND (? = '' OR lower(c.title) LIKE ? ESCAPE '\\')
+         AND (? = '' OR instr(${caseFoldSearchSql("c.title", query)}, ?) > 0)
          AND (
            ? IS NULL
            OR c.created_at < ?
@@ -461,7 +460,7 @@ export async function listAdminChats(
       kind,
       kind,
       query,
-      pattern,
+      query,
       cursor?.createdAt ?? null,
       cursor?.createdAt ?? null,
       cursor?.createdAt ?? null,
@@ -1026,10 +1025,6 @@ function normalizeQuery(value: string | undefined): string {
     throw new ApiError(400, "INVALID_QUERY", "q must not exceed 100 characters.");
   }
   return normalized;
-}
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (part) => `\\${part}`);
 }
 
 function parseEnum<const T extends readonly string[]>(

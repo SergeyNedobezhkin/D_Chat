@@ -12,7 +12,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  type CSSProperties,
   useEffect,
   useMemo,
   useRef,
@@ -41,16 +40,6 @@ type Props = {
   onUpdatePinnedConversationIds: (
     conversationIds: string[],
   ) => Promise<void>;
-};
-
-const accentByColor: Record<string, string> = {
-  blue: "#4f7ee8",
-  violet: "#7758e8",
-  mint: "#1d9c83",
-  rose: "#d0527b",
-  amber: "#c78132",
-  slate: "#64748b",
-  system: "#6256c7",
 };
 
 const focusableSelector = [
@@ -215,11 +204,6 @@ export function PinnedChatsBar({
             className={`${styles.chatShortcut} ${
               conversation.id === selectedConversationId ? styles.active : ""
             }`}
-            style={
-              {
-                "--pin-accent": accentByColor[conversation.color] ?? "#6256c7",
-              } as CSSProperties
-            }
             onClick={() => onOpenConversation(conversation.id)}
             aria-label={`Открыть закреплённый чат ${conversation.title}`}
           >
@@ -414,11 +398,6 @@ function MiniAvatar({ conversation }: { conversation: PinnedChatSummary }) {
   return (
     <span
       className={styles.miniAvatar}
-      style={
-        {
-          "--pin-accent": accentByColor[conversation.color] ?? "#6256c7",
-        } as CSSProperties
-      }
       aria-hidden="true"
     >
       {conversation.avatarUrl ? (
