@@ -109,6 +109,7 @@ model User {
   auditLogs       AuditLog[]     @relation("AuditActor")
 
   @@unique([tenantId, email])
+  @@unique([tenantId, id])
   @@index([tenantId, status])
 }
 
@@ -128,11 +129,12 @@ model Chat {
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
   tenant                Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdBy             User         @relation("CreatedChats", fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy             User         @relation("CreatedChats", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
   members               ChatMember[]
   messages              Message[]
   messageReads          MessageRead[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, updatedAt(sort: Desc)])
   @@index([tenantId, updatedAt(sort: Desc), id(sort: Desc)], map: "Chat_tenantId_updatedAt_id_idx")
   @@index([tenantId, crmProvider, crmEntityType, crmExternalId])
@@ -147,10 +149,10 @@ model ChatMember {
   lastReadAt  DateTime?
   joinedAt    DateTime       @default(now())
   tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  chat        Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat        Chat           @relation(fields: [tenantId, chatId], references: [tenantId, id], onDelete: Cascade)
+  user        User           @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
 
-  @@id([chatId, userId])
+  @@id([tenantId, chatId, userId])
   @@index([tenantId, userId])
 }
 
@@ -160,6 +162,7 @@ model Message {
   chatId           String        @db.Uuid
   senderId         String?       @db.Uuid
   clientMessageId  String?       @db.Uuid
+  clientMessageHash String?      @db.Char(64)
   kind             MessageKind   @default(TEXT)
   text             String?
   metadata         Json          @default("{}")
@@ -168,13 +171,14 @@ model Message {
   editedAt         DateTime?
   deletedAt        DateTime?
   tenant           Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  chat             Chat          @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  sender           User?         @relation("SentMessages", fields: [senderId], references: [id], onDelete: SetNull)
-  replyTo          Message?      @relation("MessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
+  chat             Chat          @relation(fields: [tenantId, chatId], references: [tenantId, id], onDelete: Cascade)
+  sender           User?         @relation("SentMessages", fields: [tenantId, senderId], references: [tenantId, id], onDelete: SetNull)
+  replyTo          Message?      @relation("MessageReplies", fields: [tenantId, replyToMessageId], references: [tenantId, id], onDelete: SetNull)
   replies          Message[]     @relation("MessageReplies")
   reads            MessageRead[]
 
-  @@unique([chatId, clientMessageId])
+  @@unique([tenantId, id])
+  @@unique([tenantId, chatId, clientMessageId])
   @@index([tenantId, chatId, createdAt(sort: Desc)])
   @@index([tenantId, chatId, createdAt(sort: Desc), id(sort: Desc)], map: "Message_tenantId_chatId_createdAt_id_idx")
 }
@@ -186,11 +190,11 @@ model MessageRead {
   userId   String   @db.Uuid
   readAt   DateTime @default(now())
   tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  chat     Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  message  Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat     Chat     @relation(fields: [tenantId, chatId], references: [tenantId, id], onDelete: Cascade)
+  message  Message  @relation(fields: [tenantId, messageId], references: [tenantId, id], onDelete: Cascade)
+  user     User     @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
 
-  @@id([messageId, userId])
+  @@id([tenantId, messageId, userId])
   @@index([tenantId, chatId, userId, readAt(sort: Desc)])
 }
 
@@ -206,12 +210,14 @@ model RefreshToken {
   createdAt    DateTime      @default(now())
   lastUsedAt   DateTime?
   revokedAt    DateTime?
-  replacedById String?       @unique @db.Uuid
+  replacedById String?       @db.Uuid
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  replacedBy   RefreshToken? @relation("TokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  user         User          @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+  replacedBy   RefreshToken? @relation("TokenRotation", fields: [tenantId, replacedById], references: [tenantId, id], onDelete: SetNull)
   replaces     RefreshToken? @relation("TokenRotation")
 
+  @@unique([tenantId, id])
+  @@unique([tenantId, replacedById])
   @@index([tenantId, userId, familyId])
   @@index([expiresAt])
 }
@@ -265,7 +271,7 @@ model AuditLog {
   metadata     Json     @default("{}")
   occurredAt   DateTime @default(now())
   tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  actor        User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actor        User?    @relation("AuditActor", fields: [tenantId, actorId], references: [tenantId, id], onDelete: SetNull)
 
   @@index([tenantId, occurredAt(sort: Desc)])
   @@index([tenantId, actorId, occurredAt(sort: Desc)])

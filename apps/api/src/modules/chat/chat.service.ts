@@ -10,6 +10,7 @@ import {
 } from "@d-chat/contracts";
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -20,7 +21,7 @@ import {
   type Chat,
   type Message,
 } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type { AuthPrincipal } from "../../common/auth-principal";
 import { PrismaService } from "../../database/prisma.service";
@@ -125,7 +126,9 @@ export class ChatService {
             AND cm."tenantId" = m."tenantId"
             AND cm."userId" = ${principal.userId}::uuid
           WHERE m."tenantId" = ${principal.tenantId}::uuid
-            AND m."chatId" IN (${Prisma.join(chatIds)})
+            AND m."chatId" IN (${Prisma.join(
+              chatIds.map((chatId) => Prisma.sql`${chatId}::uuid`),
+            )})
             AND m."senderId" IS NOT NULL
             AND m."senderId" <> ${principal.userId}::uuid
             AND m."deletedAt" IS NULL
@@ -263,9 +266,17 @@ export class ChatService {
       throw new BadRequestException("Message metadata must be an object");
     }
     const kind: MessageKind = input.kind ?? "TEXT";
-    if (kind === "TEXT" && !input.text?.trim()) {
+    const text = input.text?.trim();
+    if (kind === "TEXT" && !text) {
       throw new BadRequestException("Text message cannot be empty");
     }
+    const metadata = this.toJsonInput(input.metadata ?? {});
+    const clientMessageHash = this.messagePayloadHash(
+      kind,
+      text,
+      input.replyToMessageId,
+      metadata,
+    );
 
     if (input.replyToMessageId) {
       const replyExists = await this.prisma.message.count({
@@ -282,14 +293,15 @@ export class ChatService {
 
     const existing = await this.prisma.message.findUnique({
       where: {
-        chatId_clientMessageId: {
+        tenantId_chatId_clientMessageId: {
+          tenantId: principal.tenantId,
           chatId,
           clientMessageId: input.clientMessageId,
         },
       },
     });
     if (existing) {
-      return this.toMessageView(existing);
+      return this.toIdempotentMessageView(existing, clientMessageHash);
     }
     await this.outbox.assertCapacity(
       principal.tenantId,
@@ -305,10 +317,11 @@ export class ChatService {
             chatId,
             senderId: principal.userId,
             clientMessageId: input.clientMessageId,
+            clientMessageHash,
             kind,
-            text: input.text?.trim(),
+            text,
             replyToMessageId: input.replyToMessageId,
-            metadata: this.toJsonInput(input.metadata ?? {}),
+            metadata,
           },
         });
         await transaction.chat.update({
@@ -368,14 +381,15 @@ export class ChatService {
       ) {
         const duplicate = await this.prisma.message.findUnique({
           where: {
-            chatId_clientMessageId: {
+            tenantId_chatId_clientMessageId: {
+              tenantId: principal.tenantId,
               chatId,
               clientMessageId: input.clientMessageId,
             },
           },
         });
         if (duplicate) {
-          return this.toMessageView(duplicate);
+          return this.toIdempotentMessageView(duplicate, clientMessageHash);
         }
       }
       throw error;
@@ -385,6 +399,54 @@ export class ChatService {
     const localEvent: InternalMessageCreatedEvent = { message: view };
     this.events.emit(INTERNAL_CHAT_EVENTS.MESSAGE_CREATED, localEvent);
     return view;
+  }
+
+  private toIdempotentMessageView(
+    message: Message,
+    clientMessageHash: string,
+  ): MessageView {
+    if (
+      message.clientMessageHash !== null &&
+      message.clientMessageHash !== clientMessageHash
+    ) {
+      throw new ConflictException({
+        code: "IDEMPOTENCY_CONFLICT",
+        message: "clientMessageId was already used with a different payload",
+      });
+    }
+    return this.toMessageView(message);
+  }
+
+  private messagePayloadHash(
+    kind: MessageKind,
+    text: string | undefined,
+    replyToMessageId: string | undefined,
+    metadata: Prisma.InputJsonValue,
+  ): string {
+    const payload = {
+      kind,
+      text: text ?? null,
+      replyToMessageId: replyToMessageId ?? null,
+      metadata: this.canonicalizeJson(metadata),
+    };
+    return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  }
+
+  private canonicalizeJson(value: unknown): unknown {
+    if (Array.isArray(value)) {
+      return value.map((item) => this.canonicalizeJson(item));
+    }
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value)
+          .sort(([left], [right]) => {
+            if (left === right) return 0;
+            return left < right ? -1 : 1;
+          })
+          .map(([key, item]) => [key, this.canonicalizeJson(item)]),
+      );
+    }
+    return value;
   }
 
   async markRead(
@@ -415,7 +477,8 @@ export class ChatService {
     await this.prisma.$transaction(async (transaction) => {
       await transaction.messageRead.upsert({
         where: {
-          messageId_userId: {
+          tenantId_messageId_userId: {
+            tenantId: principal.tenantId,
             messageId,
             userId: principal.userId,
           },
@@ -429,14 +492,17 @@ export class ChatService {
         },
         update: { readAt },
       });
-      await transaction.chatMember.update({
+      await transaction.chatMember.updateMany({
         where: {
-          chatId_userId: {
-            chatId,
-            userId: principal.userId,
-          },
+          tenantId: principal.tenantId,
+          chatId,
+          userId: principal.userId,
+          OR: [
+            { lastReadAt: null },
+            { lastReadAt: { lt: message.createdAt } },
+          ],
         },
-        data: { lastReadAt: readAt },
+        data: { lastReadAt: message.createdAt },
       });
 
       const event: TypedDomainEvent<"chat.message.read.v1"> = {
@@ -487,7 +553,8 @@ export class ChatService {
   async assertMember(principal: AuthPrincipal, chatId: string) {
     const membership = await this.prisma.chatMember.findUnique({
       where: {
-        chatId_userId: {
+        tenantId_chatId_userId: {
+          tenantId: principal.tenantId,
           chatId,
           userId: principal.userId,
         },

@@ -144,6 +144,23 @@ deploy` job, healthchecks, persistent volumes и Workerd web runtime, смотр
 непривилегированным пользователем и не содержит Prisma migration CLI;
 миграции выполняет отдельный одноразовый image до старта API.
 
+## Parity и integration-проверка
+
+Фактические различия Edge и NestJS зафиксированы в
+[`../../docs/backend-parity.md`](../../docs/backend-parity.md). Для локальной
+проверки на реальных PostgreSQL и Redis из корня репозитория:
+
+```powershell
+docker compose up -d --build --wait --wait-timeout 180 api
+npm run api:test:integration
+```
+
+Тест использует локальные credentials из `.env`, создаёт отдельного tenant с
+уникальной меткой и удаляет только его данные. Проверяются readiness обеих
+зависимостей, ошибки и успешный вход, refresh rotation, tenant-scoped список
+чатов и сохранение tenant limits в Redis. Тест не предназначен для внешней или
+production БД.
+
 ## Required production follow-ups
 
 - Put secrets in Vault/KMS and add key rotation.
