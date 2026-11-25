@@ -9,7 +9,7 @@
 | Вход и выход | Email/пароль, серверная cookie-сессия | Email/пароль, access JWT, refresh/logout | Идентичность |
 | Регистрация и подтверждение email | Есть | Нет | Идентичность |
 | OAuth/OIDC | Google/GitHub, PKCE/state | Нет | Идентичность, затем корпоративный SSO |
-| Текущий пользователь и профиль | `auth/me`, профиль и avatar | Нет отдельных endpoints | Идентичность |
+| Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET/PATCH /profile` для `displayName`/`avatarUrl`; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Нет | Идентичность |
 | Список чатов | Выдаётся через bootstrap/conversations | `GET /chats`, keyset `GET /chats/page` | Чаты |

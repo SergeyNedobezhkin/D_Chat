@@ -69,8 +69,11 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | --- | --- | --- |
 | `POST` | `/auth/login` | Public |
 | `POST` | `/auth/refresh` | Public |
+| `GET` | `/auth/me` | Access token |
 | `POST` | `/auth/logout` | Access token |
 | `POST` | `/auth/sessions/revoke-all` | Access token |
+| `GET` | `/profile` | Access token |
+| `PATCH` | `/profile` | Access token |
 | `GET` | `/chats` | Access token + membership |
 | `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
 | `GET` | `/chats/:chatId/messages` | Access token + membership |
@@ -157,9 +160,9 @@ npm run api:test:integration
 
 Тест использует локальные credentials из `.env`, создаёт отдельного tenant с
 уникальной меткой и удаляет только его данные. Проверяются readiness обеих
-зависимостей, ошибки и успешный вход, refresh rotation, tenant-scoped список
-чатов и сохранение tenant limits в Redis. Тест не предназначен для внешней или
-production БД.
+зависимостей, вход, refresh rotation, logout/revoke и replay defense, текущий
+пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, а также
+tenant limits в Redis. Тест не предназначен для внешней или production БД.
 
 ## Required production follow-ups
 

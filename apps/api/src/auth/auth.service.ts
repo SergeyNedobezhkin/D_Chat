@@ -1,6 +1,7 @@
 import type {
   AccessTokenClaims,
   AuthSessionResponse,
+  ProfileView,
   SessionTokens,
   SessionUser,
   UserRole,
@@ -18,6 +19,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AuthPrincipal } from "../common/auth-principal";
 import { PrismaService } from "../database/prisma.service";
 import type { LoginDto } from "./dto/login.dto";
+import type { UpdateProfileDto } from "./dto/update-profile.dto";
 
 interface IssuedRefreshToken {
   raw: string;
@@ -168,6 +170,82 @@ export class AuthService {
       accessTokenExpiresInSeconds: this.accessTtlSeconds,
       refreshTokenExpiresAt: replacement.expiresAt.toISOString(),
     });
+  }
+
+  async me(principal: AuthPrincipal): Promise<SessionUser> {
+    const user = await this.prisma.user.findFirst({
+      where: {
+        id: principal.userId,
+        tenantId: principal.tenantId,
+        status: "ACTIVE",
+        tenant: { status: "ACTIVE" },
+      },
+    });
+    if (!user) {
+      throw new UnauthorizedException("Session has been revoked");
+    }
+    return {
+      id: user.id,
+      tenantId: user.tenantId,
+      email: user.email,
+      displayName: user.displayName,
+      roles: user.roles as UserRole[],
+    };
+  }
+
+  async getProfile(principal: AuthPrincipal): Promise<ProfileView> {
+    const user = await this.prisma.user.findFirst({
+      where: {
+        id: principal.userId,
+        tenantId: principal.tenantId,
+        status: "ACTIVE",
+        tenant: { status: "ACTIVE" },
+      },
+    });
+    if (!user) {
+      throw new UnauthorizedException("Session has been revoked");
+    }
+    return this.toProfileView(user);
+  }
+
+  async updateProfile(
+    principal: AuthPrincipal,
+    input: UpdateProfileDto,
+  ): Promise<ProfileView> {
+    const user = await this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.user.update({
+        where: {
+          tenantId_id: {
+            tenantId: principal.tenantId,
+            id: principal.userId,
+          },
+        },
+        data: { displayName: input.displayName.trim() },
+      });
+      await transaction.auditLog.create({
+        data: {
+          tenantId: principal.tenantId,
+          actorId: principal.userId,
+          action: "profile.updated",
+          resourceType: "user",
+          resourceId: principal.userId,
+          metadata: { changedFields: ["displayName"] },
+        },
+      });
+      return updated;
+    });
+    return this.toProfileView(user);
+  }
+
+  private toProfileView(user: User): ProfileView {
+    return {
+      id: user.id,
+      tenantId: user.tenantId,
+      email: user.email,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      roles: user.roles as UserRole[],
+    };
   }
 
   async logout(principal: AuthPrincipal, rawToken: string): Promise<void> {

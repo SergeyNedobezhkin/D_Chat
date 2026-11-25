@@ -23,6 +23,14 @@ export interface SessionUser {
   roles: UserRole[];
 }
 
+export interface ProfileView extends SessionUser {
+  avatarUrl: string | null;
+}
+
+export interface UpdateProfileRequest {
+  displayName: string;
+}
+
 export interface SessionTokens {
   accessToken: string;
   refreshToken: string;

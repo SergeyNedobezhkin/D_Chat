@@ -178,9 +178,11 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     });
   });
 
-  await t.test("protected chats reject an anonymous caller", async () => {
-    const response = await request("/chats");
-    assert.equal(response.status, 401);
+  await t.test("protected endpoints reject an anonymous caller", async () => {
+    for (const path of ["/chats", "/auth/me"]) {
+      const response = await request(path);
+      assert.equal(response.status, 401, path);
+    }
   });
 
   await t.test("login rejects malformed input", async () => {
@@ -227,6 +229,87 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       refreshed.body.tokens.refreshToken,
       session.tokens.refreshToken,
     );
+  });
+
+  await t.test("current user matches the authenticated identity", async () => {
+    const response = await request("/auth/me", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, {
+      id: user.id,
+      tenantId: tenant.id,
+      email,
+      displayName: user.displayName,
+      roles: ["OWNER"],
+    });
+    assert.equal(response.body.passwordHash, undefined);
+    assert.equal(response.body.tokens, undefined);
+  });
+
+  await t.test("profile returns only the current identity", async () => {
+    const anonymous = await request("/profile");
+    assert.equal(anonymous.status, 401);
+
+    const response = await request("/profile", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, {
+      id: user.id,
+      tenantId: tenant.id,
+      email,
+      displayName: user.displayName,
+      avatarUrl: null,
+      roles: ["OWNER"],
+    });
+  });
+
+  await t.test("profile update validates input and writes audit", async () => {
+    for (const body of [
+      {},
+      { displayName: "   " },
+      { displayName: "Valid name", avatarUrl: "https://example.test/avatar" },
+    ]) {
+      const invalid = await request("/profile", {
+        method: "PATCH",
+        token: session.tokens.accessToken,
+        body,
+      });
+      assert.equal(invalid.status, 400);
+    }
+
+    const updated = await request("/profile", {
+      method: "PATCH",
+      token: session.tokens.accessToken,
+      body: { displayName: "  Integration owner updated  " },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.displayName, "Integration owner updated");
+    assert.equal(updated.body.tenantId, tenant.id);
+
+    const currentUser = await request("/auth/me", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(currentUser.body.displayName, "Integration owner updated");
+
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "profile.updated",
+        resourceType: "user",
+        resourceId: user.id,
+      },
+      orderBy: { occurredAt: "desc" },
+    });
+    assert.ok(audit);
+    assert.deepEqual(audit.metadata, { changedFields: ["displayName"] });
+
+    const unaffectedUser = await prisma.user.findUniqueOrThrow({
+      where: { id: otherUser.id },
+    });
+    assert.equal(unaffectedUser.displayName, otherUser.displayName);
   });
 
   await t.test("chat list is scoped to the authenticated tenant", async () => {
@@ -475,5 +558,66 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
 
     const stored = await redis.get(`dchat:tenant-limits:${tenant.id}`);
     assert.equal(JSON.parse(stored).messageMaxCharacters, 4096);
+  });
+
+  await t.test("current user rejects revoked access tokens", async () => {
+    const revoked = await request("/auth/sessions/revoke-all", {
+      method: "POST",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(revoked.status, 204);
+
+    for (const path of ["/auth/me", "/profile"]) {
+      const response = await request(path, {
+        token: session.tokens.accessToken,
+      });
+      assert.equal(response.status, 401, path);
+    }
+  });
+
+  await t.test("logout and refresh reuse enforce session revocation", async () => {
+    const secondLogin = await request("/auth/login", {
+      method: "POST",
+      body: {
+        organizationSlug: tenant.slug,
+        email,
+        password,
+        deviceName: "Second Docker integration session",
+      },
+    });
+    assert.equal(secondLogin.status, 200);
+
+    const loggedOut = await request("/auth/logout", {
+      method: "POST",
+      token: secondLogin.body.tokens.accessToken,
+      body: { refreshToken: secondLogin.body.tokens.refreshToken },
+    });
+    assert.equal(loggedOut.status, 204);
+
+    const activeLogin = await request("/auth/login", {
+      method: "POST",
+      body: {
+        organizationSlug: tenant.slug,
+        email,
+        password,
+        deviceName: "Active Docker integration session",
+      },
+    });
+    assert.equal(activeLogin.status, 200);
+    const activeSession = await request("/auth/me", {
+      token: activeLogin.body.tokens.accessToken,
+    });
+    assert.equal(activeSession.status, 200);
+
+    const refreshed = await request("/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: secondLogin.body.tokens.refreshToken },
+    });
+    assert.equal(refreshed.status, 401);
+
+    const afterReplay = await request("/auth/me", {
+      token: activeLogin.body.tokens.accessToken,
+    });
+    assert.equal(afterReplay.status, 401);
   });
 });

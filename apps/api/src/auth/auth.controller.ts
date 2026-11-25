@@ -1,7 +1,8 @@
-import type { AuthSessionResponse } from "@d-chat/contracts";
+import type { AuthSessionResponse, SessionUser } from "@d-chat/contracts";
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
@@ -47,6 +48,11 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   refresh(@Body() body: RefreshSessionDto): Promise<AuthSessionResponse> {
     return this.auth.refresh(body.refreshToken);
+  }
+
+  @Get("me")
+  me(@CurrentUser() principal: AuthPrincipal): Promise<SessionUser> {
+    return this.auth.me(principal);
   }
 
   @Post("logout")
