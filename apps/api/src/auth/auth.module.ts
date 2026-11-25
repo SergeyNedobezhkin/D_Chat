@@ -7,6 +7,8 @@ import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { JwtStrategy } from "./jwt.strategy";
 import { ProfileController } from "./profile.controller";
+import { RegistrationService } from "./registration.service";
+import { VerificationMailService } from "./verification-mail.service";
 
 @Module({
   imports: [
@@ -24,7 +26,12 @@ import { ProfileController } from "./profile.controller";
     }),
   ],
   controllers: [AuthController, ProfileController],
-  providers: [AuthService, JwtStrategy],
+  providers: [
+    AuthService,
+    RegistrationService,
+    VerificationMailService,
+    JwtStrategy,
+  ],
   exports: [JwtModule, AuthService],
 })
 export class AuthModule {}

@@ -80,12 +80,23 @@ export function validateEnvironment(
     "JWT_ACCESS_SECRET",
     nodeEnv === "production" ? undefined : DEVELOPMENT_ACCESS_SECRET,
   );
+  const authSecret = requiredString(
+    input.DCHAT_AUTH_SECRET,
+    "DCHAT_AUTH_SECRET",
+    nodeEnv === "production" ? undefined : accessSecret,
+  );
 
   if (accessSecret.length < 32) {
     throw new Error("JWT_ACCESS_SECRET must contain at least 32 characters");
   }
+  if (authSecret.length < 32) {
+    throw new Error("DCHAT_AUTH_SECRET must contain at least 32 characters");
+  }
   if (nodeEnv === "production" && accessSecret === DEVELOPMENT_ACCESS_SECRET) {
     throw new Error("Development JWT secret is forbidden in production");
+  }
+  if (nodeEnv === "production" && authSecret === DEVELOPMENT_ACCESS_SECRET) {
+    throw new Error("Development authentication secret is forbidden in production");
   }
 
   const validated = {
@@ -101,6 +112,7 @@ export function validateEnvironment(
       "redis://localhost:6379/0",
     ),
     JWT_ACCESS_SECRET: accessSecret,
+    DCHAT_AUTH_SECRET: authSecret,
     JWT_ISSUER: requiredString(
       input.JWT_ISSUER,
       "JWT_ISSUER",

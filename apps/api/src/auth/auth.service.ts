@@ -58,6 +58,13 @@ export class AuthService {
       throw new UnauthorizedException("Invalid credentials");
     }
 
+    return this.createSession(user, input.deviceName);
+  }
+
+  async createSession(
+    user: User,
+    deviceName?: string,
+  ): Promise<AuthSessionResponse> {
     const familyId = randomUUID();
     const refresh = this.newRefreshToken();
     await this.prisma.refreshToken.create({
@@ -66,7 +73,7 @@ export class AuthService {
         userId: user.id,
         familyId,
         tokenHash: refresh.hash,
-        deviceName: input.deviceName?.trim(),
+        deviceName: deviceName?.trim(),
         expiresAt: refresh.expiresAt,
         familyExpiresAt: refresh.expiresAt,
       },

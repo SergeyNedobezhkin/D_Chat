@@ -12,6 +12,10 @@ workspaces and shared `@d-chat/contracts` package.
 - Short-lived HS256 JWT access tokens with issuer/audience validation.
 - Opaque refresh tokens stored as SHA-256 hashes, one-time rotation, replay
   detection, family revocation, and a user token version for central logout.
+- Email/password registration with payload-hash idempotency, Redis-backed
+  abuse limits and atomic one-time email verification. No session is issued
+  before verification. Owner bootstrap and OAuth remain separate migration
+  steps.
 - Global authentication and RBAC guards.
 - Tenant-scoped chat queries, opaque keyset cursors for chats/messages,
   idempotent message sends, and read receipts.
@@ -40,6 +44,12 @@ in PostgreSQL. A refresh token is valid exactly once. Reuse revokes its entire
 family and increments `User.tokenVersion`, invalidating outstanding access
 tokens on their next request. Access tokens expire after 15 minutes by default.
 
+Registration uses Argon2 password hashes and `DCHAT_AUTH_SECRET` for keyed
+nonce/code/rate-limit fingerprints. Email challenges and codes are never stored
+in raw form. Resend requires `DCHAT_MAIL_PROVIDER=resend`,
+`DCHAT_MAIL_API_KEY` and `DCHAT_MAIL_FROM`. Without them registration fails
+closed with `EMAIL_NOT_CONFIGURED`; existing-account login remains available.
+
 Every chat lookup includes both the authenticated tenant and membership. Socket
 rooms use `tenant:{tenantId}:chat:{chatId}` and clients cannot provide a tenant
 identifier. CRM events carry a tenant ID in their envelope and are written via
@@ -67,6 +77,8 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 
 | Method | Path | Authentication |
 | --- | --- | --- |
+| `POST` | `/auth/register` | Public |
+| `POST` | `/auth/verify-email` | Public |
 | `POST` | `/auth/login` | Public |
 | `POST` | `/auth/refresh` | Public |
 | `GET` | `/auth/me` | Access token |
@@ -154,15 +166,19 @@ deploy` job, healthchecks, persistent volumes и Workerd web runtime, смотр
 проверки на реальных PostgreSQL и Redis из корня репозитория:
 
 ```powershell
-docker compose up -d --build --wait --wait-timeout 180 api
+docker compose -p d-chat -f docker-compose.yml -f apps/api/test/docker-compose.integration.yml up -d --build --wait --wait-timeout 180 api mail-capture
 npm run api:test:integration
 ```
 
 Тест использует локальные credentials из `.env`, создаёт отдельного tenant с
 уникальной меткой и удаляет только его данные. Проверяются readiness обеих
-зависимостей, вход, refresh rotation, logout/revoke и replay defense, текущий
+зависимостей, регистрация и одноразовое подтверждение email, идемпотентность,
+пять попыток, истечение кода, смена credential, параллельное подтверждение,
+сбой доставки, вход, refresh rotation, logout/revoke и replay defense, текущий
 пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, а также
-tenant limits в Redis. Тест не предназначен для внешней или production БД.
+tenant limits в Redis. Тестовый mail capture доступен только во внутренней
+Docker-сети и не отправляет реальные письма. Override не используется обычным
+запуском. Тест не предназначен для внешней или production БД.
 
 ## Required production follow-ups
 

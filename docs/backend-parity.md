@@ -7,7 +7,7 @@
 | Область | Текущий Edge API | NestJS API | Следующий этап |
 | --- | --- | --- | --- |
 | Вход и выход | Email/пароль, серверная cookie-сессия | Email/пароль, access JWT, refresh/logout | Идентичность |
-| Регистрация и подтверждение email | Есть | Нет | Идентичность |
+| Регистрация и подтверждение email | Есть | Обычная email/пароль регистрация, идемпотентность, Redis rate limits и одноразовый email-код; owner bootstrap не перенесён | Идентичность |
 | OAuth/OIDC | Google/GitHub, PKCE/state | Нет | Идентичность, затем корпоративный SSO |
 | Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET/PATCH /profile` для `displayName`/`avatarUrl`; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |

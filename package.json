@@ -35,7 +35,7 @@
     "api:prisma:generate": "npm run prisma:generate -w @d-chat/api",
     "api:prisma:validate": "npm run prisma:validate -w @d-chat/api",
     "api:prisma:migrate": "npm run prisma:migrate:dev -w @d-chat/api",
-    "api:test:integration": "docker compose -p d-chat -f docker-compose.yml run --rm --no-deps -e DCHAT_TEST_API_BASE_URL=http://api:3001/api/v1 --entrypoint node api-migrate apps/api/test/integration.mjs",
+    "api:test:integration": "docker compose -p d-chat -f docker-compose.yml -f apps/api/test/docker-compose.integration.yml run --rm --no-deps -e DCHAT_TEST_API_BASE_URL=http://api:3001/api/v1 -e DCHAT_TEST_MAIL_BASE_URL=http://mail-capture:3025 --entrypoint node api-migrate apps/api/test/integration.mjs",
     "build:all": "npm run contracts:build && npm run api:prisma:generate && npm run api:build && npm run build",
     "verify:ci": "npm run contracts:build && npm run api:prisma:generate && npm run api:build && npm run lint && npm run typecheck:web && npm run contracts:typecheck && npm run api:typecheck && npm run build && npm run test:unit"
   },

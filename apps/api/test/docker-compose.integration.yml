@@ -1,0 +1,40 @@
+services:
+  api:
+    environment:
+      DCHAT_MAIL_PROVIDER: resend
+      DCHAT_MAIL_API_KEY: integration-mail-key
+      DCHAT_MAIL_FROM: DChat Integration <integration@example.test>
+      DCHAT_MAIL_API_URL: http://mail-capture:3025/emails
+      RATE_LIMIT_MAX: 1000
+    depends_on:
+      mail-capture:
+        condition: service_healthy
+
+  mail-capture:
+    image: node:22.18.0-bookworm-slim
+    command: ["node", "/test/mail-capture.mjs"]
+    volumes:
+      - ./apps/api/test/mail-capture.mjs:/test/mail-capture.mjs:ro
+    expose:
+      - "3025"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3025/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - backend

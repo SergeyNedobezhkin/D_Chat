@@ -7,6 +7,29 @@ export interface LoginRequest {
   deviceName?: string;
 }
 
+export interface RegisterRequest {
+  organizationSlug?: string;
+  email: string;
+  displayName: string;
+  password: string;
+  clientNonce: string;
+}
+
+export interface RegistrationResponse {
+  verification: {
+    challenge: string;
+    email: string;
+    expiresAt: string;
+    resendAfterSeconds: number;
+  };
+  deduplicated: boolean;
+}
+
+export interface VerifyEmailRequest {
+  challenge: string;
+  code: string;
+}
+
 export interface RefreshSessionRequest {
   refreshToken: string;
 }

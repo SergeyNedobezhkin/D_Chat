@@ -1,4 +1,8 @@
-import type { AuthSessionResponse, SessionUser } from "@d-chat/contracts";
+import type {
+  AuthSessionResponse,
+  RegistrationResponse,
+  SessionUser,
+} from "@d-chat/contracts";
 import {
   Body,
   Controller,
@@ -6,7 +10,9 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Req,
 } from "@nestjs/common";
+import type { FastifyRequest } from "fastify";
 import { RouteConfig } from "@nestjs/platform-fastify";
 
 import type { AuthPrincipal } from "../common/auth-principal";
@@ -15,10 +21,36 @@ import { Public } from "../common/decorators/public.decorator";
 import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
 import { LogoutDto, RefreshSessionDto } from "./dto/refresh-session.dto";
+import { RegisterDto } from "./dto/register.dto";
+import { VerifyEmailDto } from "./dto/verify-email.dto";
+import { RegistrationService } from "./registration.service";
 
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly registration: RegistrationService,
+  ) {}
+
+  @Public()
+  @Post("register")
+  @HttpCode(HttpStatus.ACCEPTED)
+  register(
+    @Body() body: RegisterDto,
+    @Req() request: FastifyRequest,
+  ): Promise<RegistrationResponse> {
+    return this.registration.register(body, request.ip);
+  }
+
+  @Public()
+  @Post("verify-email")
+  @HttpCode(HttpStatus.OK)
+  verifyEmail(
+    @Body() body: VerifyEmailDto,
+    @Req() request: FastifyRequest,
+  ): Promise<AuthSessionResponse> {
+    return this.registration.verifyEmail(body, request.ip);
+  }
 
   @Public()
   @Post("login")

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { PrismaClient } from "@prisma/client";
@@ -26,6 +26,8 @@ const redisUrl =
 const apiBaseUrl =
   process.env.DCHAT_TEST_API_BASE_URL ??
   `http://127.0.0.1:${apiPort}/api/v1`;
+const mailBaseUrl = process.env.DCHAT_TEST_MAIL_BASE_URL;
+let testAddress = 10;
 
 const prisma = new PrismaClient({
   datasources: { db: { url: databaseUrl } },
@@ -49,6 +51,10 @@ let session;
 
 before(async () => {
   await redis.connect();
+  await mailRequest("/control", {
+    method: "PUT",
+    body: { failDelivery: false },
+  });
   const passwordHash = await argon2.hash(password);
   tenant = await prisma.tenant.create({
     data: {
@@ -95,6 +101,7 @@ before(async () => {
       email: `other-${marker}@example.test`,
       displayName: "Other integration test user",
       passwordHash,
+      roles: ["ADMIN"],
       status: "ACTIVE",
     },
   });
@@ -121,6 +128,12 @@ after(async () => {
     if (!currentTenant) continue;
     await redis.del(`dchat:tenant-limits:${currentTenant.id}`);
     await prisma.$transaction(async (transaction) => {
+      await transaction.emailVerification.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
+      await transaction.authRequest.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.refreshToken.deleteMany({
         where: { tenantId: currentTenant.id },
       });
@@ -152,12 +165,13 @@ after(async () => {
   if (redis.status !== "end") await redis.quit();
 });
 
-async function request(path, { method = "GET", token, body } = {}) {
+async function request(path, { method = "GET", token, body, ip } = {}) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method,
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(ip ? { "x-forwarded-for": ip } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -166,6 +180,77 @@ async function request(path, { method = "GET", token, body } = {}) {
     status: response.status,
     body: text ? JSON.parse(text) : null,
   };
+}
+
+async function mailRequest(path, { method = "GET", body } = {}) {
+  assert.ok(mailBaseUrl, "The integration mail capture URL is required");
+  const response = await fetch(`${mailBaseUrl}${path}`, {
+    method,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+function fingerprint(value) {
+  return createHmac("sha256", required("DCHAT_AUTH_SECRET"))
+    .update(value, "utf8")
+    .digest("hex");
+}
+
+async function clearSendRateLimit(userId) {
+  const bucket = fingerprint(
+    ["auth-rate-v1", "verify-send-email", "all-addresses", userId].join(":"),
+  );
+  await redis.del(`dchat:auth:rate:${bucket}`);
+}
+
+async function verificationCode(emailAddress, challenge) {
+  const challengeHash = createHash("sha256").update(challenge).digest("hex");
+  const { messages } = await mailRequest("/messages");
+  const message = messages.findLast(
+    (item) =>
+      item.to.includes(emailAddress) &&
+      item.idempotencyKey === `dchat-verify-${challengeHash}`,
+  );
+  assert.ok(message, "Verification email was not captured");
+  const match = message.text.match(/Ваш код DChat: (\d{8})/);
+  assert.ok(match, "Verification email has no eight-digit code");
+  return match[1];
+}
+
+async function startRegistration(label, organizationSlug = tenant.slug) {
+  const ip = `198.51.100.${testAddress++}`;
+  const body = {
+    organizationSlug,
+    email: `${label}-${randomUUID()}@example.test`,
+    displayName: `Integration ${label}`,
+    password: `Registration-${randomUUID()}-password`,
+    clientNonce: `${label}-${randomUUID()}`,
+  };
+  const response = await request("/auth/register", {
+    method: "POST",
+    body,
+    ip,
+  });
+  assert.equal(response.status, 202, JSON.stringify(response.body));
+  assert.equal(response.body.tokens, undefined);
+  assert.equal(response.body.code, undefined);
+  assert.match(response.body.verification.challenge, /^[A-Za-z0-9_-]{43}$/);
+  const code = await verificationCode(
+    body.email,
+    response.body.verification.challenge,
+  );
+  const registeredUser = await prisma.user.findUniqueOrThrow({
+    where: {
+      tenantId_email: {
+        tenantId: organizationSlug === otherTenant.slug ? otherTenant.id : tenant.id,
+        email: body.email,
+      },
+    },
+  });
+  return { body, ip, response, code, registeredUser };
 }
 
 test("NestJS works with real PostgreSQL and Redis", async (t) => {
@@ -203,6 +288,381 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       },
     });
     assert.equal(response.status, 401);
+  });
+
+  await t.test("registration validates input and workspace selection", async () => {
+    for (const body of [
+      {},
+      {
+        organizationSlug: tenant.slug,
+        email: `weak-${marker}@example.test`,
+        displayName: "Weak password",
+        password: "            ",
+        clientNonce: `weak-${marker}`,
+      },
+      {
+        organizationSlug: tenant.slug,
+        email: `extra-${marker}@example.test`,
+        displayName: "Unexpected field",
+        password: `Registration-${marker}-password`,
+        clientNonce: `extra-${marker}`,
+        unexpected: true,
+      },
+    ]) {
+      const response = await request("/auth/register", {
+        method: "POST",
+        body,
+        ip: "198.51.100.9",
+      });
+      assert.equal(response.status, 400);
+    }
+
+    const missingWorkspace = await request("/auth/register", {
+      method: "POST",
+      body: {
+        organizationSlug: "missing-integration-workspace",
+        email: `workspace-${marker}@example.test`,
+        displayName: "Missing workspace",
+        password: `Registration-${marker}-password`,
+        clientNonce: `workspace-${marker}`,
+      },
+      ip: "198.51.100.9",
+    });
+    assert.equal(missingWorkspace.status, 503);
+    assert.equal(
+      missingWorkspace.body.code,
+      "REGISTRATION_WORKSPACE_NOT_CONFIGURED",
+    );
+  });
+
+  await t.test("registration is idempotent and email verification issues a session", async () => {
+    const registration = await startRegistration("success");
+    const { body, ip, response, code, registeredUser } = registration;
+    const challenge = response.body.verification.challenge;
+    assert.equal(response.body.deduplicated, false);
+    assert.equal(response.body.verification.email, body.email);
+    assert.equal(registeredUser.status, "INVITED");
+    assert.equal(registeredUser.tenantId, tenant.id);
+    assert.notEqual(registeredUser.passwordHash, body.password);
+    assert.ok(await argon2.verify(registeredUser.passwordHash, body.password));
+
+    const storedVerification = await prisma.emailVerification.findUniqueOrThrow({
+      where: {
+        tenantId_userId: {
+          tenantId: tenant.id,
+          userId: registeredUser.id,
+        },
+      },
+    });
+    assert.match(storedVerification.challengeHash, /^[a-f0-9]{64}$/);
+    assert.match(storedVerification.codeHash, /^[a-f0-9]{64}$/);
+    assert.notEqual(storedVerification.challengeHash, challenge);
+    assert.notEqual(storedVerification.codeHash, code);
+
+    const nonceHash = fingerprint(`auth-register-nonce:${body.clientNonce}`);
+    const storedRequest = await prisma.authRequest.findUniqueOrThrow({
+      where: {
+        scope_nonceHash: { scope: "local.register", nonceHash },
+      },
+    });
+    assert.equal(storedRequest.resultUserId, registeredUser.id);
+    assert.match(storedRequest.requestHash, /^[a-f0-9]{64}$/);
+    assert.notEqual(storedRequest.nonceHash, body.clientNonce);
+
+    const conflict = await request("/auth/register", {
+      method: "POST",
+      body: { ...body, displayName: "Changed registration payload" },
+      ip,
+    });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.code, "IDEMPOTENCY_KEY_REUSED");
+
+    await clearSendRateLimit(registeredUser.id);
+    const replay = await request("/auth/register", {
+      method: "POST",
+      body,
+      ip,
+    });
+    assert.equal(replay.status, 202);
+    assert.equal(replay.body.deduplicated, true);
+    const replayChallenge = replay.body.verification.challenge;
+    const replayCode = await verificationCode(body.email, replayChallenge);
+
+    const oldChallenge = await request("/auth/verify-email", {
+      method: "POST",
+      body: { challenge, code },
+      ip,
+    });
+    assert.equal(oldChallenge.status, 400);
+    assert.equal(oldChallenge.body.code, "INVALID_VERIFICATION_CODE");
+
+    const verified = await request("/auth/verify-email", {
+      method: "POST",
+      body: { challenge: replayChallenge, code: replayCode },
+      ip,
+    });
+    assert.equal(verified.status, 200, JSON.stringify(verified.body));
+    assert.equal(verified.body.user.id, registeredUser.id);
+    assert.ok(verified.body.tokens.accessToken);
+    assert.ok(verified.body.tokens.refreshToken);
+    const me = await request("/auth/me", {
+      token: verified.body.tokens.accessToken,
+    });
+    assert.equal(me.status, 200);
+    assert.equal(me.body.tenantId, tenant.id);
+
+    const consumed = await prisma.emailVerification.findUniqueOrThrow({
+      where: { challengeHash: createHash("sha256").update(replayChallenge).digest("hex") },
+    });
+    assert.ok(consumed.consumedAt);
+    assert.equal(consumed.attempts, 1);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: registeredUser.id,
+          action: "auth.local.email_verified",
+        },
+      }),
+      1,
+    );
+
+    const reused = await request("/auth/verify-email", {
+      method: "POST",
+      body: { challenge: replayChallenge, code: replayCode },
+      ip,
+    });
+    assert.equal(reused.status, 400);
+    const activeAccount = await request("/auth/register", {
+      method: "POST",
+      body: { ...body, clientNonce: `active-${randomUUID()}` },
+      ip,
+    });
+    assert.equal(activeAccount.status, 409);
+    assert.equal(activeAccount.body.code, "ACCOUNT_EXISTS");
+  });
+
+  await t.test("five wrong codes lock the challenge", async () => {
+    const { response, code, ip, registeredUser } =
+      await startRegistration("attempts");
+    const wrongCode = code === "00000000" ? "11111111" : "00000000";
+    const challenge = response.body.verification.challenge;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const invalid = await request("/auth/verify-email", {
+        method: "POST",
+        body: { challenge, code: wrongCode },
+        ip,
+      });
+      assert.equal(invalid.status, 400);
+    }
+    const stored = await prisma.emailVerification.findUniqueOrThrow({
+      where: { challengeHash: createHash("sha256").update(challenge).digest("hex") },
+    });
+    assert.equal(stored.attempts, 5);
+    const locked = await request("/auth/verify-email", {
+      method: "POST",
+      body: { challenge, code },
+      ip,
+    });
+    assert.equal(locked.status, 400);
+    const current = await prisma.user.findUniqueOrThrow({
+      where: { id: registeredUser.id },
+    });
+    assert.equal(current.status, "INVITED");
+  });
+
+  await t.test("expired codes and replaced credentials are rejected", async () => {
+    const expired = await startRegistration("expired");
+    const expiredHash = createHash("sha256")
+      .update(expired.response.body.verification.challenge)
+      .digest("hex");
+    await prisma.emailVerification.update({
+      where: { challengeHash: expiredHash },
+      data: { expiresAt: new Date("2000-01-01T00:00:00.000Z") },
+    });
+    const expiredResult = await request("/auth/verify-email", {
+      method: "POST",
+      body: {
+        challenge: expired.response.body.verification.challenge,
+        code: expired.code,
+      },
+      ip: expired.ip,
+    });
+    assert.equal(expiredResult.status, 400);
+
+    const replaced = await startRegistration("credential");
+    await prisma.user.update({
+      where: { id: replaced.registeredUser.id },
+      data: { passwordHash: await argon2.hash(`Replacement-${randomUUID()}`) },
+    });
+    const replacedResult = await request("/auth/verify-email", {
+      method: "POST",
+      body: {
+        challenge: replaced.response.body.verification.challenge,
+        code: replaced.code,
+      },
+      ip: replaced.ip,
+    });
+    assert.equal(replacedResult.status, 400);
+    const current = await prisma.user.findUniqueOrThrow({
+      where: { id: replaced.registeredUser.id },
+    });
+    assert.equal(current.status, "INVITED");
+  });
+
+  await t.test("parallel verification consumes a challenge exactly once", async () => {
+    const registration = await startRegistration("parallel");
+    const payload = {
+      challenge: registration.response.body.verification.challenge,
+      code: registration.code,
+    };
+    const results = await Promise.all([
+      request("/auth/verify-email", {
+        method: "POST",
+        body: payload,
+        ip: registration.ip,
+      }),
+      request("/auth/verify-email", {
+        method: "POST",
+        body: payload,
+        ip: registration.ip,
+      }),
+    ]);
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 400]);
+    assert.equal(
+      await prisma.refreshToken.count({
+        where: { userId: registration.registeredUser.id },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          actorId: registration.registeredUser.id,
+          action: "auth.local.email_verified",
+        },
+      }),
+      1,
+    );
+  });
+
+  await t.test("registration keeps users isolated by tenant", async () => {
+    const registration = await startRegistration("isolation", otherTenant.slug);
+    assert.equal(registration.registeredUser.tenantId, otherTenant.id);
+    const verified = await request("/auth/verify-email", {
+      method: "POST",
+      body: {
+        challenge: registration.response.body.verification.challenge,
+        code: registration.code,
+      },
+      ip: registration.ip,
+    });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.body.user.tenantId, otherTenant.id);
+    const chats = await request("/chats/page?limit=100", {
+      token: verified.body.tokens.accessToken,
+    });
+    assert.equal(chats.status, 200);
+    assert.equal(chats.body.items.some((item) => item.id === chat.id), false);
+  });
+
+  await t.test("mail failure removes the challenge and can be retried", async () => {
+    await mailRequest("/control", {
+      method: "PUT",
+      body: { failDelivery: true },
+    });
+    const body = {
+      organizationSlug: tenant.slug,
+      email: `mail-failure-${randomUUID()}@example.test`,
+      displayName: "Integration mail failure",
+      password: `Registration-${randomUUID()}-password`,
+      clientNonce: `mail-failure-${randomUUID()}`,
+    };
+    const ip = `198.51.100.${testAddress++}`;
+    try {
+      const failed = await request("/auth/register", {
+        method: "POST",
+        body,
+        ip,
+      });
+      assert.equal(failed.status, 503);
+      assert.equal(failed.body.code, "EMAIL_DELIVERY_FAILED");
+      const invited = await prisma.user.findUniqueOrThrow({
+        where: {
+          tenantId_email: { tenantId: tenant.id, email: body.email },
+        },
+      });
+      assert.equal(
+        await prisma.emailVerification.count({ where: { userId: invited.id } }),
+        0,
+      );
+      await clearSendRateLimit(invited.id);
+    } finally {
+      await mailRequest("/control", {
+        method: "PUT",
+        body: { failDelivery: false },
+      });
+    }
+
+    const retry = await request("/auth/register", {
+      method: "POST",
+      body,
+      ip,
+    });
+    assert.equal(retry.status, 202);
+    assert.equal(retry.body.deduplicated, true);
+    const code = await verificationCode(
+      body.email,
+      retry.body.verification.challenge,
+    );
+    const verified = await request("/auth/verify-email", {
+      method: "POST",
+      body: { challenge: retry.body.verification.challenge, code },
+      ip,
+    });
+    assert.equal(verified.status, 200);
+  });
+
+  await t.test("unfinished idempotent registration returns a conflict", async () => {
+    const body = {
+      organizationSlug: tenant.slug,
+      email: `progress-${randomUUID()}@example.test`,
+      displayName: "Integration in progress",
+      password: `Registration-${randomUUID()}-password`,
+      clientNonce: `progress-${randomUUID()}`,
+    };
+    const nonceHash = fingerprint(`auth-register-nonce:${body.clientNonce}`);
+    const requestHash = fingerprint(
+      JSON.stringify([
+        "auth-register-v1",
+        body.organizationSlug,
+        body.email,
+        body.displayName,
+        body.password,
+      ]),
+    );
+    await prisma.authRequest.create({
+      data: {
+        scope: "local.register",
+        nonceHash,
+        requestHash,
+        tenantId: tenant.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const response = await request("/auth/register", {
+      method: "POST",
+      body,
+      ip: `198.51.100.${testAddress++}`,
+    });
+    assert.equal(response.status, 409);
+    assert.equal(response.body.code, "REGISTRATION_IN_PROGRESS");
+    assert.equal(
+      await prisma.user.count({
+        where: { tenantId: tenant.id, email: body.email },
+      }),
+      0,
+    );
   });
 
   await t.test("owner can log in and rotate a refresh token", async () => {
@@ -385,6 +845,30 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
           tokenHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
           expiresAt: new Date(Date.now() + 60_000),
           familyExpiresAt: new Date(Date.now() + 60_000),
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.authRequest.create({
+        data: {
+          scope: "integration.cross-tenant",
+          nonceHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          requestHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          tenantId: tenant.id,
+          resultUserId: otherUser.id,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.emailVerification.create({
+        data: {
+          challengeHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          tenantId: tenant.id,
+          userId: otherUser.id,
+          passwordHash: user.passwordHash,
+          codeHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          expiresAt: new Date(Date.now() + 60_000),
         },
       }),
     );
