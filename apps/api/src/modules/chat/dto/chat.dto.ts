@@ -48,6 +48,11 @@ export class CreateChatDto implements CreateChatRequest {
   memberIds?: string[];
 }
 
+export class AddChatMemberDto {
+  @IsUUID()
+  userId!: string;
+}
+
 export class ListMessagesQueryDto implements ListMessagesQuery {
   @IsOptional()
   @IsString()

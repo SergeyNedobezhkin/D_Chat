@@ -86,8 +86,12 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `POST` | `/auth/sessions/revoke-all` | Access token |
 | `GET` | `/profile` | Access token |
 | `PATCH` | `/profile` | Access token |
+| `POST` | `/chats` | Access token |
 | `GET` | `/chats` | Access token + membership |
 | `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
+| `POST` | `/chats/:chatId/members` | Access token + membership management |
+| `DELETE` | `/chats/:chatId/members/:userId` | Access token + membership management |
+| `DELETE` | `/chats/:chatId` | Chat owner or workspace owner/admin |
 | `GET` | `/chats/:chatId/messages` | Access token + membership |
 | `POST` | `/chats/:chatId/messages` | Access token + membership |
 | `POST` | `/chats/:chatId/read` | Access token + membership |

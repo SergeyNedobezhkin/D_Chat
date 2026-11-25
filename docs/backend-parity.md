@@ -13,8 +13,8 @@
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Создание, список с фильтрами/пагинацией, отзыв и однократное принятие новым либо аутентифицированным существующим internal-участником без смены его учётных данных; приглашения в INTERNAL GROUP/CHANNEL с атомарной MEMBER membership; hash tokens, RBAC, tenant isolation и идемпотентность; approval, customer/external и ADMIN chat-приглашений нет | Идентичность |
 | Список чатов | Выдаётся через bootstrap/conversations | `GET /chats`, keyset `GET /chats/page` | Чаты |
-| Создание и удаление чата | Есть | Создание INTERNAL GROUP, DIRECT и CHANNEL с memberships, audit/outbox и идемпотентностью; DIRECT дедуплицирует пару, CHANNEL доступен OWNER/ADMIN и имеет read-only MEMBER с `canPost`; CLIENT и удаление не перенесены | Чаты |
-| Участники и контакты | Есть | Только чтение участников в summary | Чаты |
+| Создание и удаление чата | Есть | Создание INTERNAL GROUP, DIRECT и CHANNEL с memberships, audit/outbox и идемпотентностью; DIRECT дедуплицирует пару, CHANNEL доступен OWNER/ADMIN и имеет read-only MEMBER с `canPost`; удаление чата владельцем или tenant OWNER/ADMIN атомарно с audit и cascade связанных приглашений, проверено на GROUP; создание CLIENT требует отдельного решения о customer/accountType и legacy meeting-полях | Чаты |
+| Участники и контакты | Есть | Чтение в summary; добавление/удаление ACTIVE-пользователей того же tenant для INTERNAL GROUP/CHANNEL, RBAC, идемпотентное добавление и атомарный audit; DIRECT имеет неизменный состав, CHANNEL MEMBER остаётся read-only; контакты и передача владения не перенесены | Чаты |
 | Закреплённые чаты и настройки чата | Есть | Нет | После основных чатов |
 | Сообщения | GET/POST, ответы и пересылка | GET/POST, ответы; нет пересылки как отдельной операции | Сообщения |
 | Read receipts | Есть | Есть; монотонный `lastReadAt` | Перенос сообщений |

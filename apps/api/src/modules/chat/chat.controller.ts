@@ -1,12 +1,16 @@
 import type {
+  AddChatMemberResponse,
   ChatSummary,
   CreateChatResponse,
   CursorPage,
+  DeleteChatResponse,
   MessageView,
+  RemoveChatMemberResponse,
 } from "@d-chat/contracts";
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -23,6 +27,7 @@ import { AtomicAudit } from "../../common/decorators/atomic-audit.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ChatService } from "./chat.service";
 import {
+  AddChatMemberDto,
   CreateChatDto,
   ListChatsQueryDto,
   ListMessagesQueryDto,
@@ -44,6 +49,38 @@ export class ChatController {
     const result = await this.chats.createChat(user, body);
     reply.status(result.deduplicated ? HttpStatus.OK : HttpStatus.CREATED);
     return result;
+  }
+
+  @Post(":chatId/members")
+  @AtomicAudit()
+  async addMember(
+    @CurrentUser() user: AuthPrincipal,
+    @Param("chatId", ParseUUIDPipe) chatId: string,
+    @Body() body: AddChatMemberDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<AddChatMemberResponse> {
+    const result = await this.chats.addMember(user, chatId, body.userId);
+    reply.status(result.deduplicated ? HttpStatus.OK : HttpStatus.CREATED);
+    return result;
+  }
+
+  @Delete(":chatId/members/:userId")
+  @AtomicAudit()
+  removeMember(
+    @CurrentUser() user: AuthPrincipal,
+    @Param("chatId", ParseUUIDPipe) chatId: string,
+    @Param("userId", ParseUUIDPipe) userId: string,
+  ): Promise<RemoveChatMemberResponse> {
+    return this.chats.removeMember(user, chatId, userId);
+  }
+
+  @Delete(":chatId")
+  @AtomicAudit()
+  deleteChat(
+    @CurrentUser() user: AuthPrincipal,
+    @Param("chatId", ParseUUIDPipe) chatId: string,
+  ): Promise<DeleteChatResponse> {
+    return this.chats.deleteChat(user, chatId);
   }
 
   @Get()

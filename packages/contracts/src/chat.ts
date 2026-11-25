@@ -49,6 +49,26 @@ export interface CreateChatResponse {
   deduplicated: boolean;
 }
 
+export interface AddChatMemberRequest {
+  userId: string;
+}
+
+export interface AddChatMemberResponse {
+  chat: ChatSummary;
+  member: ChatParticipant;
+  deduplicated: boolean;
+}
+
+export interface RemoveChatMemberResponse {
+  chat: ChatSummary;
+  removed: true;
+}
+
+export interface DeleteChatResponse {
+  chatId: string;
+  deleted: true;
+}
+
 export interface CrmEntityLink {
   provider: string;
   entityType: "LEAD" | "DEAL" | "CONTACT" | "COMPANY" | "CASE";

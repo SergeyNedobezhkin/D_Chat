@@ -2505,6 +2505,491 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(adminCreated.body.chat.participants[0].canPost, true);
   });
 
+  await t.test("chat participant management enforces RBAC, tenant isolation and idempotency", async () => {
+    const login = async (account, accountPassword) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug: tenant.slug,
+          email: account.email,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const createAccount = async (label, status = "ACTIVE") => {
+      const accountPassword = `${label}-${randomUUID()}-password`;
+      const account = await prisma.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: `${label}-${randomUUID()}@example.test`,
+          displayName: `${label} ${randomUUID()}`,
+          passwordHash: await argon2.hash(accountPassword),
+          roles: ["EMPLOYEE"],
+          status,
+        },
+      });
+      return { account, accountPassword };
+    };
+
+    const memberFixture = await createAccount("managed-member");
+    const adminFixture = await createAccount("managed-chat-admin");
+    const targetFixture = await createAccount("managed-target");
+    const inactive = (await createAccount("managed-inactive", "SUSPENDED")).account;
+    const memberToken = await login(memberFixture.account, memberFixture.accountPassword);
+    const adminToken = await login(adminFixture.account, adminFixture.accountPassword);
+    const targetToken = await login(targetFixture.account, targetFixture.accountPassword);
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+
+    const groupResponse = await request("/chats", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        clientNonce: `managed-group-${randomUUID()}`,
+        type: "GROUP",
+        title: `Managed group ${randomUUID()}`,
+        memberIds: [memberFixture.account.id, adminFixture.account.id],
+      },
+    });
+    assert.equal(groupResponse.status, 201, JSON.stringify(groupResponse.body));
+    const groupId = groupResponse.body.chat.id;
+    await prisma.chatMember.update({
+      where: {
+        tenantId_chatId_userId: {
+          tenantId: tenant.id,
+          chatId: groupId,
+          userId: adminFixture.account.id,
+        },
+      },
+      data: { role: "ADMIN" },
+    });
+    const add = (body, token = session.tokens.accessToken, id = groupId) =>
+      request(`/chats/${id}/members`, { method: "POST", token, body });
+    const remove = (userId, token = session.tokens.accessToken, id = groupId) =>
+      request(`/chats/${id}/members/${userId}`, { method: "DELETE", token });
+
+    const anonymous = await add({ userId: targetFixture.account.id }, null);
+    assert.equal(anonymous.status, 401);
+    const malformed = await add({ userId: "not-a-uuid" });
+    assert.equal(malformed.status, 400);
+    const crossTenant = await add(
+      { userId: targetFixture.account.id },
+      otherLogin.body.tokens.accessToken,
+    );
+    assert.equal(crossTenant.status, 403);
+    const forbiddenAdd = await add(
+      { userId: targetFixture.account.id },
+      memberToken,
+    );
+    assert.equal(forbiddenAdd.status, 403);
+    assert.equal(forbiddenAdd.body.code, "MEMBERSHIP_FORBIDDEN");
+    for (const userId of [otherUser.id, inactive.id]) {
+      const unavailable = await add({ userId });
+      assert.equal(unavailable.status, 404, JSON.stringify(unavailable.body));
+      assert.equal(unavailable.body.code, "USER_NOT_FOUND");
+    }
+    const self = await add({ userId: user.id });
+    assert.equal(self.status, 409);
+    assert.equal(self.body.code, "MEMBER_ALREADY_EXISTS");
+
+    const directResponse = await request("/chats", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        clientNonce: `managed-direct-${randomUUID()}`,
+        type: "DIRECT",
+        title: memberFixture.account.displayName,
+        memberIds: [memberFixture.account.id],
+      },
+    });
+    assert.equal(directResponse.status, 201, JSON.stringify(directResponse.body));
+    const directAdd = await add(
+      { userId: targetFixture.account.id },
+      session.tokens.accessToken,
+      directResponse.body.chat.id,
+    );
+    assert.equal(directAdd.status, 409);
+    assert.equal(directAdd.body.code, "DIRECT_MEMBERSHIP_FIXED");
+
+    const external = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        scope: "EXTERNAL",
+        title: `Unsupported external group ${randomUUID()}`,
+      },
+    });
+    await prisma.chatMember.create({
+      data: {
+        tenantId: tenant.id,
+        chatId: external.id,
+        userId: user.id,
+        role: "OWNER",
+      },
+    });
+    const externalAdd = await add(
+      { userId: targetFixture.account.id },
+      session.tokens.accessToken,
+      external.id,
+    );
+    assert.equal(externalAdd.status, 409);
+    assert.equal(externalAdd.body.code, "CHAT_MEMBERSHIP_UNSUPPORTED");
+    assert.equal(
+      await prisma.auditLog.count({
+        where: { tenantId: tenant.id, action: "chat.member.add" },
+      }),
+      0,
+    );
+
+    const outboxBeforeAdd = await prisma.outboxEvent.count({
+      where: { tenantId: tenant.id },
+    });
+    const additions = await Promise.all(
+      Array.from({ length: 4 }, () => add({ userId: targetFixture.account.id })),
+    );
+    assert.deepEqual(
+      additions.map((response) => response.status).sort((a, b) => a - b),
+      [200, 200, 200, 201],
+      JSON.stringify(additions),
+    );
+    assert.equal(additions.filter((response) => response.body.deduplicated).length, 3);
+    const added = additions.find((response) => response.status === 201);
+    assert.equal(added.body.member.userId, targetFixture.account.id);
+    assert.equal(added.body.member.role, "MEMBER");
+    assert.equal(added.body.member.canPost, true);
+    assert.equal(added.body.member.passwordHash, undefined);
+    assert.equal(added.body.member.roles, undefined);
+    assert.equal(added.body.chat.participantCount, 4);
+    assert.equal(added.body.chat.clientNonce, undefined);
+    assert.equal(added.body.chat.clientRequestHash, undefined);
+    assert.equal(
+      await prisma.chatMember.count({
+        where: {
+          tenantId: tenant.id,
+          chatId: groupId,
+          userId: targetFixture.account.id,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          action: "chat.member.add",
+          resourceId: `${groupId}:${targetFixture.account.id}`,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({ where: { tenantId: tenant.id } }),
+      outboxBeforeAdd,
+    );
+
+    const ownerRemoval = await remove(user.id, adminToken);
+    assert.equal(ownerRemoval.status, 409);
+    assert.equal(ownerRemoval.body.code, "OWNER_REMOVE_FORBIDDEN");
+    const forbiddenRemoval = await remove(targetFixture.account.id, memberToken);
+    assert.equal(forbiddenRemoval.status, 403);
+    assert.equal(forbiddenRemoval.body.code, "MEMBERSHIP_FORBIDDEN");
+    const selfRemoval = await remove(user.id);
+    assert.equal(selfRemoval.status, 409);
+    assert.equal(selfRemoval.body.code, "OWNER_CANNOT_LEAVE");
+
+    const sent = await request(`/chats/${groupId}/messages`, {
+      method: "POST",
+      token: targetToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Managed participant message ${randomUUID()}`,
+      },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    const outboxBeforeRemoval = await prisma.outboxEvent.count({
+      where: { tenantId: tenant.id },
+    });
+    const removed = await remove(targetFixture.account.id, adminToken);
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.equal(removed.body.removed, true);
+    assert.equal(removed.body.chat.participantCount, 3);
+    assert.equal(
+      removed.body.chat.participants.some(
+        (participant) => participant.userId === targetFixture.account.id,
+      ),
+      false,
+    );
+    assert.equal(
+      await prisma.chatMember.count({
+        where: {
+          tenantId: tenant.id,
+          chatId: groupId,
+          userId: targetFixture.account.id,
+        },
+      }),
+      0,
+    );
+    assert.equal(
+      await prisma.message.count({
+        where: { tenantId: tenant.id, chatId: groupId, id: sent.body.id },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: adminFixture.account.id,
+          action: "chat.member.remove",
+          resourceId: `${groupId}:${targetFixture.account.id}`,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({ where: { tenantId: tenant.id } }),
+      outboxBeforeRemoval,
+    );
+    const removedChats = await request("/chats/page?limit=100", {
+      token: targetToken,
+    });
+    assert.equal(removedChats.status, 200);
+    assert.equal(
+      removedChats.body.items.some((item) => item.id === groupId),
+      false,
+    );
+    const removedPost = await request(`/chats/${groupId}/messages`, {
+      method: "POST",
+      token: targetToken,
+      body: { clientMessageId: randomUUID(), text: "Removed participant post" },
+    });
+    assert.equal(removedPost.status, 403);
+    const missingRemoval = await remove(targetFixture.account.id);
+    assert.equal(missingRemoval.status, 404);
+    assert.equal(missingRemoval.body.code, "MEMBER_NOT_FOUND");
+
+    const channelResponse = await request("/chats", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        clientNonce: `managed-channel-${randomUUID()}`,
+        type: "CHANNEL",
+        title: `Managed channel ${randomUUID()}`,
+      },
+    });
+    assert.equal(channelResponse.status, 201, JSON.stringify(channelResponse.body));
+    const channelId = channelResponse.body.chat.id;
+    const channelAdd = await add(
+      { userId: targetFixture.account.id },
+      session.tokens.accessToken,
+      channelId,
+    );
+    assert.equal(channelAdd.status, 201, JSON.stringify(channelAdd.body));
+    assert.equal(channelAdd.body.member.canPost, false);
+    const channelReplay = await add(
+      { userId: targetFixture.account.id },
+      session.tokens.accessToken,
+      channelId,
+    );
+    assert.equal(channelReplay.status, 200);
+    assert.equal(channelReplay.body.deduplicated, true);
+    const channelPost = await request(`/chats/${channelId}/messages`, {
+      method: "POST",
+      token: targetToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Managed channel forbidden post ${randomUUID()}`,
+      },
+    });
+    assert.equal(channelPost.status, 403);
+    assert.equal(channelPost.body.code, "POSTING_DISABLED");
+    const channelRemoval = await remove(
+      targetFixture.account.id,
+      session.tokens.accessToken,
+      channelId,
+    );
+    assert.equal(channelRemoval.status, 200, JSON.stringify(channelRemoval.body));
+    assert.equal(channelRemoval.body.chat.participantCount, 1);
+  });
+
+  await t.test("group deletion is owner scoped, atomic and preserves audit", async () => {
+    const memberPassword = `Delete-member-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `delete-member-${randomUUID()}@example.test`,
+        displayName: `Delete member ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const memberLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: member.email,
+        password: memberPassword,
+      },
+    });
+    assert.equal(memberLogin.status, 200);
+    const memberToken = memberLogin.body.tokens.accessToken;
+
+    const created = await request("/chats", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        clientNonce: `delete-group-${randomUUID()}`,
+        type: "GROUP",
+        title: `Delete group ${randomUUID()}`,
+        memberIds: [member.id],
+      },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const groupId = created.body.chat.id;
+    const sent = await request(`/chats/${groupId}/messages`, {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Delete group message ${randomUUID()}`,
+      },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    const linkedInvitation = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        email: `delete-linked-${randomUUID()}@example.test`,
+        displayName: `Delete linked ${randomUUID()}`,
+        chatId: groupId,
+      },
+    });
+    assert.equal(linkedInvitation.status, 201, JSON.stringify(linkedInvitation.body));
+    const workspaceInvitation = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        email: `delete-workspace-${randomUUID()}@example.test`,
+        displayName: `Delete workspace ${randomUUID()}`,
+      },
+    });
+    assert.equal(workspaceInvitation.status, 201, JSON.stringify(workspaceInvitation.body));
+
+    const malformed = await request("/chats/not-a-uuid", {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(malformed.status, 400);
+    const memberDelete = await request(`/chats/${groupId}`, {
+      method: "DELETE",
+      token: memberToken,
+    });
+    assert.equal(memberDelete.status, 403);
+    assert.equal(memberDelete.body.code, "CHAT_DELETE_FORBIDDEN");
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+    const crossTenantDelete = await request(`/chats/${groupId}`, {
+      method: "DELETE",
+      token: otherLogin.body.tokens.accessToken,
+    });
+    assert.equal(crossTenantDelete.status, 403);
+    assert.equal(await prisma.chat.count({ where: { id: groupId } }), 1);
+
+    const outboxBefore = await prisma.outboxEvent.count({
+      where: { tenantId: tenant.id },
+    });
+    const deleted = await request(`/chats/${groupId}`, {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+    assert.deepEqual(deleted.body, { chatId: groupId, deleted: true });
+    assert.equal(await prisma.chat.count({ where: { id: groupId } }), 0);
+    assert.equal(
+      await prisma.chatMember.count({ where: { tenantId: tenant.id, chatId: groupId } }),
+      0,
+    );
+    assert.equal(
+      await prisma.message.count({ where: { tenantId: tenant.id, chatId: groupId } }),
+      0,
+    );
+    assert.equal(
+      await prisma.invitation.count({
+        where: { tenantId: tenant.id, chatId: groupId },
+      }),
+      0,
+    );
+    assert.equal(
+      await prisma.invitation.count({
+        where: {
+          tenantId: tenant.id,
+          id: workspaceInvitation.body.invitation.id,
+          status: "PENDING",
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({ where: { tenantId: tenant.id } }),
+      outboxBefore,
+    );
+    const deletionAudit = await prisma.auditLog.findMany({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "chat.delete",
+        resourceId: groupId,
+      },
+    });
+    assert.equal(deletionAudit.length, 1);
+    assert.equal(deletionAudit[0].metadata.type, "GROUP");
+    assert.equal(deletionAudit[0].metadata.title, created.body.chat.title);
+    assert.equal(typeof deletionAudit[0].metadata.correlationId, "string");
+
+    const deletedRead = await request(`/chats/${groupId}/messages`, {
+      token: memberToken,
+    });
+    assert.equal(deletedRead.status, 403);
+    const memberChats = await request("/chats/page?limit=100", {
+      token: memberToken,
+    });
+    assert.equal(memberChats.status, 200);
+    assert.equal(memberChats.body.items.some((item) => item.id === groupId), false);
+    const repeatedDelete = await request(`/chats/${groupId}`, {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(repeatedDelete.status, 403);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: { tenantId: tenant.id, action: "chat.delete", resourceId: groupId },
+      }),
+      1,
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
@@ -3026,6 +3511,10 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
         text: "Newer message",
         createdAt: new Date(now - 1_000),
       },
+    });
+    await prisma.chat.update({
+      where: { id: chat.id },
+      data: { updatedAt: newer.createdAt },
     });
 
     const readNewer = await request(`/chats/${chat.id}/read`, {

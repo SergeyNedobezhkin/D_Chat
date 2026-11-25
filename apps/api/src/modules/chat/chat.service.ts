@@ -1,12 +1,16 @@
 import {
   DOMAIN_EVENT_TYPES,
   MESSAGE_KINDS,
+  type AddChatMemberResponse,
+  type ChatParticipant,
   type ChatSummary,
   type CreateChatResponse,
   type CrmEntityLink,
   type CursorPage,
+  type DeleteChatResponse,
   type MessageKind,
   type MessageView,
+  type RemoveChatMemberResponse,
   type TypedDomainEvent,
 } from "@d-chat/contracts";
 import {
@@ -242,6 +246,255 @@ export class ChatService {
       chat: await this.loadChatSummary(principal, result.chat.id),
       deduplicated: result.deduplicated,
     };
+  }
+
+  async addMember(
+    principal: AuthPrincipal,
+    chatId: string,
+    userId: string,
+    correlationId = randomUUID(),
+  ): Promise<AddChatMemberResponse> {
+    const result = await this.prisma.$transaction(async (transaction) => {
+      const access = await this.assertMember(principal, chatId, transaction);
+      this.assertCanManageMembers(principal, access);
+      this.assertMutableMembershipChat(access.chat);
+      if (userId === principal.userId) {
+        throw new ConflictException({
+          code: "MEMBER_ALREADY_EXISTS",
+          message: "The current user already belongs to this chat.",
+        });
+      }
+
+      const target = await transaction.user.findFirst({
+        where: { id: userId, tenantId: principal.tenantId, status: "ACTIVE" },
+        select: { id: true, displayName: true, avatarUrl: true },
+      });
+      if (!target) {
+        throw new NotFoundException({
+          code: "USER_NOT_FOUND",
+          message: "The requested active user is unavailable in this workspace.",
+        });
+      }
+
+      const created = await transaction.chatMember.createMany({
+        data: {
+          tenantId: principal.tenantId,
+          chatId,
+          userId,
+          role: "MEMBER",
+          canPost: access.chat.type !== "CHANNEL",
+        },
+        skipDuplicates: true,
+      });
+      const membership = await transaction.chatMember.findUnique({
+        where: {
+          tenantId_chatId_userId: {
+            tenantId: principal.tenantId,
+            chatId,
+            userId,
+          },
+        },
+      });
+      if (!membership) {
+        throw new ConflictException({
+          code: "MEMBERSHIP_CONCURRENT_CHANGE",
+          message: "Chat membership changed concurrently; retry the request.",
+        });
+      }
+
+      if (created.count === 1) {
+        await transaction.chat.updateMany({
+          where: { id: chatId, tenantId: principal.tenantId },
+          data: { updatedAt: new Date() },
+        });
+        await transaction.auditLog.create({
+          data: {
+            tenantId: principal.tenantId,
+            actorId: principal.userId,
+            action: "chat.member.add",
+            resourceType: "chat_member",
+            resourceId: `${chatId}:${userId}`,
+            metadata: this.toJsonInput({
+              chatId,
+              userId,
+              memberRole: membership.role,
+              correlationId,
+            }),
+          },
+        });
+      }
+
+      return {
+        deduplicated: created.count === 0,
+        member: {
+          userId: target.id,
+          displayName: target.displayName,
+          avatarUrl: target.avatarUrl,
+          role: membership.role,
+          canPost: membership.canPost,
+        } satisfies ChatParticipant,
+      };
+    });
+
+    return {
+      chat: await this.loadChatSummary(principal, chatId),
+      member: result.member,
+      deduplicated: result.deduplicated,
+    };
+  }
+
+  async removeMember(
+    principal: AuthPrincipal,
+    chatId: string,
+    userId: string,
+    correlationId = randomUUID(),
+  ): Promise<RemoveChatMemberResponse> {
+    await this.prisma.$transaction(async (transaction) => {
+      const access = await this.assertMember(principal, chatId, transaction);
+      this.assertCanManageMembers(principal, access);
+      this.assertMutableMembershipChat(access.chat);
+      if (userId === principal.userId) {
+        throw new ConflictException({
+          code: "OWNER_CANNOT_LEAVE",
+          message: "Transfer ownership before leaving this chat.",
+        });
+      }
+
+      const membershipKey = {
+        tenantId: principal.tenantId,
+        chatId,
+        userId,
+      };
+      const target = await transaction.chatMember.findUnique({
+        where: { tenantId_chatId_userId: membershipKey },
+      });
+      if (!target) {
+        throw new NotFoundException({
+          code: "MEMBER_NOT_FOUND",
+          message: "Chat member not found.",
+        });
+      }
+      if (target.role === "OWNER") {
+        throw new ConflictException({
+          code: "OWNER_REMOVE_FORBIDDEN",
+          message: "The chat owner cannot be removed.",
+        });
+      }
+
+      const removed = await transaction.chatMember.deleteMany({
+        where: membershipKey,
+      });
+      if (removed.count !== 1) {
+        throw new NotFoundException({
+          code: "MEMBER_NOT_FOUND",
+          message: "Chat member not found.",
+        });
+      }
+      await transaction.chat.updateMany({
+        where: { id: chatId, tenantId: principal.tenantId },
+        data: { updatedAt: new Date() },
+      });
+      await transaction.auditLog.create({
+        data: {
+          tenantId: principal.tenantId,
+          actorId: principal.userId,
+          action: "chat.member.remove",
+          resourceType: "chat_member",
+          resourceId: `${chatId}:${userId}`,
+          metadata: this.toJsonInput({ chatId, userId, correlationId }),
+        },
+      });
+    });
+
+    return {
+      chat: await this.loadChatSummary(principal, chatId),
+      removed: true,
+    };
+  }
+
+  async deleteChat(
+    principal: AuthPrincipal,
+    chatId: string,
+    correlationId = randomUUID(),
+  ): Promise<DeleteChatResponse> {
+    await this.prisma.$transaction(async (transaction) => {
+      const access = await this.assertMember(principal, chatId, transaction);
+      if (
+        access.role !== "OWNER" &&
+        !principal.roles.some((role) => role === "OWNER" || role === "ADMIN")
+      ) {
+        throw new ForbiddenException({
+          code: "CHAT_DELETE_FORBIDDEN",
+          message: "Only the chat owner or a workspace administrator can delete it.",
+        });
+      }
+
+      await transaction.auditLog.create({
+        data: {
+          tenantId: principal.tenantId,
+          actorId: principal.userId,
+          action: "chat.delete",
+          resourceType: "chat",
+          resourceId: chatId,
+          metadata: this.toJsonInput({
+            chatId,
+            type: access.chat.type,
+            title: access.chat.title,
+            correlationId,
+          }),
+        },
+      });
+      // Edge cascades chat invitations; make that behavior explicit and atomic.
+      await transaction.invitation.deleteMany({
+        where: { tenantId: principal.tenantId, chatId },
+      });
+      const deleted = await transaction.chat.deleteMany({
+        where: { id: chatId, tenantId: principal.tenantId },
+      });
+      if (deleted.count !== 1) {
+        throw new NotFoundException({
+          code: "CHAT_NOT_FOUND",
+          message: "Chat not found.",
+        });
+      }
+    });
+    return { chatId, deleted: true };
+  }
+
+  private assertCanManageMembers(
+    principal: AuthPrincipal,
+    membership: Pick<ChatParticipant, "role">,
+  ): void {
+    if (
+      membership.role !== "OWNER" &&
+      membership.role !== "ADMIN" &&
+      !principal.roles.some((role) => role === "OWNER" || role === "ADMIN")
+    ) {
+      throw new ForbiddenException({
+        code: "MEMBERSHIP_FORBIDDEN",
+        message: "You cannot manage participants in this chat.",
+      });
+    }
+  }
+
+  private assertMutableMembershipChat(
+    chat: Pick<Chat, "type" | "scope">,
+  ): void {
+    if (chat.type === "DIRECT") {
+      throw new ConflictException({
+        code: "DIRECT_MEMBERSHIP_FIXED",
+        message: "Direct chat membership cannot be changed.",
+      });
+    }
+    if (
+      chat.scope !== "INTERNAL" ||
+      (chat.type !== "GROUP" && chat.type !== "CHANNEL")
+    ) {
+      throw new ConflictException({
+        code: "CHAT_MEMBERSHIP_UNSUPPORTED",
+        message: "Only internal groups and channels support participant management.",
+      });
+    }
   }
 
   private async findExistingDirectChat(
@@ -896,8 +1149,12 @@ export class ChatService {
     };
   }
 
-  async assertMember(principal: AuthPrincipal, chatId: string) {
-    const membership = await this.prisma.chatMember.findUnique({
+  async assertMember(
+    principal: AuthPrincipal,
+    chatId: string,
+    client: Pick<Prisma.TransactionClient, "chatMember"> = this.prisma,
+  ) {
+    const membership = await client.chatMember.findUnique({
       where: {
         tenantId_chatId_userId: {
           tenantId: principal.tenantId,
