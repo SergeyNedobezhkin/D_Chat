@@ -1,8 +1,4 @@
-import type {
-  AuthSessionResponse,
-  RegistrationResponse,
-  SessionUser,
-} from "@d-chat/contracts";
+import type { AuthSessionResponse, SessionUser } from "@d-chat/contracts";
 import {
   Body,
   Controller,
@@ -11,8 +7,9 @@ import {
   HttpStatus,
   Post,
   Req,
+  Res,
 } from "@nestjs/common";
-import type { FastifyRequest } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { RouteConfig } from "@nestjs/platform-fastify";
 
 import type { AuthPrincipal } from "../common/auth-principal";
@@ -23,7 +20,10 @@ import { LoginDto } from "./dto/login.dto";
 import { LogoutDto, RefreshSessionDto } from "./dto/refresh-session.dto";
 import { RegisterDto } from "./dto/register.dto";
 import { VerifyEmailDto } from "./dto/verify-email.dto";
-import { RegistrationService } from "./registration.service";
+import {
+  RegistrationService,
+  type RegistrationResult,
+} from "./registration.service";
 
 @Controller("auth")
 export class AuthController {
@@ -34,12 +34,20 @@ export class AuthController {
 
   @Public()
   @Post("register")
-  @HttpCode(HttpStatus.ACCEPTED)
-  register(
+  async register(
     @Body() body: RegisterDto,
     @Req() request: FastifyRequest,
-  ): Promise<RegistrationResponse> {
-    return this.registration.register(body, request.ip);
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<RegistrationResult> {
+    const result = await this.registration.register(body, request.ip);
+    reply.status(
+      "tokens" in result
+        ? result.deduplicated
+          ? HttpStatus.OK
+          : HttpStatus.CREATED
+        : HttpStatus.ACCEPTED,
+    );
+    return result;
   }
 
   @Public()

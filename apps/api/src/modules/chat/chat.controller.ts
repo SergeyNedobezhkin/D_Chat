@@ -1,5 +1,6 @@
 import type {
   ChatSummary,
+  CreateChatResponse,
   CursorPage,
   MessageView,
 } from "@d-chat/contracts";
@@ -13,13 +14,16 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
 } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
 
 import type { AuthPrincipal } from "../../common/auth-principal";
 import { AtomicAudit } from "../../common/decorators/atomic-audit.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ChatService } from "./chat.service";
 import {
+  CreateChatDto,
   ListChatsQueryDto,
   ListMessagesQueryDto,
   MarkMessageReadDto,
@@ -29,6 +33,18 @@ import {
 @Controller("chats")
 export class ChatController {
   constructor(private readonly chats: ChatService) {}
+
+  @Post()
+  @AtomicAudit()
+  async create(
+    @CurrentUser() user: AuthPrincipal,
+    @Body() body: CreateChatDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<CreateChatResponse> {
+    const result = await this.chats.createChat(user, body);
+    reply.status(result.deduplicated ? HttpStatus.OK : HttpStatus.CREATED);
+    return result;
+  }
 
   @Get()
   list(@CurrentUser() user: AuthPrincipal): Promise<ChatSummary[]> {

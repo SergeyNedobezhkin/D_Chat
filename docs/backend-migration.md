@@ -50,7 +50,7 @@ backend. Миграция backend является текущим направл
 | 1 | Зафиксировать NestJS как единственный целевой backend | Завершено | Архитектурное правило записано; Docker-запуск подтверждён |
 | 2 | Создать parity-матрицу и integration-проверки на PostgreSQL/Redis | Завершено | 7 integration-сценариев проходят на реальных сервисах |
 | 3 | Исправить tenant-aware связи, монотонный read marker и payload hash | Завершено | 10 integration-сценариев и оба Docker-запуска проходят |
-| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: текущий пользователь, профиль и обычная регистрация перенесены | 23 integration-сценария проходят; далее следующие части идентичности |
+| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: идентичность, приглашения и создание INTERNAL GROUP перенесены | 31 integration-сценарий, 32 TAP-теста проходят; далее DIRECT-чаты |
 | 5 | Подключить UI через адаптер и feature flag | Не начат | Edge сохраняется как резервный путь |
 | 6 | Проверить перенос данных на копии, сравнение и rollback | Не начат | Production-данные не изменяются |
 | 7 | Превратить старые routes в proxy/BFF либо удалить | Не начат | Только после успешного переключения и отдельного подтверждения |
@@ -90,18 +90,39 @@ backend. Миграция backend является текущим направл
 - Регистрация использует payload hash, Redis rate limits и tenant-aware записи PostgreSQL.
 - Email-код одноразовый, ограничен пятью попытками и 15 минутами; в БД только hashes.
 - Добавлен изолированный Docker mail capture для integration-проверок; production использует Resend.
-- Owner bootstrap, OAuth, расширенные поля профиля и avatar upload не переносились.
+- В `POST /auth/register` перенесён атомарный owner bootstrap только для пустой базы и явно заданных учётных данных; повтор nonce выдаёт новую сессию.
+- Добавлены `POST /invitations` для OWNER/ADMIN и `POST /invitations/accept` для новых internal-пользователей с ролью EMPLOYEE.
+- Tokens приглашений хранятся только как hashes; принятие атомарно, с tenant-aware связями, audit и payload hash идемпотентности.
+- Добавлены `GET /invitations` со статусом, поиском и keyset-пагинацией и `DELETE /invitations/:invitationId`; оба для OWNER/ADMIN и tenant-scoped.
+- Отзыв разрешён только для PENDING, атомарен с audit; параллельные повторы принятия с одним nonce сериализуются в PostgreSQL.
+- `POST /invitations/accept` поддерживает `mode: existing` с optional bearer auth; существующий пользователь сохраняет имя, пароль, роль и tenant.
+- Payload hash режима existing связывает запрос с пользователем; anonymous, неверный аккаунт и изменённый replay отклоняются.
+- `POST /invitations` принимает optional `chatId` только для INTERNAL GROUP/CHANNEL; принятие атомарно создаёт MEMBER membership и не меняет существующую роль.
+- Повторное приглашение отзывает только PENDING того же email и чата; workspace и другие чаты не затрагиваются. Добавлена шестая tenant-aware Prisma-миграция.
+- Добавлен `POST /chats` для INTERNAL GROUP: атомарные memberships, audit/outbox, проверка ACTIVE участников tenant и идемпотентность по nonce/payload hash.
+- Добавлена седьмая Prisma-миграция; повтор nonce возвращает актуальный chat summary, изменённый payload отклоняется с 409.
+- Исправлена ошибка нового integration-теста: anonymous-запрос больше не получает owner token; production-код не менялся.
+- DIRECT/CHANNEL/CLIENT, удаление чатов, approval, customer/external и ADMIN chat-приглашения не переносились.
+- OAuth, owner recovery, расширенные поля профиля и avatar upload не переносились.
+
+### Обслуживание — перенос Docker Desktop
+
+- Диски Docker перенесены с C: в `L:\DockerDesktop`; старый диск и временная копия удалены только после проверок и холодного перезапуска.
+- Очищены 5,849 ГБ build cache и около 1,30 ГиБ старых установщиков/дампов; образы, контейнеры и volumes не удалялись.
+- Docker Desktop 4.100.1 запускается из `L:\Docker`; рабочие диски находятся в `L:\DockerDesktop`. Пустой диск новой установки на C:, временный backup и установщик удалены после проверок.
+- Свободное место после всех проверок: C: 37,30 ГиБ, L: 53,44 ГиБ.
 
 ## Последние подтверждённые проверки
 
-- Unit: 162/162; сборка, lint и typecheck — успешно.
-- Integration: 23 сценария, 24 TAP-теста на реальных PostgreSQL/Redis — успешно.
-- Все 4 Prisma-миграции применены; схема базы актуальна.
-- Web `http://localhost:3210` — HTTP 200, контейнер healthy.
-- NestJS readiness — PostgreSQL и Redis `ok`, контейнер healthy.
-- Для восстановления Docker очищены только npm cache и неиспользуемый build cache; volumes и данные не удалялись.
+- Полный регресс этапов 3–4: unit 162/162; сборка, lint и typecheck — успешно.
+- Integration: 31 сценарий, 32 TAP-теста на реальных PostgreSQL/Redis; два прогона успешны, без пропусков.
+- Все 7 Prisma-миграций применены; схема базы актуальна.
+- Обычный Docker пересобран; Web, NestJS, PostgreSQL и Redis healthy, HTTP и readiness проверены.
+- В браузере проверены основной интерфейс и страница приглашения; временная вкладка закрыта.
+- После integration тестовые tenants/users/chats/messages/invitations удалены; запущены 4 обычных контейнера, mail capture удалён.
+- Перенос Docker проверен холодным перезапуском: 8 образов, 5 контейнеров, 3 volumes и контрольные данные сохранены.
 
 ## Следующее действие
 
-Продолжить этап 4 следующим небольшим срезом идентичности. UI,
-production-данные и старые routes пока не переключать и не удалять.
+Продолжить этап 4 малым переносом создания DIRECT-чатов. UI, production-данные
+и старые routes пока не переключать и не удалять.

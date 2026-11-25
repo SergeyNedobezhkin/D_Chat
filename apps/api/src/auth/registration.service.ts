@@ -11,6 +11,7 @@ import {
   createHmac,
   randomBytes,
   randomInt,
+  randomUUID,
   timingSafeEqual,
 } from "node:crypto";
 
@@ -24,6 +25,10 @@ import { VerificationMailService } from "./verification-mail.service";
 const AUTH_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1000;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 const REGISTRATION_SCOPE = "local.register";
+
+export type RegistrationResult =
+  | RegistrationResponse
+  | (AuthSessionResponse & { deduplicated: boolean });
 
 interface LockedVerification {
   challengeHash: string;
@@ -49,7 +54,7 @@ export class RegistrationService {
   async register(
     input: RegisterDto,
     ipAddress: string,
-  ): Promise<RegistrationResponse> {
+  ): Promise<RegistrationResult> {
     const email = input.email.trim().toLowerCase();
     const displayName = input.displayName.trim();
     const organizationSlug = input.organizationSlug?.trim().toLowerCase();
@@ -57,7 +62,6 @@ export class RegistrationService {
       throw this.error(400, "WEAK_PASSWORD", "Password is too weak.");
     }
 
-    this.mail.assertConfigured();
     await Promise.all([
       this.consumeRateLimit("register-ip", ipAddress, "", 8, 15 * 60),
       this.consumeRateLimit("register-account", "", email, 4, 60 * 60),
@@ -81,10 +85,46 @@ export class RegistrationService {
 
     const replayed = await this.replayedUser(nonceHash, requestHash, input.password);
     if (replayed) {
+      if (await this.isBootstrappedOwner(replayed)) {
+        return this.ownerSession(replayed, true);
+      }
       this.assertInvited(replayed);
       return this.registrationResponse(replayed, ipAddress, true);
     }
 
+    const ownerBootstrap = this.resolveOwnerBootstrap(email, input.password);
+    if (ownerBootstrap) {
+      try {
+        const owner = await this.createBootstrappedOwner(
+          input,
+          ownerBootstrap,
+          nonceHash,
+          requestHash,
+        );
+        if (owner) return this.ownerSession(owner, false);
+        const concurrent = await this.replayedUser(
+          nonceHash,
+          requestHash,
+          input.password,
+        );
+        if (concurrent && (await this.isBootstrappedOwner(concurrent))) {
+          return this.ownerSession(concurrent, true);
+        }
+      } catch (error) {
+        if (!this.isUniqueViolation(error)) throw error;
+        const concurrent = await this.replayedUser(
+          nonceHash,
+          requestHash,
+          input.password,
+        );
+        if (concurrent && (await this.isBootstrappedOwner(concurrent))) {
+          return this.ownerSession(concurrent, true);
+        }
+        throw error;
+      }
+    }
+
+    this.mail.assertConfigured();
     const tenant = await this.resolveRegistrationTenant(organizationSlug);
     const existing = await this.prisma.user.findUnique({
       where: { tenantId_email: { tenantId: tenant.id, email } },
@@ -286,6 +326,123 @@ export class RegistrationService {
     return this.auth.createSession(user);
   }
 
+  private resolveOwnerBootstrap(
+    email: string,
+    password: string,
+  ): { id: string; name: string } | null {
+    const configuredEmail =
+      this.config.get<string>("DCHAT_BOOTSTRAP_OWNER_EMAIL")?.trim().toLowerCase() ?? "";
+    const configuredPassword =
+      this.config.get<string>("DCHAT_BOOTSTRAP_OWNER_PASSWORD") ?? "";
+    if (!configuredEmail || !configuredPassword) return null;
+
+    const passwordMatches = timingSafeEqual(
+      createHash("sha256").update(configuredPassword, "utf8").digest(),
+      createHash("sha256").update(password, "utf8").digest(),
+    );
+    if (configuredEmail !== email || !passwordMatches) return null;
+
+    const configuredTenantId = this.config
+      .get<string>("DCHAT_REGISTRATION_TENANT_ID")
+      ?.trim();
+    if (
+      configuredTenantId &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        configuredTenantId,
+      )
+    ) {
+      throw this.registrationUnavailable();
+    }
+    return {
+      id: configuredTenantId || randomUUID(),
+      name:
+        this.config.get<string>("DCHAT_BOOTSTRAP_TENANT_NAME")?.trim().slice(0, 120) ||
+        "DChat",
+    };
+  }
+
+  private async createBootstrappedOwner(
+    input: RegisterDto,
+    owner: { id: string; name: string },
+    nonceHash: string,
+    requestHash: string,
+  ): Promise<User | null> {
+    const passwordHash = await argon2.hash(input.password);
+    return this.prisma.$transaction(async (transaction) => {
+      // Only bootstrap requests use this lock; it prevents concurrent first owners.
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(18347, 1)`;
+      if ((await transaction.tenant.count()) !== 0) return null;
+
+      const tenant = await transaction.tenant.create({
+        data: {
+          id: owner.id,
+          slug: owner.id.toLowerCase(),
+          name: owner.name,
+          status: "ACTIVE",
+        },
+      });
+      const user = await transaction.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: input.email.trim().toLowerCase(),
+          displayName: input.displayName.trim(),
+          passwordHash,
+          roles: ["OWNER"],
+          status: "ACTIVE",
+          lastSeenAt: new Date(),
+        },
+      });
+      await transaction.authRequest.create({
+        data: {
+          scope: REGISTRATION_SCOPE,
+          nonceHash,
+          requestHash,
+          tenantId: tenant.id,
+          resultUserId: user.id,
+          expiresAt: new Date(Date.now() + AUTH_REQUEST_RETENTION_MS),
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "auth.local.owner_bootstrap",
+          resourceType: "user",
+          resourceId: user.id,
+          metadata: {
+            method: "local",
+            emailVerificationRequired: false,
+            ownerBootstrap: true,
+          },
+        },
+      });
+      return user;
+    });
+  }
+
+  private async ownerSession(
+    user: User,
+    deduplicated: boolean,
+  ): Promise<AuthSessionResponse & { deduplicated: boolean }> {
+    return { ...(await this.auth.createSession(user)), deduplicated };
+  }
+
+  private async isBootstrappedOwner(user: User): Promise<boolean> {
+    if (user.status !== "ACTIVE" || !user.roles.includes("OWNER")) return false;
+    return Boolean(
+      await this.prisma.auditLog.findFirst({
+        where: {
+          tenantId: user.tenantId,
+          actorId: user.id,
+          action: "auth.local.owner_bootstrap",
+          resourceType: "user",
+          resourceId: user.id,
+        },
+        select: { id: true },
+      }),
+    );
+  }
+
   private async registrationResponse(
     user: User,
     ipAddress: string,
@@ -386,12 +543,16 @@ export class RegistrationService {
         "Registration result is unavailable.",
       );
     }
-    await this.assertMatchingInvitedUser(user, password);
+    await this.assertMatchingPassword(user, password);
     return user;
   }
 
   private async assertMatchingInvitedUser(user: User, password: string) {
     this.assertInvited(user);
+    await this.assertMatchingPassword(user, password);
+  }
+
+  private async assertMatchingPassword(user: User, password: string) {
     if (!(await argon2.verify(user.passwordHash, password))) {
       throw this.error(
         409,

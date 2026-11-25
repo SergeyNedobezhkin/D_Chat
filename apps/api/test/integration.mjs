@@ -38,8 +38,8 @@ const redis = new Redis(redisUrl, {
 });
 
 const marker = randomUUID();
-const password = `Integration-${randomUUID()}-password`;
-const email = `integration-${marker}@example.test`;
+const password = "Integration-bootstrap-owner-password";
+const email = "bootstrap-owner@example.test";
 let tenant;
 let user;
 let chat;
@@ -55,23 +55,9 @@ before(async () => {
     method: "PUT",
     body: { failDelivery: false },
   });
-  const passwordHash = await argon2.hash(password);
-  tenant = await prisma.tenant.create({
-    data: {
-      slug: `integration-${marker}`,
-      name: "Integration test tenant",
-    },
-  });
-  user = await prisma.user.create({
-    data: {
-      tenantId: tenant.id,
-      email,
-      displayName: "Integration test owner",
-      passwordHash,
-      roles: ["OWNER"],
-      status: "ACTIVE",
-    },
-  });
+});
+
+async function createChatFixtures() {
   chat = await prisma.chat.create({
     data: {
       tenantId: tenant.id,
@@ -100,7 +86,7 @@ before(async () => {
       tenantId: otherTenant.id,
       email: `other-${marker}@example.test`,
       displayName: "Other integration test user",
-      passwordHash,
+      passwordHash: await argon2.hash(password),
       roles: ["ADMIN"],
       status: "ACTIVE",
     },
@@ -121,7 +107,7 @@ before(async () => {
       text: "Other tenant message",
     },
   });
-});
+}
 
 after(async () => {
   for (const currentTenant of [tenant, otherTenant]) {
@@ -129,6 +115,9 @@ after(async () => {
     await redis.del(`dchat:tenant-limits:${currentTenant.id}`);
     await prisma.$transaction(async (transaction) => {
       await transaction.emailVerification.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
+      await transaction.invitation.deleteMany({
         where: { tenantId: currentTenant.id },
       });
       await transaction.authRequest.deleteMany({
@@ -206,6 +195,19 @@ async function clearSendRateLimit(userId) {
   await redis.del(`dchat:auth:rate:${bucket}`);
 }
 
+async function clearRegistrationRateLimits(emailAddress, ip) {
+  const buckets = [
+    ["register-ip", ip, ""],
+    ["register-account", "all-addresses", emailAddress],
+  ];
+  await redis.del(
+    ...buckets.map((parts) => {
+      const bucket = fingerprint(["auth-rate-v1", ...parts].join(":"));
+      return `dchat:auth:rate:${bucket}`;
+    }),
+  );
+}
+
 async function verificationCode(emailAddress, challenge) {
   const challengeHash = createHash("sha256").update(challenge).digest("hex");
   const { messages } = await mailRequest("/messages");
@@ -221,7 +223,7 @@ async function verificationCode(emailAddress, challenge) {
 }
 
 async function startRegistration(label, organizationSlug = tenant.slug) {
-  const ip = `198.51.100.${testAddress++}`;
+  const ip = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
   const body = {
     organizationSlug,
     email: `${label}-${randomUUID()}@example.test`,
@@ -254,6 +256,99 @@ async function startRegistration(label, organizationSlug = tenant.slug) {
 }
 
 test("NestJS works with real PostgreSQL and Redis", async (t) => {
+  await t.test("concurrent owner bootstrap creates exactly one active owner and session", async (t) => {
+    const makeBody = (label) => ({
+      email,
+      displayName: "Integration owner bootstrap",
+      password,
+      clientNonce: `${label}-${randomUUID()}`,
+    });
+    const bodies = [makeBody("owner-a"), makeBody("owner-b")];
+    const requests = [bodies[0], bodies[0], bodies[1], bodies[1]];
+    await clearRegistrationRateLimits(email, "198.51.100.9");
+    if ((await prisma.tenant.count()) === 0) {
+      const messagesBefore = (await mailRequest("/messages")).messages.length;
+      const responses = await Promise.all(
+        requests.map((body) =>
+          request("/auth/register", {
+            method: "POST",
+            body,
+            ip: "198.51.100.9",
+          }),
+        ),
+      );
+      assert.deepEqual(
+        responses.map((response) => response.status).sort(),
+        [200, 201, 409, 409],
+        JSON.stringify(responses),
+      );
+      const created = responses.find((response) => response.status === 201);
+      const duplicated = responses.find((response) => response.status === 200);
+      assert.equal(created.body.deduplicated, false);
+      assert.equal(duplicated.body.deduplicated, true);
+      assert.equal(duplicated.body.user.id, created.body.user.id);
+      assert.deepEqual(created.body.user.roles, ["OWNER"]);
+      assert.ok(created.body.tokens.accessToken);
+      assert.ok(created.body.tokens.refreshToken);
+      assert.equal(created.body.verification, undefined);
+
+      user = await prisma.user.findUniqueOrThrow({
+        where: { id: created.body.user.id },
+      });
+      tenant = await prisma.tenant.findUniqueOrThrow({
+        where: { id: user.tenantId },
+      });
+      assert.equal(user.status, "ACTIVE");
+      assert.equal(user.email, email);
+      assert.notEqual(user.passwordHash, password);
+      assert.ok(await argon2.verify(user.passwordHash, password));
+      assert.equal(tenant.name, "Integration bootstrap workspace");
+      assert.equal(await prisma.tenant.count(), 1);
+      assert.equal(await prisma.user.count(), 1);
+      assert.equal(await prisma.emailVerification.count(), 0);
+      assert.equal(
+        (await mailRequest("/messages")).messages.length,
+        messagesBefore,
+      );
+      assert.equal(
+        await prisma.auditLog.count({
+          where: {
+            tenantId: tenant.id,
+            actorId: user.id,
+            action: "auth.local.owner_bootstrap",
+          },
+        }),
+        1,
+      );
+
+      assert.ok(duplicated.body.tokens.refreshToken);
+      const me = await request("/auth/me", {
+        token: duplicated.body.tokens.accessToken,
+      });
+      assert.equal(me.status, 200);
+      assert.equal(me.body.id, user.id);
+    } else {
+      t.skip("Owner bootstrap requires an empty integration database");
+      tenant = await prisma.tenant.create({
+        data: {
+          slug: `integration-${marker}`,
+          name: "Integration test tenant",
+        },
+      });
+      user = await prisma.user.create({
+        data: {
+          tenantId: tenant.id,
+          email,
+          displayName: "Integration test owner",
+          passwordHash: await argon2.hash(password),
+          roles: ["OWNER"],
+          status: "ACTIVE",
+        },
+      });
+    }
+    await createChatFixtures();
+  });
+
   await t.test("readiness checks both dependencies", async () => {
     const response = await request("/health/ready");
     assert.equal(response.status, 200);
@@ -578,7 +673,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       password: `Registration-${randomUUID()}-password`,
       clientNonce: `mail-failure-${randomUUID()}`,
     };
-    const ip = `198.51.100.${testAddress++}`;
+    const ip = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
     try {
       const failed = await request("/auth/register", {
         method: "POST",
@@ -653,7 +748,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     const response = await request("/auth/register", {
       method: "POST",
       body,
-      ip: `198.51.100.${testAddress++}`,
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
     });
     assert.equal(response.status, 409);
     assert.equal(response.body.code, "REGISTRATION_IN_PROGRESS");
@@ -747,6 +842,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(updated.status, 200);
     assert.equal(updated.body.displayName, "Integration owner updated");
     assert.equal(updated.body.tenantId, tenant.id);
+    user.displayName = updated.body.displayName;
 
     const currentUser = await request("/auth/me", {
       token: session.tokens.accessToken,
@@ -772,6 +868,754 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(unaffectedUser.displayName, otherUser.displayName);
   });
 
+  await t.test("owner issues and a new member accepts an invitation exactly once", async () => {
+    const invitedEmail = `invited-${marker}@example.test`;
+    const issueBody = {
+      email: invitedEmail,
+      displayName: "Integration invited member",
+      expiresInHours: 24,
+    };
+    const anonymous = await request("/invitations", {
+      method: "POST",
+      body: issueBody,
+    });
+    assert.equal(anonymous.status, 401);
+
+    const first = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: issueBody,
+    });
+    assert.equal(first.status, 201);
+    const issued = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: issueBody,
+    });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    assert.equal(issued.body.invitation.email, invitedEmail);
+    assert.equal(issued.body.invitation.role, "EMPLOYEE");
+    assert.equal(issued.body.invitation.status, "PENDING");
+    assert.equal(issued.body.invitation.tenantId, undefined);
+    assert.equal(issued.body.invitation.tokenHash, undefined);
+    assert.ok(issued.body.invitation.inviteUrl);
+    assert.equal(
+      (await prisma.invitation.findUniqueOrThrow({
+        where: { id: first.body.invitation.id },
+      })).status,
+      "REVOKED",
+    );
+
+    const inviteUrl = new URL(issued.body.invitation.inviteUrl);
+    const invitationToken = new URLSearchParams(inviteUrl.hash.slice(1)).get(
+      "token",
+    );
+    assert.ok(invitationToken);
+    assert.equal(invitationToken.length, 43);
+    const stored = await prisma.invitation.findUniqueOrThrow({
+      where: { id: issued.body.invitation.id },
+    });
+    assert.equal(stored.tenantId, tenant.id);
+    assert.equal(stored.invitedById, user.id);
+    assert.equal(
+      stored.tokenHash,
+      createHash("sha256")
+        .update(`dchat-invite-v1:${invitationToken}`)
+        .digest("hex"),
+    );
+    assert.notEqual(stored.tokenHash, invitationToken);
+
+    const invitedPassword = `Invitation-${randomUUID()}-password`;
+    const clientNonce = `invitation-${randomUUID()}`;
+    const acceptBody = {
+      token: invitationToken,
+      displayName: "Integration accepted member",
+      password: invitedPassword,
+      clientNonce,
+    };
+    const acceptIp = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
+    const responses = await Promise.all([
+      request("/invitations/accept", {
+        method: "POST",
+        body: acceptBody,
+        ip: acceptIp,
+      }),
+      request("/invitations/accept", {
+        method: "POST",
+        body: acceptBody,
+        ip: acceptIp,
+      }),
+    ]);
+    const acceptanceRequests = await prisma.authRequest.findMany({
+      where: { scope: "invitation.accept", tenantId: tenant.id },
+    });
+    assert.deepEqual(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+      [200, 201],
+      JSON.stringify({
+        responses: responses.map((response) => ({
+          status: response.status,
+          code: response.body.code,
+          deduplicated: response.body.deduplicated,
+        })),
+        acceptanceRequests,
+      }),
+    );
+    const accepted = responses.find((response) => response.status === 201);
+    const replayed = responses.find((response) => response.status === 200);
+    assert.equal(accepted.body.deduplicated, false);
+    assert.equal(replayed.body.deduplicated, true);
+    assert.equal(acceptanceRequests.length, 1);
+    assert.equal(
+      acceptanceRequests[0].nonceHash,
+      fingerprint(`invitation-accept-nonce:${clientNonce}`),
+    );
+
+    const rejected = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, clientNonce: `other-${randomUUID()}` },
+      ip: acceptIp,
+    });
+    assert.equal(rejected.status, 409);
+    assert.equal(rejected.body.code, "INVITATION_NOT_PENDING");
+    assert.equal(replayed.body.user.id, accepted.body.user.id);
+    assert.deepEqual(accepted.body.user.roles, ["EMPLOYEE"]);
+    assert.equal(accepted.body.invitation.status, "ACCEPTED");
+    assert.ok(accepted.body.invitation.acceptedAt);
+    assert.ok(accepted.body.tokens.accessToken);
+
+    const invitedUser = await prisma.user.findUniqueOrThrow({
+      where: {
+        tenantId_email: { tenantId: tenant.id, email: invitedEmail },
+      },
+    });
+    assert.equal(invitedUser.id, accepted.body.user.id);
+    assert.equal(invitedUser.status, "ACTIVE");
+    assert.notEqual(invitedUser.passwordHash, invitedPassword);
+    assert.ok(await argon2.verify(invitedUser.passwordHash, invitedPassword));
+    assert.equal(
+      (await prisma.invitation.findUniqueOrThrow({ where: { id: stored.id } }))
+        .acceptedById,
+      invitedUser.id,
+    );
+    const me = await request("/auth/me", {
+      token: accepted.body.tokens.accessToken,
+    });
+    assert.equal(me.status, 200);
+    assert.equal(me.body.id, invitedUser.id);
+
+    const memberCannotIssue = await request("/invitations", {
+      method: "POST",
+      token: accepted.body.tokens.accessToken,
+      body: { email: `forbidden-${marker}@example.test` },
+    });
+    assert.equal(memberCannotIssue.status, 403);
+
+    const changedReplay = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, displayName: "Changed invitation payload" },
+      ip: acceptIp,
+    });
+    assert.equal(changedReplay.status, 409);
+    assert.equal(changedReplay.body.code, "IDEMPOTENCY_KEY_REUSED");
+    assert.equal(
+      await prisma.authRequest.count({
+        where: {
+          scope: "invitation.accept",
+          tenantId: tenant.id,
+          resultUserId: invitedUser.id,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: invitedUser.id,
+          action: "invitation.accept",
+          resourceId: stored.id,
+        },
+      }),
+      1,
+    );
+  });
+
+  await t.test("an authenticated existing account accepts an invitation without changes", async () => {
+    const existingPassword = `Existing-${randomUUID()}-password`;
+    const existingUser = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `existing-member-${marker}@example.test`,
+        displayName: "Integration existing member",
+        passwordHash: await argon2.hash(existingPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const acceptIp = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
+    const existingLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: existingUser.email,
+        password: existingPassword,
+      },
+    });
+    assert.equal(existingLogin.status, 200);
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+
+    const issued = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: { email: existingUser.email },
+    });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    const invitationToken = new URLSearchParams(
+      new URL(issued.body.invitation.inviteUrl).hash.slice(1),
+    ).get("token");
+    assert.ok(invitationToken);
+    const clientNonce = `existing-${randomUUID()}`;
+    const acceptBody = {
+      token: invitationToken,
+      mode: "existing",
+      clientNonce,
+    };
+
+    const anonymous = await request("/invitations/accept", {
+      method: "POST",
+      body: acceptBody,
+      ip: acceptIp,
+    });
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.body.code, "AUTH_REQUIRED");
+
+    const localAttempt = await request("/invitations/accept", {
+      method: "POST",
+      body: {
+        token: invitationToken,
+        displayName: "Must not replace existing member",
+        password: existingPassword,
+        clientNonce: `local-${randomUUID()}`,
+      },
+      ip: acceptIp,
+    });
+    assert.equal(localAttempt.status, 409);
+    assert.equal(localAttempt.body.code, "INVITATION_ACCOUNT_EXISTS");
+
+    const wrongAccount = await request("/invitations/accept", {
+      method: "POST",
+      token: otherLogin.body.tokens.accessToken,
+      body: { ...acceptBody, clientNonce: `wrong-${randomUUID()}` },
+      ip: acceptIp,
+    });
+    assert.equal(wrongAccount.status, 409);
+    assert.equal(wrongAccount.body.code, "INVITATION_ACCOUNT_EXISTS");
+
+    const responses = await Promise.all([
+      request("/invitations/accept", {
+        method: "POST",
+        token: existingLogin.body.tokens.accessToken,
+        body: acceptBody,
+        ip: acceptIp,
+      }),
+      request("/invitations/accept", {
+        method: "POST",
+        token: existingLogin.body.tokens.accessToken,
+        body: acceptBody,
+        ip: acceptIp,
+      }),
+    ]);
+    assert.deepEqual(
+      responses.map((response) => response.status),
+      [200, 200],
+      JSON.stringify(responses),
+    );
+    assert.deepEqual(
+      responses.map((response) => response.body.deduplicated).sort(),
+      [false, true],
+    );
+    for (const response of responses) {
+      assert.equal(response.body.provisioned, false);
+      assert.equal(response.body.user.id, existingUser.id);
+      assert.equal(response.body.user.displayName, existingUser.displayName);
+      assert.ok(response.body.tokens.accessToken);
+      assert.equal(response.body.invitation.status, "ACCEPTED");
+    }
+
+    const storedInvitation = await prisma.invitation.findUniqueOrThrow({
+      where: { id: issued.body.invitation.id },
+    });
+    assert.equal(storedInvitation.acceptedById, existingUser.id);
+    const unchangedUser = await prisma.user.findUniqueOrThrow({
+      where: { id: existingUser.id },
+    });
+    assert.equal(unchangedUser.displayName, existingUser.displayName);
+    assert.equal(unchangedUser.passwordHash, existingUser.passwordHash);
+    assert.deepEqual(unchangedUser.roles, existingUser.roles);
+    assert.equal(
+      await prisma.user.count({
+        where: { tenantId: tenant.id, email: existingUser.email },
+      }),
+      1,
+    );
+
+    const acceptanceRequests = await prisma.authRequest.findMany({
+      where: {
+        scope: "invitation.accept",
+        tenantId: tenant.id,
+        resultUserId: existingUser.id,
+      },
+    });
+    assert.equal(acceptanceRequests.length, 1);
+    assert.equal(
+      acceptanceRequests[0].nonceHash,
+      fingerprint(`invitation-accept-nonce:${clientNonce}`),
+    );
+    assert.equal(
+      acceptanceRequests[0].requestHash,
+      fingerprint(
+        JSON.stringify([
+          "invitation-accept-v2",
+          "existing",
+          storedInvitation.tokenHash,
+          null,
+          null,
+          existingUser.id,
+        ]),
+      ),
+    );
+    const acceptanceAudit = await prisma.auditLog.findMany({
+      where: {
+        tenantId: tenant.id,
+        actorId: existingUser.id,
+        action: "invitation.accept",
+        resourceId: storedInvitation.id,
+      },
+    });
+    assert.equal(acceptanceAudit.length, 1);
+    assert.deepEqual(acceptanceAudit[0].metadata, { method: "existing" });
+
+    const wrongReplay = await request("/invitations/accept", {
+      method: "POST",
+      token: otherLogin.body.tokens.accessToken,
+      body: acceptBody,
+      ip: acceptIp,
+    });
+    assert.equal(wrongReplay.status, 409);
+    assert.equal(wrongReplay.body.code, "IDEMPOTENCY_KEY_REUSED");
+
+    const unownedIssue = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: { email: `unowned-existing-${marker}@example.test` },
+    });
+    assert.equal(unownedIssue.status, 201);
+    const unownedToken = new URLSearchParams(
+      new URL(unownedIssue.body.invitation.inviteUrl).hash.slice(1),
+    ).get("token");
+    assert.ok(unownedToken);
+    const mismatch = await request("/invitations/accept", {
+      method: "POST",
+      token: existingLogin.body.tokens.accessToken,
+      body: {
+        token: unownedToken,
+        mode: "existing",
+        clientNonce: `mismatch-${randomUUID()}`,
+      },
+      ip: acceptIp,
+    });
+    assert.equal(mismatch.status, 409);
+    assert.equal(mismatch.body.code, "INVITATION_ACCOUNT_MISMATCH");
+
+    const invalidBearer = await request("/invitations/accept", {
+      method: "POST",
+      token: "invalid-access-token",
+      body: {
+        token: invitationToken,
+        displayName: "Invalid bearer attempt",
+        password: existingPassword,
+        clientNonce: `bearer-${randomUUID()}`,
+      },
+      ip: acceptIp,
+    });
+    assert.equal(invalidBearer.status, 401);
+  });
+
+  await t.test("invitations reject invalid and expired acceptance", async () => {
+    const acceptBody = {
+      displayName: "Integration invalid invitation",
+      password: `Invitation-${randomUUID()}-password`,
+      clientNonce: `invalid-${randomUUID()}`,
+    };
+    const acceptIp = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
+    const malformed = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, token: "invalid" },
+      ip: acceptIp,
+    });
+    assert.equal(malformed.status, 400);
+    const missingToken = createHash("sha256")
+      .update(`missing-invitation-${marker}`)
+      .digest("base64url");
+    const missingCredentials = await request("/invitations/accept", {
+      method: "POST",
+      body: { token: missingToken, clientNonce: acceptBody.clientNonce },
+      ip: acceptIp,
+    });
+    assert.equal(missingCredentials.status, 400);
+    const invalidMode = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, token: missingToken, mode: "unknown" },
+      ip: acceptIp,
+    });
+    assert.equal(invalidMode.status, 400);
+    const missing = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, token: missingToken },
+      ip: acceptIp,
+    });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.code, "INVITATION_NOT_FOUND");
+
+    const invalidExpiry = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: { email: `expiry-${marker}@example.test`, expiresInHours: 0 },
+    });
+    assert.equal(invalidExpiry.status, 400);
+
+    const expiredEmail = `expired-${marker}@example.test`;
+    const expiredIssue = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: { email: expiredEmail },
+    });
+    assert.equal(expiredIssue.status, 201);
+    const expiredToken = new URLSearchParams(
+      new URL(expiredIssue.body.invitation.inviteUrl).hash.slice(1),
+    ).get("token");
+    assert.ok(expiredToken);
+    await prisma.invitation.update({
+      where: { id: expiredIssue.body.invitation.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    const expired = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, token: expiredToken },
+      ip: acceptIp,
+    });
+    assert.equal(expired.status, 410);
+    assert.equal(expired.body.code, "INVITATION_EXPIRED");
+    assert.equal(
+      (await prisma.invitation.findUniqueOrThrow({
+        where: { id: expiredIssue.body.invitation.id },
+      })).status,
+      "EXPIRED",
+    );
+
+    const racingEmail = `existing-${marker}@example.test`;
+    const racingIssue = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: { email: racingEmail },
+    });
+    assert.equal(racingIssue.status, 201);
+    const racingToken = new URLSearchParams(
+      new URL(racingIssue.body.invitation.inviteUrl).hash.slice(1),
+    ).get("token");
+    assert.ok(racingToken);
+    await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: racingEmail,
+        displayName: "Racing invited account",
+        passwordHash: await argon2.hash(password),
+        roles: ["EMPLOYEE"],
+        status: "INVITED",
+      },
+    });
+    const accountConflict = await request("/invitations/accept", {
+      method: "POST",
+      body: { ...acceptBody, token: racingToken },
+      ip: acceptIp,
+    });
+    assert.equal(accountConflict.status, 409);
+    assert.equal(accountConflict.body.code, "INVITATION_ACCOUNT_EXISTS");
+  });
+
+  await t.test("invitation list is filtered, paginated and tenant scoped", async () => {
+    const anonymous = await request("/invitations");
+    assert.equal(anonymous.status, 401);
+
+    const memberPassword = `Member-list-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `member-list-${marker}@example.test`,
+        displayName: "Integration list member",
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const memberLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: member.email,
+        password: memberPassword,
+      },
+    });
+    assert.equal(memberLogin.status, 200);
+    const memberList = await request("/invitations", {
+      token: memberLogin.body.tokens.accessToken,
+    });
+    assert.equal(memberList.status, 403);
+    const memberRevoke = await request(`/invitations/${randomUUID()}`, {
+      method: "DELETE",
+      token: memberLogin.body.tokens.accessToken,
+    });
+    assert.equal(memberRevoke.status, 403);
+
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+    const otherIssue = await request("/invitations", {
+      method: "POST",
+      token: otherLogin.body.tokens.accessToken,
+      body: { email: `other-list-${marker}@example.test` },
+    });
+    assert.equal(otherIssue.status, 201);
+
+    const pageMarker = `page-${marker}`;
+    for (let index = 0; index < 3; index += 1) {
+      const response = await request("/invitations", {
+        method: "POST",
+        token: session.tokens.accessToken,
+        body: {
+          email: `${pageMarker}-${index}@example.test`,
+          displayName: `Pagination ${index}`,
+        },
+      });
+      assert.equal(response.status, 201);
+    }
+    const sharedCreatedAt = new Date("2026-11-25T12:00:00.000Z");
+    await prisma.invitation.updateMany({
+      where: {
+        tenantId: tenant.id,
+        email: { contains: pageMarker },
+      },
+      data: { createdAt: sharedCreatedAt },
+    });
+
+    const first = await request(
+      `/invitations?limit=2&q=${encodeURIComponent(pageMarker)}`,
+      { token: session.tokens.accessToken },
+    );
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.items.length, 2);
+    assert.ok(first.body.nextCursor);
+    const second = await request(
+      `/invitations?limit=2&q=${encodeURIComponent(pageMarker)}&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+      { token: session.tokens.accessToken },
+    );
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.items.length, 1);
+    assert.equal(second.body.nextCursor, null);
+
+    const combined = [...first.body.items, ...second.body.items];
+    assert.equal(new Set(combined.map((item) => item.id)).size, 3);
+    const expected = await prisma.invitation.findMany({
+      where: { tenantId: tenant.id, email: { contains: pageMarker } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    assert.deepEqual(
+      combined.map((item) => item.id),
+      expected.map((item) => item.id),
+    );
+    for (const item of combined) {
+      assert.equal(item.invitedByName, user.displayName);
+      assert.equal(item.tenantId, undefined);
+      assert.equal(item.tokenHash, undefined);
+      assert.equal(item.invitedById, undefined);
+      assert.equal(item.acceptedById, undefined);
+      assert.equal(item.inviteUrl, undefined);
+      assert.equal(item.revokedAt, null);
+    }
+
+    const otherList = await request(
+      `/invitations?q=${encodeURIComponent(pageMarker)}`,
+      { token: otherLogin.body.tokens.accessToken },
+    );
+    assert.equal(otherList.status, 200);
+    assert.equal(otherList.body.items.length, 0);
+    const all = await request("/invitations?limit=100", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(all.status, 200);
+    assert.ok(!all.body.items.some((item) => item.id === otherIssue.body.invitation.id));
+    const crossTenantRevoke = await request(
+      `/invitations/${otherIssue.body.invitation.id}`,
+      { method: "DELETE", token: session.tokens.accessToken },
+    );
+    assert.equal(crossTenantRevoke.status, 404);
+    assert.equal(
+      (await prisma.invitation.findUniqueOrThrow({
+        where: { id: otherIssue.body.invitation.id },
+      })).status,
+      "PENDING",
+    );
+
+    const revoked = await request("/invitations?status=REVOKED&limit=100", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(revoked.status, 200);
+    assert.ok(revoked.body.items.length > 0);
+    assert.ok(revoked.body.items.every((item) => item.status === "REVOKED"));
+    const expired = await request("/invitations?status=EXPIRED&limit=100", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(expired.status, 200);
+    assert.ok(expired.body.items.length > 0);
+    assert.ok(expired.body.items.every((item) => item.status === "EXPIRED"));
+
+    for (const path of [
+      "/invitations?status=pending",
+      "/invitations?limit=0",
+      "/invitations?limit=101",
+      `/invitations?q=${"x".repeat(101)}`,
+      "/invitations?cursor=invalid",
+    ]) {
+      const response = await request(path, {
+        token: session.tokens.accessToken,
+      });
+      assert.equal(response.status, 400, `${path}: ${JSON.stringify(response.body)}`);
+    }
+  });
+
+  await t.test("invitation revocation is atomic, audited and disables acceptance", async () => {
+    const targetEmail = `revoke-${marker}@example.test`;
+    const issued = await request("/invitations", {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: { email: targetEmail },
+    });
+    assert.equal(issued.status, 201);
+    const invitationId = issued.body.invitation.id;
+    const token = new URLSearchParams(
+      new URL(issued.body.invitation.inviteUrl).hash.slice(1),
+    ).get("token");
+    assert.ok(token);
+
+    const anonymous = await request(`/invitations/${invitationId}`, {
+      method: "DELETE",
+    });
+    assert.equal(anonymous.status, 401);
+    const malformed = await request("/invitations/not-a-uuid", {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(malformed.status, 400);
+
+    const responses = await Promise.all([
+      request(`/invitations/${invitationId}`, {
+        method: "DELETE",
+        token: session.tokens.accessToken,
+      }),
+      request(`/invitations/${invitationId}`, {
+        method: "DELETE",
+        token: session.tokens.accessToken,
+      }),
+    ]);
+    assert.deepEqual(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+      [200, 409],
+      JSON.stringify(responses),
+    );
+    const success = responses.find((response) => response.status === 200);
+    const conflict = responses.find((response) => response.status === 409);
+    assert.equal(success.body.invitation.id, invitationId);
+    assert.equal(success.body.invitation.status, "REVOKED");
+    assert.ok(success.body.invitation.revokedAt);
+    assert.equal(success.body.invitation.invitedByName, user.displayName);
+    assert.equal(success.body.invitation.tokenHash, undefined);
+    assert.equal(conflict.body.code, "INVITATION_NOT_PENDING");
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "invitation.revoke",
+          resourceId: invitationId,
+        },
+      }),
+      1,
+    );
+
+    const repeated = await request(`/invitations/${invitationId}`, {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(repeated.status, 409);
+    const accepted = await request("/invitations/accept", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        token,
+        displayName: "Revoked invitation user",
+        password: `Revoked-${randomUUID()}-password`,
+        clientNonce: `revoked-${randomUUID()}`,
+      },
+    });
+    assert.equal(accepted.status, 409);
+    assert.equal(accepted.body.code, "INVITATION_NOT_PENDING");
+    assert.equal(
+      await prisma.user.count({
+        where: { tenantId: tenant.id, email: targetEmail },
+      }),
+      0,
+    );
+
+    const acceptedInvitation = await prisma.invitation.findFirstOrThrow({
+      where: { tenantId: tenant.id, status: "ACCEPTED" },
+      select: { id: true },
+    });
+    const revokeAccepted = await request(
+      `/invitations/${acceptedInvitation.id}`,
+      { method: "DELETE", token: session.tokens.accessToken },
+    );
+    assert.equal(revokeAccepted.status, 409);
+
+    const listed = await request(
+      `/invitations?status=REVOKED&q=${encodeURIComponent(targetEmail)}`,
+      { token: session.tokens.accessToken },
+    );
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.items.length, 1);
+    assert.equal(listed.body.items[0].id, invitationId);
+    assert.ok(listed.body.items[0].revokedAt);
+  });
+
   await t.test("chat list is scoped to the authenticated tenant", async () => {
     const response = await request("/chats/page?limit=10", {
       token: session.tokens.accessToken,
@@ -781,6 +1625,622 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.ok(found);
     assert.equal(found.tenantId, tenant.id);
     assert.equal(found.participantCount, 1);
+  });
+
+  await t.test("group chat creation is atomic, tenant scoped and idempotent", async () => {
+    const create = (body, token = session.tokens.accessToken) =>
+      request("/chats", { method: "POST", token, body });
+    const anonymous = await request("/chats", {
+      method: "POST",
+      body: {
+        clientNonce: `anonymous-${randomUUID()}`,
+        type: "GROUP",
+        title: "Anonymous group",
+      },
+    });
+    assert.equal(anonymous.status, 401);
+
+    for (const body of [
+      {},
+      { clientNonce: `type-${randomUUID()}`, type: "DIRECT", title: "Direct" },
+      { clientNonce: `type-${randomUUID()}`, type: "CHANNEL", title: "Channel" },
+      { clientNonce: `title-${randomUUID()}`, type: "GROUP", title: "x" },
+      {
+        clientNonce: `title-${randomUUID()}`,
+        type: "GROUP",
+        title: "Invalid\u0001title",
+      },
+      { clientNonce: "bad nonce", type: "GROUP", title: "Invalid nonce" },
+      {
+        clientNonce: `members-${randomUUID()}`,
+        type: "GROUP",
+        title: "Invalid members",
+        memberIds: "not-an-array",
+      },
+      {
+        clientNonce: `members-${randomUUID()}`,
+        type: "GROUP",
+        title: "Invalid member UUID",
+        memberIds: ["not-a-uuid"],
+      },
+      {
+        clientNonce: `members-${randomUUID()}`,
+        type: "GROUP",
+        title: "Too many members",
+        memberIds: Array.from({ length: 21 }, () => randomUUID()),
+      },
+    ]) {
+      const response = await create(body);
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+    }
+
+    const memberPassword = `Group-member-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `group-creator-${marker}@example.test`,
+        displayName: "Integration group member",
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const invited = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `group-invited-${marker}@example.test`,
+        displayName: "Integration inactive participant",
+        passwordHash: user.passwordHash,
+        roles: ["EMPLOYEE"],
+        status: "INVITED",
+      },
+    });
+    for (const participantId of [otherUser.id, invited.id]) {
+      const clientNonce = `invalid-participant-${randomUUID()}`;
+      const outboxBefore = await prisma.outboxEvent.count({
+        where: { tenantId: tenant.id, aggregateType: "chat" },
+      });
+      const auditBefore = await prisma.auditLog.count({
+        where: { tenantId: tenant.id, action: "chat.create" },
+      });
+      const response = await create({
+        clientNonce,
+        type: "GROUP",
+        title: "Invalid participant group",
+        memberIds: [member.id, participantId],
+      });
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+      assert.equal(response.body.code, "INVALID_PARTICIPANTS");
+      assert.equal(
+        await prisma.chat.count({
+          where: {
+            tenantId: tenant.id,
+            createdById: user.id,
+            clientNonce,
+          },
+        }),
+        0,
+      );
+      assert.equal(
+        await prisma.outboxEvent.count({
+          where: { tenantId: tenant.id, aggregateType: "chat" },
+        }),
+        outboxBefore,
+      );
+      assert.equal(
+        await prisma.auditLog.count({
+          where: { tenantId: tenant.id, action: "chat.create" },
+        }),
+        auditBefore,
+      );
+    }
+
+    const body = {
+      clientNonce: `group-${randomUUID()}`,
+      type: "GROUP",
+      title: "  Integration created group  ",
+      memberIds: [member.id, member.id, user.id],
+    };
+    const responses = await Promise.all([
+      create(body),
+      create(body),
+      create(body),
+      create(body),
+    ]);
+    assert.deepEqual(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+      [200, 200, 200, 201],
+      JSON.stringify(responses),
+    );
+    const created = responses.find((response) => response.status === 201);
+    assert.equal(created.body.deduplicated, false);
+    assert.equal(created.body.chat.type, "GROUP");
+    assert.equal(created.body.chat.scope, "INTERNAL");
+    assert.equal(created.body.chat.title, "Integration created group");
+    assert.equal(created.body.chat.participantCount, 2);
+    assert.equal(created.body.chat.participantsTruncated, false);
+    assert.equal(created.body.chat.lastMessage, null);
+    assert.equal(created.body.chat.unreadCount, 0);
+    assert.equal(created.body.chat.clientNonce, undefined);
+    assert.equal(created.body.chat.clientRequestHash, undefined);
+    const chatId = created.body.chat.id;
+    for (const response of responses) {
+      assert.equal(response.body.chat.id, chatId);
+    }
+    assert.equal(
+      responses.filter((response) => response.body.deduplicated).length,
+      3,
+    );
+    const ownerParticipant = created.body.chat.participants.find(
+      (participant) => participant.userId === user.id,
+    );
+    const memberParticipant = created.body.chat.participants.find(
+      (participant) => participant.userId === member.id,
+    );
+    assert.equal(ownerParticipant.role, "OWNER");
+    assert.equal(memberParticipant.role, "MEMBER");
+
+    const stored = await prisma.chat.findUniqueOrThrow({
+      where: {
+        tenantId_createdById_clientNonce: {
+          tenantId: tenant.id,
+          createdById: user.id,
+          clientNonce: body.clientNonce,
+        },
+      },
+    });
+    assert.equal(stored.id, chatId);
+    assert.equal(
+      stored.clientRequestHash,
+      createHash("sha256")
+        .update(
+          JSON.stringify(["chat-create-v1", "GROUP", "Integration created group", [member.id]]),
+          "utf8",
+        )
+        .digest("hex"),
+    );
+    assert.equal(
+      await prisma.chatMember.count({
+        where: { tenantId: tenant.id, chatId },
+      }),
+      2,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "chat.create",
+          resourceId: chatId,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: chatId,
+          eventType: "chat.created.v1",
+        },
+      }),
+      1,
+    );
+
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+    const otherChats = await request("/chats/page?limit=100", {
+      token: otherLogin.body.tokens.accessToken,
+    });
+    assert.equal(otherChats.status, 200);
+    assert.equal(
+      otherChats.body.items.some((item) => item.id === chatId),
+      false,
+    );
+
+    const memberLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: member.email,
+        password: memberPassword,
+      },
+    });
+    assert.equal(memberLogin.status, 200);
+    const memberChats = await request("/chats/page?limit=100", {
+      token: memberLogin.body.tokens.accessToken,
+    });
+    assert.equal(memberChats.status, 200);
+    assert.ok(memberChats.body.items.some((item) => item.id === chatId));
+
+    const sent = await request(`/chats/${chatId}/messages`, {
+      method: "POST",
+      token: memberLogin.body.tokens.accessToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: "Message after group creation",
+      },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    const replay = await create(body);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.deduplicated, true);
+    assert.equal(replay.body.chat.id, chatId);
+    assert.equal(replay.body.chat.lastMessage.id, sent.body.id);
+    assert.equal(replay.body.chat.unreadCount, 1);
+    assert.equal(replay.body.chat.participantCount, 2);
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: chatId,
+          eventType: "chat.created.v1",
+        },
+      }),
+      1,
+    );
+
+    const changed = await create({ ...body, title: "Changed group payload" });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.code, "IDEMPOTENCY_CONFLICT");
+    assert.equal(
+      await prisma.chat.count({
+        where: {
+          tenantId: tenant.id,
+          createdById: user.id,
+          clientNonce: body.clientNonce,
+        },
+      }),
+      1,
+    );
+
+    const employeeCreated = await create(
+      {
+        clientNonce: `employee-group-${randomUUID()}`,
+        type: "GROUP",
+        title: "Employee empty group",
+      },
+      memberLogin.body.tokens.accessToken,
+    );
+    assert.equal(employeeCreated.status, 201, JSON.stringify(employeeCreated.body));
+    assert.equal(employeeCreated.body.chat.participantCount, 1);
+    assert.equal(employeeCreated.body.chat.participants[0].userId, member.id);
+    assert.equal(employeeCreated.body.chat.participants[0].role, "OWNER");
+  });
+
+  await t.test("chat invitations create atomic membership without crossing tenants", async () => {
+    const issue = (body, token = session.tokens.accessToken) =>
+      request("/invitations", { method: "POST", token, body });
+    const invitationToken = (response) => {
+      const value = new URLSearchParams(
+        new URL(response.body.invitation.inviteUrl).hash.slice(1),
+      ).get("token");
+      assert.ok(value);
+      return value;
+    };
+
+    const malformed = await issue({
+      email: `malformed-chat-${marker}@example.test`,
+      chatId: "not-a-uuid",
+    });
+    assert.equal(malformed.status, 400);
+
+    const unsupportedChats = [];
+    for (const data of [
+      { type: "DIRECT", scope: "INTERNAL", title: "Invitation direct target" },
+      { type: "CLIENT", scope: "INTERNAL", title: "Invitation client target" },
+      { type: "GROUP", scope: "EXTERNAL", title: "Invitation external target" },
+    ]) {
+      unsupportedChats.push(
+        await prisma.chat.create({
+          data: { tenantId: tenant.id, createdById: user.id, ...data },
+        }),
+      );
+    }
+    for (const target of [otherChat, ...unsupportedChats]) {
+      const targetEmail = `unsupported-${target.id}@example.test`;
+      const response = await issue({ email: targetEmail, chatId: target.id });
+      assert.equal(response.status, 409, JSON.stringify(response.body));
+      assert.equal(response.body.code, "INVITATION_TARGET_UNAVAILABLE");
+      assert.equal(
+        await prisma.invitation.count({
+          where: { tenantId: tenant.id, email: targetEmail },
+        }),
+        0,
+      );
+    }
+
+    const channel = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "CHANNEL",
+        title: "Invitation channel target",
+      },
+    });
+    const sharedEmail = `chat-invitation-${marker}@example.test`;
+    const workspace = await issue({ email: sharedEmail });
+    const firstGroup = await issue({ email: sharedEmail, chatId: chat.id });
+    const channelInvitation = await issue({
+      email: sharedEmail,
+      chatId: channel.id,
+    });
+    assert.equal(workspace.status, 201);
+    assert.equal(workspace.body.invitation.chatId, null);
+    assert.equal(firstGroup.status, 201);
+    assert.equal(firstGroup.body.invitation.chatId, chat.id);
+    assert.equal(channelInvitation.status, 201);
+    assert.equal(channelInvitation.body.invitation.chatId, channel.id);
+
+    const currentGroup = await issue({ email: sharedEmail, chatId: chat.id });
+    assert.equal(currentGroup.status, 201, JSON.stringify(currentGroup.body));
+    const invitationStatuses = await prisma.invitation.findMany({
+      where: {
+        id: {
+          in: [
+            workspace.body.invitation.id,
+            firstGroup.body.invitation.id,
+            channelInvitation.body.invitation.id,
+            currentGroup.body.invitation.id,
+          ],
+        },
+      },
+      select: { id: true, status: true },
+    });
+    assert.equal(
+      invitationStatuses.find(
+        (item) => item.id === workspace.body.invitation.id,
+      ).status,
+      "PENDING",
+    );
+    assert.equal(
+      invitationStatuses.find(
+        (item) => item.id === firstGroup.body.invitation.id,
+      ).status,
+      "REVOKED",
+    );
+    assert.equal(
+      invitationStatuses.find(
+        (item) => item.id === channelInvitation.body.invitation.id,
+      ).status,
+      "PENDING",
+    );
+    assert.equal(
+      invitationStatuses.find(
+        (item) => item.id === currentGroup.body.invitation.id,
+      ).status,
+      "PENDING",
+    );
+
+    const invitedPassword = `Chat-invitation-${randomUUID()}-password`;
+    const acceptIp = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
+    const acceptBody = {
+      token: invitationToken(currentGroup),
+      displayName: "Integration chat invited member",
+      password: invitedPassword,
+      clientNonce: `chat-invitation-${randomUUID()}`,
+    };
+    const accepted = await request("/invitations/accept", {
+      method: "POST",
+      body: acceptBody,
+      ip: acceptIp,
+    });
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    assert.equal(accepted.body.provisioned, true);
+    assert.equal(accepted.body.invitation.chatId, chat.id);
+    const invitedUser = await prisma.user.findUniqueOrThrow({
+      where: { tenantId_email: { tenantId: tenant.id, email: sharedEmail } },
+    });
+    const membershipKey = {
+      tenantId: tenant.id,
+      chatId: chat.id,
+      userId: invitedUser.id,
+    };
+    const membership = await prisma.chatMember.findUniqueOrThrow({
+      where: { tenantId_chatId_userId: membershipKey },
+    });
+    assert.equal(membership.role, "MEMBER");
+    const memberChats = await request("/chats/page?limit=100", {
+      token: accepted.body.tokens.accessToken,
+    });
+    assert.equal(memberChats.status, 200);
+    assert.ok(memberChats.body.items.some((item) => item.id === chat.id));
+    assert.equal(
+      memberChats.body.items.some((item) => item.id === channel.id),
+      false,
+    );
+
+    const replay = await request("/invitations/accept", {
+      method: "POST",
+      body: acceptBody,
+      ip: acceptIp,
+    });
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.deduplicated, true);
+    assert.equal(replay.body.provisioned, true);
+    assert.equal(
+      await prisma.chatMember.count({ where: membershipKey }),
+      1,
+    );
+    const acceptanceAudit = await prisma.auditLog.findMany({
+      where: {
+        tenantId: tenant.id,
+        actorId: invitedUser.id,
+        action: "invitation.accept",
+        resourceId: currentGroup.body.invitation.id,
+      },
+    });
+    assert.equal(acceptanceAudit.length, 1);
+    assert.deepEqual(acceptanceAudit[0].metadata, {
+      method: "local",
+      chatId: chat.id,
+    });
+    const memberCannotIssue = await issue(
+      { email: `forbidden-chat-${marker}@example.test`, chatId: channel.id },
+      accepted.body.tokens.accessToken,
+    );
+    assert.equal(memberCannotIssue.status, 403);
+
+    const existingPassword = `Existing-chat-${randomUUID()}-password`;
+    const existingUser = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `existing-chat-${marker}@example.test`,
+        displayName: "Integration existing chat member",
+        passwordHash: await argon2.hash(existingPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const existingMembership = await prisma.chatMember.create({
+      data: {
+        tenantId: tenant.id,
+        chatId: channel.id,
+        userId: existingUser.id,
+        role: "ADMIN",
+      },
+    });
+    const existingLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: existingUser.email,
+        password: existingPassword,
+      },
+    });
+    assert.equal(existingLogin.status, 200);
+    const existingInvitation = await issue({
+      email: existingUser.email,
+      chatId: channel.id,
+    });
+    assert.equal(existingInvitation.status, 201);
+    const existingAcceptBody = {
+      token: invitationToken(existingInvitation),
+      mode: "existing",
+      clientNonce: `existing-chat-${randomUUID()}`,
+    };
+    const existingAccepted = await request("/invitations/accept", {
+      method: "POST",
+      token: existingLogin.body.tokens.accessToken,
+      body: existingAcceptBody,
+      ip: acceptIp,
+    });
+    assert.equal(existingAccepted.status, 200, JSON.stringify(existingAccepted.body));
+    assert.equal(existingAccepted.body.provisioned, false);
+    assert.equal(existingAccepted.body.invitation.chatId, channel.id);
+    const unchangedUser = await prisma.user.findUniqueOrThrow({
+      where: { id: existingUser.id },
+    });
+    assert.equal(unchangedUser.displayName, existingUser.displayName);
+    assert.equal(unchangedUser.passwordHash, existingUser.passwordHash);
+    assert.deepEqual(unchangedUser.roles, existingUser.roles);
+    const preservedMembership = await prisma.chatMember.findUniqueOrThrow({
+      where: {
+        tenantId_chatId_userId: {
+          tenantId: tenant.id,
+          chatId: channel.id,
+          userId: existingUser.id,
+        },
+      },
+    });
+    assert.equal(preservedMembership.role, "ADMIN");
+    assert.equal(
+      preservedMembership.joinedAt.toISOString(),
+      existingMembership.joinedAt.toISOString(),
+    );
+
+    const existingReplay = await request("/invitations/accept", {
+      method: "POST",
+      token: existingLogin.body.tokens.accessToken,
+      body: existingAcceptBody,
+      ip: acceptIp,
+    });
+    assert.equal(existingReplay.status, 200);
+    assert.equal(existingReplay.body.deduplicated, true);
+    assert.equal(
+      await prisma.chatMember.count({
+        where: {
+          tenantId: tenant.id,
+          chatId: channel.id,
+          userId: existingUser.id,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: existingUser.id,
+          action: "invitation.accept",
+          resourceId: existingInvitation.body.invitation.id,
+        },
+      }),
+      1,
+    );
+
+    const unavailableTarget = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: "Invitation target changed before acceptance",
+      },
+    });
+    const unavailableEmail = `changed-target-${marker}@example.test`;
+    const unavailableInvitation = await issue({
+      email: unavailableEmail,
+      chatId: unavailableTarget.id,
+    });
+    assert.equal(unavailableInvitation.status, 201);
+    await prisma.chat.update({
+      where: { id: unavailableTarget.id },
+      data: { type: "DIRECT" },
+    });
+    const unavailableAccept = await request("/invitations/accept", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        token: invitationToken(unavailableInvitation),
+        displayName: "Unavailable chat target",
+        password: `Unavailable-${randomUUID()}-password`,
+        clientNonce: `unavailable-chat-${randomUUID()}`,
+      },
+    });
+    assert.equal(unavailableAccept.status, 410);
+    assert.equal(unavailableAccept.body.code, "INVITATION_TARGET_UNAVAILABLE");
+    assert.equal(
+      await prisma.user.count({
+        where: { tenantId: tenant.id, email: unavailableEmail },
+      }),
+      0,
+    );
+    assert.equal(
+      await prisma.chatMember.count({
+        where: { tenantId: tenant.id, chatId: unavailableTarget.id },
+      }),
+      0,
+    );
+    assert.equal(
+      (
+        await prisma.invitation.findUniqueOrThrow({
+          where: { id: unavailableInvitation.body.invitation.id },
+        })
+      ).status,
+      "PENDING",
+    );
   });
 
   await t.test("PostgreSQL rejects cross-tenant relations", async () => {
@@ -856,6 +2316,29 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
           requestHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
           tenantId: tenant.id,
           resultUserId: otherUser.id,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.invitation.create({
+        data: {
+          tenantId: tenant.id,
+          email: `cross-tenant-${marker}@example.test`,
+          tokenHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          invitedById: otherUser.id,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.invitation.create({
+        data: {
+          tenantId: tenant.id,
+          chatId: otherChat.id,
+          email: `cross-tenant-chat-${marker}@example.test`,
+          tokenHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          invitedById: user.id,
           expiresAt: new Date(Date.now() + 60_000),
         },
       }),
@@ -1060,8 +2543,10 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
   });
 
   await t.test("logout and refresh reuse enforce session revocation", async () => {
+    const ip = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
     const secondLogin = await request("/auth/login", {
       method: "POST",
+      ip,
       body: {
         organizationSlug: tenant.slug,
         email,
@@ -1080,6 +2565,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
 
     const activeLogin = await request("/auth/login", {
       method: "POST",
+      ip,
       body: {
         organizationSlug: tenant.slug,
         email,

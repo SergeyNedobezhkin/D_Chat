@@ -5,6 +5,10 @@ services:
       DCHAT_MAIL_API_KEY: integration-mail-key
       DCHAT_MAIL_FROM: DChat Integration <integration@example.test>
       DCHAT_MAIL_API_URL: http://mail-capture:3025/emails
+      DCHAT_REGISTRATION_TENANT_ID: ""
+      DCHAT_BOOTSTRAP_TENANT_NAME: Integration bootstrap workspace
+      DCHAT_BOOTSTRAP_OWNER_EMAIL: bootstrap-owner@example.test
+      DCHAT_BOOTSTRAP_OWNER_PASSWORD: Integration-bootstrap-owner-password
       RATE_LIMIT_MAX: 1000
     depends_on:
       mail-capture:

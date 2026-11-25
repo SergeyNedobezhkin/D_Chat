@@ -36,6 +36,18 @@ export interface ChatSummary {
   updatedAt: string;
 }
 
+export interface CreateChatRequest {
+  clientNonce: string;
+  type: "GROUP";
+  title: string;
+  memberIds?: string[];
+}
+
+export interface CreateChatResponse {
+  chat: ChatSummary;
+  deduplicated: boolean;
+}
+
 export interface CrmEntityLink {
   provider: string;
   entityType: "LEAD" | "DEAL" | "CONTACT" | "COMPANY" | "CASE";

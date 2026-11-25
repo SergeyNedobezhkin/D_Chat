@@ -5,6 +5,8 @@ import { PassportModule } from "@nestjs/passport";
 
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
+import { InvitationController } from "./invitation.controller";
+import { InvitationService } from "./invitation.service";
 import { JwtStrategy } from "./jwt.strategy";
 import { ProfileController } from "./profile.controller";
 import { RegistrationService } from "./registration.service";
@@ -25,10 +27,11 @@ import { VerificationMailService } from "./verification-mail.service";
       }),
     }),
   ],
-  controllers: [AuthController, ProfileController],
+  controllers: [AuthController, ProfileController, InvitationController],
   providers: [
     AuthService,
     RegistrationService,
+    InvitationService,
     VerificationMailService,
     JwtStrategy,
   ],

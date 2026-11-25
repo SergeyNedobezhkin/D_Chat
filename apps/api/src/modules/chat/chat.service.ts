@@ -2,6 +2,7 @@ import {
   DOMAIN_EVENT_TYPES,
   MESSAGE_KINDS,
   type ChatSummary,
+  type CreateChatResponse,
   type CrmEntityLink,
   type CursorPage,
   type MessageKind,
@@ -38,6 +39,7 @@ import {
   type InternalMessageReadEvent,
 } from "./chat.events";
 import type {
+  CreateChatDto,
   ListChatsQueryDto,
   ListMessagesQueryDto,
   SendMessageDto,
@@ -51,6 +53,148 @@ export class ChatService {
     private readonly events: EventEmitter2,
     private readonly tenantLimits: TenantLimitsService,
   ) {}
+
+  async createChat(
+    principal: AuthPrincipal,
+    input: CreateChatDto,
+    correlationId = randomUUID(),
+  ): Promise<CreateChatResponse> {
+    const title = input.title.trim();
+    const memberIds = [
+      ...new Set(
+        (input.memberIds ?? []).filter((id) => id !== principal.userId),
+      ),
+    ].sort();
+    const clientRequestHash = this.chatCreationPayloadHash(
+      title,
+      input.type,
+      memberIds,
+    );
+    const requestKey = {
+      tenantId: principal.tenantId,
+      createdById: principal.userId,
+      clientNonce: input.clientNonce,
+    };
+    const existing = await this.prisma.chat.findUnique({
+      where: { tenantId_createdById_clientNonce: requestKey },
+    });
+    if (existing) {
+      return this.replayChatCreation(principal, existing, clientRequestHash);
+    }
+
+    const limits = await this.tenantLimits.get(principal.tenantId);
+    await this.outbox.assertCapacity(
+      principal.tenantId,
+      limits.outboxMaxBacklog,
+    );
+
+    let created: Chat;
+    try {
+      created = await this.prisma.$transaction(async (transaction) => {
+        const participants = memberIds.length
+          ? await transaction.user.findMany({
+              where: {
+                tenantId: principal.tenantId,
+                id: { in: memberIds },
+                status: "ACTIVE",
+              },
+              select: { id: true },
+            })
+          : [];
+        if (participants.length !== memberIds.length) {
+          throw new BadRequestException({
+            code: "INVALID_PARTICIPANTS",
+            message: "One or more participants are unavailable in this tenant.",
+          });
+        }
+
+        const chat = await transaction.chat.create({
+          data: {
+            tenantId: principal.tenantId,
+            createdById: principal.userId,
+            clientNonce: input.clientNonce,
+            clientRequestHash,
+            type: input.type,
+            scope: "INTERNAL",
+            title,
+          },
+        });
+        await transaction.chatMember.createMany({
+          data: [
+            {
+              tenantId: principal.tenantId,
+              chatId: chat.id,
+              userId: principal.userId,
+              role: "OWNER",
+            },
+            ...memberIds.map((userId) => ({
+              tenantId: principal.tenantId,
+              chatId: chat.id,
+              userId,
+              role: "MEMBER" as const,
+            })),
+          ],
+        });
+
+        const event: TypedDomainEvent<"chat.created.v1"> = {
+          id: randomUUID(),
+          type: DOMAIN_EVENT_TYPES.CHAT_CREATED,
+          schemaVersion: 1,
+          tenantId: principal.tenantId,
+          aggregateType: "chat",
+          aggregateId: chat.id,
+          occurredAt: chat.createdAt.toISOString(),
+          actorId: principal.userId,
+          correlationId,
+          causationId: null,
+          payload: {
+            chatId: chat.id,
+            title: chat.title,
+            scope: chat.scope,
+            crmLink: null,
+          },
+        };
+        await this.outbox.append(transaction, event);
+        await transaction.auditLog.create({
+          data: {
+            tenantId: principal.tenantId,
+            actorId: principal.userId,
+            action: "chat.create",
+            resourceType: "chat",
+            resourceId: chat.id,
+            metadata: this.toJsonInput({
+              type: chat.type,
+              memberCount: memberIds.length + 1,
+              correlationId,
+            }),
+          },
+        });
+        return chat;
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        const duplicate = await this.prisma.chat.findUnique({
+          where: { tenantId_createdById_clientNonce: requestKey },
+        });
+        if (duplicate) {
+          return this.replayChatCreation(
+            principal,
+            duplicate,
+            clientRequestHash,
+          );
+        }
+      }
+      throw error;
+    }
+
+    return {
+      chat: await this.loadChatSummary(principal, created.id),
+      deduplicated: false,
+    };
+  }
 
   async listChats(principal: AuthPrincipal): Promise<ChatSummary[]> {
     const page = await this.listChatsPage(principal, { limit: 100 });
@@ -548,6 +692,106 @@ export class ChatService {
       readAt: readAt.toISOString(),
     };
     this.events.emit(INTERNAL_CHAT_EVENTS.MESSAGE_READ, localEvent);
+  }
+
+  private async replayChatCreation(
+    principal: AuthPrincipal,
+    chat: Chat,
+    clientRequestHash: string,
+  ): Promise<CreateChatResponse> {
+    if (chat.clientRequestHash !== clientRequestHash) {
+      throw new ConflictException({
+        code: "IDEMPOTENCY_CONFLICT",
+        message: "clientNonce was already used with a different chat payload.",
+      });
+    }
+    return {
+      chat: await this.loadChatSummary(principal, chat.id),
+      deduplicated: true,
+    };
+  }
+
+  private chatCreationPayloadHash(
+    title: string,
+    type: "GROUP",
+    memberIds: string[],
+  ): string {
+    return createHash("sha256")
+      .update(
+        JSON.stringify(["chat-create-v1", type, title, memberIds]),
+        "utf8",
+      )
+      .digest("hex");
+  }
+
+  private async loadChatSummary(
+    principal: AuthPrincipal,
+    chatId: string,
+  ): Promise<ChatSummary> {
+    const chat = await this.prisma.chat.findFirst({
+      where: {
+        id: chatId,
+        tenantId: principal.tenantId,
+        members: { some: { userId: principal.userId } },
+      },
+      include: {
+        members: {
+          orderBy: { joinedAt: "asc" },
+          take: 100,
+          include: {
+            user: {
+              select: { id: true, displayName: true, avatarUrl: true },
+            },
+          },
+        },
+        messages: { orderBy: { createdAt: "desc" }, take: 1 },
+        _count: { select: { members: true } },
+      },
+    });
+    if (!chat) {
+      throw new ConflictException({
+        code: "IDEMPOTENCY_TARGET_UNAVAILABLE",
+        message: "The chat created by this request is unavailable.",
+      });
+    }
+    const unread = await this.prisma.$queryRaw<
+      Array<{ unreadCount: bigint }>
+    >(Prisma.sql`
+      SELECT COUNT(*)::bigint AS "unreadCount"
+      FROM "Message" m
+      INNER JOIN "ChatMember" cm
+        ON cm."chatId" = m."chatId"
+        AND cm."tenantId" = m."tenantId"
+        AND cm."userId" = ${principal.userId}::uuid
+      WHERE m."tenantId" = ${principal.tenantId}::uuid
+        AND m."chatId" = ${chatId}::uuid
+        AND m."senderId" IS NOT NULL
+        AND m."senderId" <> ${principal.userId}::uuid
+        AND m."deletedAt" IS NULL
+        AND m."createdAt" > COALESCE(cm."lastReadAt", cm."joinedAt")
+    `);
+    return {
+      id: chat.id,
+      tenantId: chat.tenantId,
+      type: chat.type,
+      scope: chat.scope,
+      title: chat.title,
+      avatarUrl: chat.avatarUrl,
+      unreadCount: Number(unread[0]?.unreadCount ?? 0),
+      lastMessage: chat.messages[0]
+        ? this.toMessageView(chat.messages[0])
+        : null,
+      participants: chat.members.map((member) => ({
+        userId: member.user.id,
+        displayName: member.user.displayName,
+        avatarUrl: member.user.avatarUrl,
+        role: member.role,
+      })),
+      participantCount: chat._count.members,
+      participantsTruncated: chat._count.members > chat.members.length,
+      crmLink: this.toCrmLink(chat),
+      updatedAt: chat.updatedAt.toISOString(),
+    };
   }
 
   async assertMember(principal: AuthPrincipal, chatId: string) {

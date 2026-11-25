@@ -1,22 +1,52 @@
 import {
   MESSAGE_KINDS,
+  type CreateChatRequest,
   type ListChatsQuery,
   type ListMessagesQuery,
   type MessageKind,
   type SendMessageRequest,
 } from "@d-chat/contracts";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  IsArray,
   IsIn,
   IsInt,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
+  Length,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
+
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === "string" ? value.trim() : value;
+
+export class CreateChatDto implements CreateChatRequest {
+  @IsString()
+  @Length(8, 100)
+  @Matches(/^[A-Za-z0-9._:-]+$/)
+  clientNonce!: string;
+
+  @IsIn(["GROUP"])
+  type!: "GROUP";
+
+  @Transform(trim)
+  @IsString()
+  @Length(2, 100)
+  @Matches(/^[^\u0000-\u001f\u007f]+$/)
+  title!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID(undefined, { each: true })
+  memberIds?: string[];
+}
 
 export class ListMessagesQueryDto implements ListMessagesQuery {
   @IsOptional()

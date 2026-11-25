@@ -19,6 +19,13 @@ enum UserStatus {
   REVOKED
 }
 
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
 enum UserRole {
   OWNER
   ADMIN
@@ -84,43 +91,73 @@ model Tenant {
   refreshTokens      RefreshToken[]
   authRequests       AuthRequest[]
   emailVerifications EmailVerification[]
+  invitations        Invitation[]
   outboxEvents       OutboxEvent[]
   auditLogs          AuditLog[]
   webhookEndpoints   WebhookEndpoint[]
 }
 
 model User {
-  id                String             @id @default(uuid()) @db.Uuid
-  tenantId          String             @db.Uuid
-  email             String             @db.VarChar(320)
-  displayName       String             @db.VarChar(160)
-  avatarUrl         String?            @db.VarChar(2048)
-  passwordHash      String             @db.VarChar(255)
-  roles             UserRole[]         @default([EMPLOYEE])
-  status            UserStatus         @default(INVITED)
-  tokenVersion      Int                @default(0)
-  lastSeenAt        DateTime?
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
-  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  chatMemberships   ChatMember[]
-  createdChats      Chat[]             @relation("CreatedChats")
-  sentMessages      Message[]          @relation("SentMessages")
-  messageReads      MessageRead[]
-  refreshTokens     RefreshToken[]
-  authRequests      AuthRequest[]
-  emailVerification EmailVerification?
-  auditLogs         AuditLog[]         @relation("AuditActor")
+  id                  String             @id @default(uuid()) @db.Uuid
+  tenantId            String             @db.Uuid
+  email               String             @db.VarChar(320)
+  displayName         String             @db.VarChar(160)
+  avatarUrl           String?            @db.VarChar(2048)
+  passwordHash        String             @db.VarChar(255)
+  roles               UserRole[]         @default([EMPLOYEE])
+  status              UserStatus         @default(INVITED)
+  tokenVersion        Int                @default(0)
+  lastSeenAt          DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chatMemberships     ChatMember[]
+  createdChats        Chat[]             @relation("CreatedChats")
+  sentMessages        Message[]          @relation("SentMessages")
+  messageReads        MessageRead[]
+  refreshTokens       RefreshToken[]
+  authRequests        AuthRequest[]
+  emailVerification   EmailVerification?
+  issuedInvitations   Invitation[]       @relation("InvitationCreator")
+  acceptedInvitations Invitation[]       @relation("InvitationRecipient")
+  auditLogs           AuditLog[]         @relation("AuditActor")
 
   @@unique([tenantId, email])
   @@unique([tenantId, id])
   @@index([tenantId, status])
 }
 
+model Invitation {
+  id           String           @id @default(uuid()) @db.Uuid
+  tenantId     String           @db.Uuid
+  chatId       String?          @db.Uuid
+  email        String           @db.VarChar(320)
+  displayName  String?          @db.VarChar(80)
+  tokenHash    String           @unique @db.Char(64)
+  status       InvitationStatus @default(PENDING)
+  invitedById  String           @db.Uuid
+  acceptedById String?          @db.Uuid
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chat         Chat?            @relation(fields: [tenantId, chatId], references: [tenantId, id], onDelete: Restrict)
+  invitedBy    User             @relation("InvitationCreator", fields: [tenantId, invitedById], references: [tenantId, id], onDelete: Restrict)
+  acceptedBy   User?            @relation("InvitationRecipient", fields: [tenantId, acceptedById], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, email, status])
+  @@index([tenantId, chatId, status])
+}
+
 model Chat {
   id                    String         @id @default(uuid()) @db.Uuid
   tenantId              String         @db.Uuid
   createdById           String         @db.Uuid
+  clientNonce           String?        @db.VarChar(100)
+  clientRequestHash     String?        @db.Char(64)
   type                  ChatType
   scope                 ChatScope      @default(INTERNAL)
   title                 String?        @db.VarChar(200)
@@ -137,8 +174,10 @@ model Chat {
   members               ChatMember[]
   messages              Message[]
   messageReads          MessageRead[]
+  invitations           Invitation[]
 
   @@unique([tenantId, id])
+  @@unique([tenantId, createdById, clientNonce])
   @@index([tenantId, updatedAt(sort: Desc)])
   @@index([tenantId, updatedAt(sort: Desc), id(sort: Desc)], map: "Chat_tenantId_updatedAt_id_idx")
   @@index([tenantId, crmProvider, crmEntityType, crmExternalId])
