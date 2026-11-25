@@ -18,6 +18,7 @@ export interface ChatParticipant {
   displayName: string;
   avatarUrl: string | null;
   role: "OWNER" | "ADMIN" | "MEMBER" | "GUEST";
+  canPost: boolean;
 }
 
 export interface ChatSummary {
@@ -38,7 +39,7 @@ export interface ChatSummary {
 
 export interface CreateChatRequest {
   clientNonce: string;
-  type: "GROUP";
+  type: "GROUP" | "DIRECT" | "CHANNEL";
   title: string;
   memberIds?: string[];
 }

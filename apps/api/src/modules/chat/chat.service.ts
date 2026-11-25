@@ -65,6 +65,25 @@ export class ChatService {
         (input.memberIds ?? []).filter((id) => id !== principal.userId),
       ),
     ].sort();
+    if (input.type === "DIRECT" && memberIds.length !== 1) {
+      throw new BadRequestException({
+        code: "INVALID_PARTICIPANTS",
+        message: "A direct chat requires exactly one other participant.",
+      });
+    }
+    if (
+      input.type === "CHANNEL" &&
+      !principal.roles.some((role) => role === "OWNER" || role === "ADMIN")
+    ) {
+      throw new ForbiddenException({
+        code: "ROLE_FORBIDDEN",
+        message: "Only owners and administrators can create channels.",
+      });
+    }
+    const directKey =
+      input.type === "DIRECT"
+        ? this.directConversationKey(principal.userId, memberIds[0]!)
+        : null;
     const clientRequestHash = this.chatCreationPayloadHash(
       title,
       input.type,
@@ -88,9 +107,9 @@ export class ChatService {
       limits.outboxMaxBacklog,
     );
 
-    let created: Chat;
+    let result: { chat: Chat; deduplicated: boolean };
     try {
-      created = await this.prisma.$transaction(async (transaction) => {
+      result = await this.prisma.$transaction(async (transaction) => {
         const participants = memberIds.length
           ? await transaction.user.findMany({
               where: {
@@ -108,12 +127,25 @@ export class ChatService {
           });
         }
 
+        if (directKey) {
+          const existingDirect = await this.findExistingDirectChat(
+            transaction,
+            principal,
+            directKey,
+            memberIds[0]!,
+          );
+          if (existingDirect) {
+            return { chat: existingDirect, deduplicated: true };
+          }
+        }
+
         const chat = await transaction.chat.create({
           data: {
             tenantId: principal.tenantId,
             createdById: principal.userId,
             clientNonce: input.clientNonce,
             clientRequestHash,
+            directKey,
             type: input.type,
             scope: "INTERNAL",
             title,
@@ -126,12 +158,14 @@ export class ChatService {
               chatId: chat.id,
               userId: principal.userId,
               role: "OWNER",
+              canPost: true,
             },
             ...memberIds.map((userId) => ({
               tenantId: principal.tenantId,
               chatId: chat.id,
               userId,
               role: "MEMBER" as const,
+              canPost: input.type !== "CHANNEL",
             })),
           ],
         });
@@ -169,7 +203,7 @@ export class ChatService {
             }),
           },
         });
-        return chat;
+        return { chat, deduplicated: false };
       });
     } catch (error) {
       if (
@@ -186,14 +220,74 @@ export class ChatService {
             clientRequestHash,
           );
         }
+        if (directKey) {
+          const duplicateDirect = await this.findExistingDirectChat(
+            this.prisma,
+            principal,
+            directKey,
+            memberIds[0]!,
+          );
+          if (duplicateDirect) {
+            return {
+              chat: await this.loadChatSummary(principal, duplicateDirect.id),
+              deduplicated: true,
+            };
+          }
+        }
       }
       throw error;
     }
 
     return {
-      chat: await this.loadChatSummary(principal, created.id),
-      deduplicated: false,
+      chat: await this.loadChatSummary(principal, result.chat.id),
+      deduplicated: result.deduplicated,
     };
+  }
+
+  private async findExistingDirectChat(
+    client: Pick<Prisma.TransactionClient, "chat">,
+    principal: AuthPrincipal,
+    directKey: string,
+    otherUserId: string,
+  ): Promise<Chat | null> {
+    return client.chat.findFirst({
+      where: {
+        tenantId: principal.tenantId,
+        type: "DIRECT",
+        OR: [
+          { directKey },
+          {
+            AND: [
+              { members: { some: { userId: principal.userId } } },
+              { members: { some: { userId: otherUserId } } },
+              {
+                members: {
+                  every: {
+                    userId: { in: [principal.userId, otherUserId] },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+  }
+
+  private directConversationKey(
+    firstUserId: string,
+    secondUserId: string,
+  ): string {
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          "chat-direct-v1",
+          ...[firstUserId, secondUserId].sort(),
+        ]),
+        "utf8",
+      )
+      .digest("hex");
   }
 
   async listChats(principal: AuthPrincipal): Promise<ChatSummary[]> {
@@ -300,6 +394,7 @@ export class ChatService {
             displayName: member.user.displayName,
             avatarUrl: member.user.avatarUrl,
             role: member.role,
+            canPost: member.canPost,
           })),
           participantCount: chat._count.members,
           participantsTruncated:
@@ -388,6 +483,12 @@ export class ChatService {
     correlationId = randomUUID(),
   ): Promise<MessageView> {
     const membership = await this.assertMember(principal, chatId);
+    if (!membership.canPost) {
+      throw new ForbiddenException({
+        code: "POSTING_DISABLED",
+        message: "Posting is disabled for this chat member.",
+      });
+    }
     const limits = await this.tenantLimits.get(principal.tenantId);
     if (
       input.kind !== undefined &&
@@ -713,7 +814,7 @@ export class ChatService {
 
   private chatCreationPayloadHash(
     title: string,
-    type: "GROUP",
+    type: "GROUP" | "DIRECT" | "CHANNEL",
     memberIds: string[],
   ): string {
     return createHash("sha256")
@@ -786,6 +887,7 @@ export class ChatService {
         displayName: member.user.displayName,
         avatarUrl: member.user.avatarUrl,
         role: member.role,
+        canPost: member.canPost,
       })),
       participantCount: chat._count.members,
       participantsTruncated: chat._count.members > chat.members.length,

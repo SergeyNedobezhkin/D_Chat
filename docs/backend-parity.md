@@ -13,7 +13,7 @@
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Создание, список с фильтрами/пагинацией, отзыв и однократное принятие новым либо аутентифицированным существующим internal-участником без смены его учётных данных; приглашения в INTERNAL GROUP/CHANNEL с атомарной MEMBER membership; hash tokens, RBAC, tenant isolation и идемпотентность; approval, customer/external и ADMIN chat-приглашений нет | Идентичность |
 | Список чатов | Выдаётся через bootstrap/conversations | `GET /chats`, keyset `GET /chats/page` | Чаты |
-| Создание и удаление чата | Есть | Создание INTERNAL GROUP с memberships, audit/outbox и идемпотентностью по nonce/payload hash; DIRECT/CHANNEL/CLIENT и удаление не перенесены | Чаты |
+| Создание и удаление чата | Есть | Создание INTERNAL GROUP, DIRECT и CHANNEL с memberships, audit/outbox и идемпотентностью; DIRECT дедуплицирует пару, CHANNEL доступен OWNER/ADMIN и имеет read-only MEMBER с `canPost`; CLIENT и удаление не перенесены | Чаты |
 | Участники и контакты | Есть | Только чтение участников в summary | Чаты |
 | Закреплённые чаты и настройки чата | Есть | Нет | После основных чатов |
 | Сообщения | GET/POST, ответы и пересылка | GET/POST, ответы; нет пересылки как отдельной операции | Сообщения |

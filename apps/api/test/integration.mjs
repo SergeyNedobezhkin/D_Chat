@@ -1643,7 +1643,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     for (const body of [
       {},
       { clientNonce: `type-${randomUUID()}`, type: "DIRECT", title: "Direct" },
-      { clientNonce: `type-${randomUUID()}`, type: "CHANNEL", title: "Channel" },
+      { clientNonce: `type-${randomUUID()}`, type: "CLIENT", title: "Client" },
       { clientNonce: `title-${randomUUID()}`, type: "GROUP", title: "x" },
       {
         clientNonce: `title-${randomUUID()}`,
@@ -1919,6 +1919,592 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(employeeCreated.body.chat.participants[0].role, "OWNER");
   });
 
+  await t.test("direct chat creation is pair deduplicated and tenant scoped", async () => {
+    const create = (body, token = session.tokens.accessToken) =>
+      request("/chats", { method: "POST", token, body });
+    const directPassword = `Direct-${randomUUID()}-password`;
+    const passwordHash = await argon2.hash(directPassword);
+    const first = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `direct-first-${marker}@example.test`,
+        displayName: `Direct first ${marker.slice(0, 8)}`,
+        passwordHash,
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const second = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `direct-second-${marker}@example.test`,
+        displayName: `Direct second ${marker.slice(8, 16)}`,
+        passwordHash,
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const legacyContact = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `direct-legacy-${marker}@example.test`,
+        displayName: `Direct legacy ${marker.slice(16, 24)}`,
+        passwordHash,
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const inactive = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `direct-inactive-${marker}@example.test`,
+        displayName: "Direct inactive participant",
+        passwordHash: user.passwordHash,
+        roles: ["EMPLOYEE"],
+        status: "INVITED",
+      },
+    });
+
+    const invalidBodies = [
+      {
+        clientNonce: `direct-empty-${randomUUID()}`,
+        type: "DIRECT",
+        title: first.displayName,
+        memberIds: [],
+      },
+      {
+        clientNonce: `direct-self-${randomUUID()}`,
+        type: "DIRECT",
+        title: user.displayName,
+        memberIds: [user.id],
+      },
+      {
+        clientNonce: `direct-multiple-${randomUUID()}`,
+        type: "DIRECT",
+        title: "Invalid direct participants",
+        memberIds: [first.id, second.id],
+      },
+      {
+        clientNonce: `direct-foreign-${randomUUID()}`,
+        type: "DIRECT",
+        title: otherUser.displayName,
+        memberIds: [otherUser.id],
+      },
+      {
+        clientNonce: `direct-inactive-${randomUUID()}`,
+        type: "DIRECT",
+        title: inactive.displayName,
+        memberIds: [inactive.id],
+      },
+    ];
+    for (const body of invalidBodies) {
+      const response = await create(body);
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+      assert.equal(response.body.code, "INVALID_PARTICIPANTS");
+    }
+    assert.equal(
+      await prisma.chat.count({
+        where: {
+          tenantId: tenant.id,
+          createdById: user.id,
+          clientNonce: { in: invalidBodies.map((body) => body.clientNonce) },
+        },
+      }),
+      0,
+    );
+
+    const body = {
+      clientNonce: `direct-${randomUUID()}`,
+      type: "DIRECT",
+      title: `  ${first.displayName}  `,
+      memberIds: [first.id, first.id, user.id],
+    };
+    const responses = await Promise.all([
+      create(body),
+      create(body),
+      create(body),
+      create(body),
+    ]);
+    assert.deepEqual(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+      [200, 200, 200, 201],
+      JSON.stringify(responses),
+    );
+    const created = responses.find((response) => response.status === 201);
+    const directId = created.body.chat.id;
+    assert.equal(created.body.deduplicated, false);
+    assert.equal(created.body.chat.type, "DIRECT");
+    assert.equal(created.body.chat.scope, "INTERNAL");
+    assert.equal(created.body.chat.title, first.displayName);
+    assert.equal(created.body.chat.participantCount, 2);
+    assert.equal(created.body.chat.lastMessage, null);
+    assert.equal(created.body.chat.directKey, undefined);
+    assert.equal(created.body.chat.clientNonce, undefined);
+    assert.equal(created.body.chat.clientRequestHash, undefined);
+    for (const response of responses) {
+      assert.equal(response.body.chat.id, directId);
+    }
+
+    const expectedDirectKey = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "chat-direct-v1",
+          ...[user.id, first.id].sort(),
+        ]),
+        "utf8",
+      )
+      .digest("hex");
+    const stored = await prisma.chat.findUniqueOrThrow({
+      where: { id: directId },
+    });
+    assert.equal(stored.directKey, expectedDirectKey);
+    assert.equal(
+      await prisma.chatMember.count({
+        where: { tenantId: tenant.id, chatId: directId },
+      }),
+      2,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          action: "chat.create",
+          resourceId: directId,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: directId,
+          eventType: "chat.created.v1",
+        },
+      }),
+      1,
+    );
+
+    const changed = await create({ ...body, title: "Changed direct payload" });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.code, "IDEMPOTENCY_CONFLICT");
+    const samePair = await create({
+      clientNonce: `direct-same-pair-${randomUUID()}`,
+      type: "DIRECT",
+      title: "Another direct title",
+      memberIds: [first.id],
+    });
+    assert.equal(samePair.status, 200, JSON.stringify(samePair.body));
+    assert.equal(samePair.body.deduplicated, true);
+    assert.equal(samePair.body.chat.id, directId);
+
+    const firstLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: first.email,
+        password: directPassword,
+      },
+    });
+    assert.equal(firstLogin.status, 200);
+    const reverse = await create(
+      {
+        clientNonce: `direct-reverse-${randomUUID()}`,
+        type: "DIRECT",
+        title: user.displayName,
+        memberIds: [user.id],
+      },
+      firstLogin.body.tokens.accessToken,
+    );
+    assert.equal(reverse.status, 200, JSON.stringify(reverse.body));
+    assert.equal(reverse.body.deduplicated, true);
+    assert.equal(reverse.body.chat.id, directId);
+
+    const sent = await request(`/chats/${directId}/messages`, {
+      method: "POST",
+      token: firstLogin.body.tokens.accessToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Direct message ${randomUUID()}`,
+      },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    const replay = await create(body);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.chat.id, directId);
+    assert.equal(replay.body.chat.lastMessage.id, sent.body.id);
+    assert.equal(replay.body.chat.unreadCount, 1);
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: directId,
+          eventType: "chat.created.v1",
+        },
+      }),
+      1,
+    );
+
+    const concurrentBodies = Array.from({ length: 6 }, (_, index) => ({
+      clientNonce: `direct-concurrent-${index}-${randomUUID()}`,
+      type: "DIRECT",
+      title: second.displayName,
+      memberIds: [second.id],
+    }));
+    const concurrent = await Promise.all(
+      concurrentBodies.map((concurrentBody) => create(concurrentBody)),
+    );
+    assert.deepEqual(
+      concurrent.map((response) => response.status).sort((a, b) => a - b),
+      [200, 200, 200, 200, 200, 201],
+      JSON.stringify(concurrent),
+    );
+    const concurrentId = concurrent.find(
+      (response) => response.status === 201,
+    ).body.chat.id;
+    for (const response of concurrent) {
+      assert.equal(response.body.chat.id, concurrentId);
+    }
+    const concurrentDirectKey = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "chat-direct-v1",
+          ...[user.id, second.id].sort(),
+        ]),
+        "utf8",
+      )
+      .digest("hex");
+    assert.equal(
+      await prisma.chat.count({
+        where: { tenantId: tenant.id, directKey: concurrentDirectKey },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.chatMember.count({
+        where: { tenantId: tenant.id, chatId: concurrentId },
+      }),
+      2,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          action: "chat.create",
+          resourceId: concurrentId,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: concurrentId,
+          eventType: "chat.created.v1",
+        },
+      }),
+      1,
+    );
+
+    const legacy = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "DIRECT",
+        title: legacyContact.displayName,
+        directKey: null,
+      },
+    });
+    await prisma.chatMember.createMany({
+      data: [user.id, legacyContact.id].map((userId, index) => ({
+        tenantId: tenant.id,
+        chatId: legacy.id,
+        userId,
+        role: index === 0 ? "OWNER" : "MEMBER",
+      })),
+    });
+    const legacyReplay = await create({
+      clientNonce: `direct-legacy-${randomUUID()}`,
+      type: "DIRECT",
+      title: "Legacy direct with another title",
+      memberIds: [legacyContact.id],
+    });
+    assert.equal(legacyReplay.status, 200, JSON.stringify(legacyReplay.body));
+    assert.equal(legacyReplay.body.deduplicated, true);
+    assert.equal(legacyReplay.body.chat.id, legacy.id);
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: legacy.id,
+          eventType: "chat.created.v1",
+        },
+      }),
+      0,
+    );
+
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+    const otherChats = await request("/chats/page?limit=100", {
+      token: otherLogin.body.tokens.accessToken,
+    });
+    assert.equal(otherChats.status, 200);
+    for (const id of [directId, concurrentId, legacy.id]) {
+      assert.equal(
+        otherChats.body.items.some((item) => item.id === id),
+        false,
+      );
+    }
+  });
+
+  await t.test("channel creation enforces roles and read-only members", async () => {
+    const create = (body, token = session.tokens.accessToken) =>
+      request("/chats", { method: "POST", token, body });
+    const login = async (account, accountPassword) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug: tenant.slug,
+          email: account.email,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const memberPassword = `Channel-member-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `channel-member-${marker}@example.test`,
+        displayName: `Channel reader ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const adminPassword = `Channel-admin-${randomUUID()}-password`;
+    const admin = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `channel-admin-${marker}@example.test`,
+        displayName: `Channel administrator ${randomUUID()}`,
+        passwordHash: await argon2.hash(adminPassword),
+        roles: ["ADMIN"],
+        status: "ACTIVE",
+      },
+    });
+    const inactive = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `channel-inactive-${marker}@example.test`,
+        displayName: "Inactive channel participant",
+        passwordHash: await argon2.hash(`Channel-inactive-${randomUUID()}`),
+        roles: ["EMPLOYEE"],
+        status: "SUSPENDED",
+      },
+    });
+    const memberToken = await login(member, memberPassword);
+    const adminToken = await login(admin, adminPassword);
+    const auditBefore = await prisma.auditLog.count({
+      where: { tenantId: tenant.id, action: "chat.create" },
+    });
+    const outboxBefore = await prisma.outboxEvent.count({
+      where: { tenantId: tenant.id, aggregateType: "chat" },
+    });
+
+    const forbidden = await create(
+      {
+        clientNonce: `channel-forbidden-${randomUUID()}`,
+        type: "CHANNEL",
+        title: `Forbidden channel ${randomUUID()}`,
+        memberIds: [],
+      },
+      memberToken,
+    );
+    assert.equal(forbidden.status, 403, JSON.stringify(forbidden.body));
+    assert.equal(forbidden.body.code, "ROLE_FORBIDDEN");
+    for (const participantId of [otherUser.id, inactive.id]) {
+      const invalid = await create({
+        clientNonce: `channel-invalid-${randomUUID()}`,
+        type: "CHANNEL",
+        title: `Invalid channel ${randomUUID()}`,
+        memberIds: [participantId],
+      });
+      assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
+      assert.equal(invalid.body.code, "INVALID_PARTICIPANTS");
+    }
+    assert.equal(
+      await prisma.auditLog.count({
+        where: { tenantId: tenant.id, action: "chat.create" },
+      }),
+      auditBefore,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: { tenantId: tenant.id, aggregateType: "chat" },
+      }),
+      outboxBefore,
+    );
+
+    const body = {
+      clientNonce: `channel-create-${randomUUID()}`,
+      type: "CHANNEL",
+      title: `  Channel ${randomUUID()}  `,
+      memberIds: [member.id, admin.id],
+    };
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () => create(body)),
+    );
+    assert.equal(responses.filter((response) => response.status === 201).length, 1);
+    assert.equal(responses.filter((response) => response.status === 200).length, 3);
+    assert.equal(
+      responses.filter((response) => response.body.deduplicated).length,
+      3,
+    );
+    const created = responses.find((response) => response.status === 201);
+    const channelId = created.body.chat.id;
+    for (const response of responses) {
+      assert.equal(response.body.chat.id, channelId);
+    }
+    assert.equal(created.body.chat.type, "CHANNEL");
+    assert.equal(created.body.chat.scope, "INTERNAL");
+    assert.equal(created.body.chat.title, body.title.trim());
+    assert.equal(created.body.chat.participantCount, 3);
+    assert.equal(created.body.chat.clientNonce, undefined);
+    assert.equal(created.body.chat.clientRequestHash, undefined);
+    const ownerParticipant = created.body.chat.participants.find(
+      (participant) => participant.userId === user.id,
+    );
+    assert.equal(ownerParticipant.role, "OWNER");
+    assert.equal(ownerParticipant.canPost, true);
+    for (const participantId of [member.id, admin.id]) {
+      const participant = created.body.chat.participants.find(
+        (item) => item.userId === participantId,
+      );
+      assert.equal(participant.role, "MEMBER");
+      assert.equal(participant.canPost, false);
+    }
+    assert.equal(
+      await prisma.chatMember.count({
+        where: { tenantId: tenant.id, chatId: channelId, canPost: false },
+      }),
+      2,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "chat.create",
+          resourceId: channelId,
+        },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          tenantId: tenant.id,
+          aggregateType: "chat",
+          aggregateId: channelId,
+          eventType: "chat.created.v1",
+        },
+      }),
+      1,
+    );
+
+    const forbiddenReplay = await create(body, memberToken);
+    assert.equal(forbiddenReplay.status, 403);
+    assert.equal(forbiddenReplay.body.code, "ROLE_FORBIDDEN");
+    const changedReplay = await create({ ...body, title: "Changed channel" });
+    assert.equal(changedReplay.status, 409);
+    assert.equal(changedReplay.body.code, "IDEMPOTENCY_CONFLICT");
+
+    const memberChats = await request("/chats/page?limit=100", {
+      token: memberToken,
+    });
+    assert.equal(memberChats.status, 200);
+    assert.ok(memberChats.body.items.some((item) => item.id === channelId));
+    const memberMessages = await request(`/chats/${channelId}/messages`, {
+      token: memberToken,
+    });
+    assert.equal(memberMessages.status, 200);
+    assert.equal(memberMessages.body.items.length, 0);
+    const memberPost = await request(`/chats/${channelId}/messages`, {
+      method: "POST",
+      token: memberToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Forbidden channel post ${randomUUID()}`,
+      },
+    });
+    assert.equal(memberPost.status, 403, JSON.stringify(memberPost.body));
+    assert.equal(memberPost.body.code, "POSTING_DISABLED");
+    assert.equal(
+      await prisma.message.count({
+        where: { tenantId: tenant.id, chatId: channelId },
+      }),
+      0,
+    );
+    const ownerPost = await request(`/chats/${channelId}/messages`, {
+      method: "POST",
+      token: session.tokens.accessToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Channel announcement ${randomUUID()}`,
+      },
+    });
+    assert.equal(ownerPost.status, 201, JSON.stringify(ownerPost.body));
+    const readableMessages = await request(`/chats/${channelId}/messages`, {
+      token: memberToken,
+    });
+    assert.equal(readableMessages.status, 200);
+    assert.equal(readableMessages.body.items[0].id, ownerPost.body.id);
+
+    const replay = await create(body);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.deduplicated, true);
+    assert.equal(replay.body.chat.id, channelId);
+    assert.equal(replay.body.chat.lastMessage.id, ownerPost.body.id);
+    const secondChannel = await create({
+      ...body,
+      clientNonce: `channel-create-${randomUUID()}`,
+    });
+    assert.equal(secondChannel.status, 201, JSON.stringify(secondChannel.body));
+    assert.notEqual(secondChannel.body.chat.id, channelId);
+
+    const adminCreated = await create(
+      {
+        clientNonce: `channel-admin-${randomUUID()}`,
+        type: "CHANNEL",
+        title: `Admin channel ${randomUUID()}`,
+        memberIds: [],
+      },
+      adminToken,
+    );
+    assert.equal(adminCreated.status, 201, JSON.stringify(adminCreated.body));
+    assert.equal(adminCreated.body.chat.participantCount, 1);
+    assert.equal(adminCreated.body.chat.participants[0].userId, admin.id);
+    assert.equal(adminCreated.body.chat.participants[0].role, "OWNER");
+    assert.equal(adminCreated.body.chat.participants[0].canPost, true);
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
@@ -2051,6 +2637,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       where: { tenantId_chatId_userId: membershipKey },
     });
     assert.equal(membership.role, "MEMBER");
+    assert.equal(membership.canPost, true);
     const memberChats = await request("/chats/page?limit=100", {
       token: accepted.body.tokens.accessToken,
     });
@@ -2091,6 +2678,41 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       accepted.body.tokens.accessToken,
     );
     assert.equal(memberCannotIssue.status, 403);
+
+    const channelAccepted = await request("/invitations/accept", {
+      method: "POST",
+      token: accepted.body.tokens.accessToken,
+      body: {
+        token: invitationToken(channelInvitation),
+        mode: "existing",
+        clientNonce: `channel-invitation-${randomUUID()}`,
+      },
+      ip: acceptIp,
+    });
+    assert.equal(channelAccepted.status, 200, JSON.stringify(channelAccepted.body));
+    assert.equal(channelAccepted.body.provisioned, false);
+    assert.equal(channelAccepted.body.invitation.chatId, channel.id);
+    const channelMembership = await prisma.chatMember.findUniqueOrThrow({
+      where: {
+        tenantId_chatId_userId: {
+          tenantId: tenant.id,
+          chatId: channel.id,
+          userId: invitedUser.id,
+        },
+      },
+    });
+    assert.equal(channelMembership.role, "MEMBER");
+    assert.equal(channelMembership.canPost, false);
+    const channelPost = await request(`/chats/${channel.id}/messages`, {
+      method: "POST",
+      token: accepted.body.tokens.accessToken,
+      body: {
+        clientMessageId: randomUUID(),
+        text: `Invitation channel post ${randomUUID()}`,
+      },
+    });
+    assert.equal(channelPost.status, 403, JSON.stringify(channelPost.body));
+    assert.equal(channelPost.body.code, "POSTING_DISABLED");
 
     const existingPassword = `Existing-chat-${randomUUID()}-password`;
     const existingUser = await prisma.user.create({
@@ -2156,6 +2778,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       },
     });
     assert.equal(preservedMembership.role, "ADMIN");
+    assert.equal(preservedMembership.canPost, true);
     assert.equal(
       preservedMembership.joinedAt.toISOString(),
       existingMembership.joinedAt.toISOString(),

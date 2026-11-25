@@ -473,6 +473,7 @@ export class InvitationService {
                 chatId: current.chatId,
                 userId: user.id,
                 role: "MEMBER",
+                canPost: current.chat?.type !== "CHANNEL",
               },
               update: {},
             });

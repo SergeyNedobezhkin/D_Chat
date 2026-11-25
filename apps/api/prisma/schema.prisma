@@ -158,6 +158,7 @@ model Chat {
   createdById           String         @db.Uuid
   clientNonce           String?        @db.VarChar(100)
   clientRequestHash     String?        @db.Char(64)
+  directKey             String?        @db.Char(64)
   type                  ChatType
   scope                 ChatScope      @default(INTERNAL)
   title                 String?        @db.VarChar(200)
@@ -178,6 +179,7 @@ model Chat {
 
   @@unique([tenantId, id])
   @@unique([tenantId, createdById, clientNonce])
+  @@unique([tenantId, directKey])
   @@index([tenantId, updatedAt(sort: Desc)])
   @@index([tenantId, updatedAt(sort: Desc), id(sort: Desc)], map: "Chat_tenantId_updatedAt_id_idx")
   @@index([tenantId, crmProvider, crmEntityType, crmExternalId])
@@ -188,6 +190,7 @@ model ChatMember {
   chatId     String         @db.Uuid
   userId     String         @db.Uuid
   role       ChatMemberRole @default(MEMBER)
+  canPost    Boolean        @default(true)
   mutedUntil DateTime?
   lastReadAt DateTime?
   joinedAt   DateTime       @default(now())
