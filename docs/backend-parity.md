@@ -28,7 +28,7 @@
 | Tenant/RBAC | Tenant-scoped session и membership | Tenant-scoped JWT, RBAC и membership | Сохранить и проверять во всех этапах |
 | Tenant limits | Нет эквивалентного NestJS policy API | Redis-backed limits для owner/admin | Уже есть в NestJS |
 | CRM/outbox | Метаданные и продуктовый outbox | Transactional outbox, Redis Stream, retry | Сохранить; нужен внешний consumer |
-| Администрирование | Пользователи, чаты, приглашения, жалобы, аудит | Tenant limits, outbox retry, admin review жалоб и чтение audit с фильтрами/keyset-пагинацией; `conversationId` пока nullable; пользователи и чаты не перенесены | После основных модулей |
+| Администрирование | Пользователи, чаты, приглашения, жалобы, аудит | Tenant limits, outbox retry, admin review жалоб, чтение audit и список users с фильтрами/keyset-пагинацией; users возвращают нативные roles/status NestJS без имитации legacy accountType; `conversationId` в audit пока nullable; изменение users и admin chats не перенесены | После основных модулей |
 | Feature flags | Есть | Нет | Отдельный этап конфигурации |
 | Health | Проверка приложения и D1 | Liveness и readiness PostgreSQL/Redis | Сохранить |
 

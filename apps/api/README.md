@@ -26,6 +26,8 @@ workspaces and shared `@d-chat/contracts` package.
   filters and keyset pagination; review updates are serialized and audited atomically.
 - Owner/admin audit listing with action/actor filters, keyset pagination, actor
   details, safe metadata and tenant isolation.
+- Owner/admin user listing with search, native role/status filters and keyset
+  pagination, without exposing password hashes or token versions.
 - Authenticated Socket.IO namespace `/chat` with tenant-qualified rooms and
   the official Redis adapter for cross-replica fan-out.
 - Runtime per-tenant limits stored in Redis and editable by tenant
@@ -106,6 +108,7 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `GET` | `/admin/reports?status=&reason=&cursor=&limit=` | Owner/admin |
 | `PATCH` | `/admin/reports/:reportId` | Owner/admin |
 | `GET` | `/admin/audit?action=&actorId=&cursor=&limit=` | Owner/admin |
+| `GET` | `/admin/users?q=&status=&role=&cursor=&limit=` | Owner/admin |
 | `POST` | `/chats` | Access token |
 | `GET` | `/chats` | Access token + membership |
 | `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
@@ -202,8 +205,8 @@ npm run api:test:integration
 пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, личные
 pins, настройки уведомлений чата, pinned topics и реакции с nonce/payload hash,
 агрегатами и параллельными toggle, жалобы с дедупликацией, admin review с
-пагинацией и параллельными PATCH, admin audit с фильтрами, пагинацией и
-tenant isolation, а также tenant limits в Redis.
+пагинацией и параллельными PATCH, admin audit и admin users с фильтрами,
+пагинацией и tenant isolation, а также tenant limits в Redis.
 Тестовый mail capture доступен только во внутренней
 Docker-сети и не отправляет реальные письма. Override не используется обычным
 запуском. Тест не предназначен для внешней или production БД.

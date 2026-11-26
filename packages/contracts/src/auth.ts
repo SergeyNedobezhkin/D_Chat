@@ -50,6 +50,40 @@ export interface ProfileView extends SessionUser {
   avatarUrl: string | null;
 }
 
+export const ADMIN_USER_STATUSES = [
+  "INVITED",
+  "ACTIVE",
+  "SUSPENDED",
+  "REVOKED",
+] as const;
+
+export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
+
+export interface AdminUserView {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  roles: UserRole[];
+  status: AdminUserStatus;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListAdminUsersQuery {
+  q?: string;
+  status?: AdminUserStatus;
+  role?: UserRole;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ListAdminUsersResponse {
+  users: AdminUserView[];
+  cursor: string | null;
+}
+
 export interface UpdateProfileRequest {
   displayName: string;
 }

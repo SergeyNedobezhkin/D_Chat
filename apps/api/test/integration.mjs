@@ -4952,6 +4952,186 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("admin users list preserves filters, pagination and tenant isolation", async () => {
+    const memberPassword = `Admin-users-${randomUUID()}-password`;
+    const passwordHash = await argon2.hash(memberPassword);
+    const query = `Admin users ${marker}`;
+    const baseTime = Date.now() - 30_000;
+    const fixtures = [];
+    for (const [index, data] of [
+      {
+        displayName: `${query} Alpha`,
+        email: `admin-users-alpha-${marker}@example.test`,
+        roles: ["SUPPORT"],
+        status: "ACTIVE",
+        avatarUrl: "https://example.test/admin-user-avatar.png",
+        lastSeenAt: new Date(baseTime - 1_000),
+      },
+      {
+        displayName: `${query} Suspended`,
+        email: `admin-users-suspended-${marker}@example.test`,
+        roles: ["EMPLOYEE"],
+        status: "SUSPENDED",
+        avatarUrl: null,
+        lastSeenAt: null,
+      },
+      {
+        displayName: `${query} Invited`,
+        email: `admin-users-invited-${marker}@example.test`,
+        roles: ["ADMIN", "EMPLOYEE"],
+        status: "INVITED",
+        avatarUrl: null,
+        lastSeenAt: null,
+      },
+    ].entries()) {
+      fixtures.push(
+        await prisma.user.create({
+          data: {
+            tenantId: tenant.id,
+            passwordHash,
+            createdAt: new Date(baseTime + index * 1_000),
+            ...data,
+          },
+        }),
+      );
+    }
+    const crossTenantUser = await prisma.user.create({
+      data: {
+        tenantId: otherTenant.id,
+        email: `admin-users-cross-${marker}@example.test`,
+        displayName: `${query} Cross tenant`,
+        passwordHash,
+        roles: ["ADMIN"],
+        status: "ACTIVE",
+      },
+    });
+    const login = async (emailAddress, accountPassword, organizationSlug) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug,
+          email: emailAddress,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const memberToken = await login(
+      fixtures[0].email,
+      memberPassword,
+      tenant.slug,
+    );
+    const otherAdminToken = await login(
+      otherUser.email,
+      password,
+      otherTenant.slug,
+    );
+    const list = (suffix = "", token = session.tokens.accessToken) =>
+      request(`/admin/users${suffix}`, { token });
+
+    assert.equal((await list("", null)).status, 401);
+    assert.equal((await list("", memberToken)).status, 403);
+    for (const suffix of [
+      `?q=${"x".repeat(101)}`,
+      "?role=member",
+      "?status=active",
+      "?cursor=not-a-cursor",
+      "?limit=0",
+      "?limit=101",
+      "?limit=1.5",
+      "?unexpected=true",
+    ]) {
+      const response = await list(suffix);
+      assert.equal(response.status, 400, `${suffix}: ${JSON.stringify(response.body)}`);
+    }
+
+    const encodedQuery = encodeURIComponent(query);
+    const all = await list(`?q=${encodedQuery}&limit=100`);
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.deepEqual(
+      all.body.users.map((entry) => entry.id),
+      [fixtures[2].id, fixtures[1].id, fixtures[0].id],
+    );
+    assert.ok(!all.body.users.some((entry) => entry.id === crossTenantUser.id));
+    assert.equal(all.body.cursor, null);
+    for (const entry of all.body.users) {
+      assert.deepEqual(
+        Object.keys(entry).sort(),
+        [
+          "avatarUrl",
+          "createdAt",
+          "displayName",
+          "email",
+          "id",
+          "lastSeenAt",
+          "roles",
+          "status",
+          "updatedAt",
+        ].sort(),
+      );
+      assert.equal(entry.tenantId, undefined);
+      assert.equal(entry.passwordHash, undefined);
+      assert.equal(entry.tokenVersion, undefined);
+    }
+    assert.deepEqual(all.body.users[2].roles, ["SUPPORT"]);
+    assert.equal(all.body.users[2].status, "ACTIVE");
+    assert.equal(all.body.users[2].avatarUrl, fixtures[0].avatarUrl);
+    assert.equal(
+      all.body.users[2].lastSeenAt,
+      fixtures[0].lastSeenAt.toISOString(),
+    );
+    assert.deepEqual(all.body.users[0].roles, ["ADMIN", "EMPLOYEE"]);
+    assert.equal(all.body.users[0].status, "INVITED");
+    assert.equal(all.body.users[0].lastSeenAt, null);
+
+    const roleFiltered = await list(`?q=${encodedQuery}&role=SUPPORT`);
+    assert.equal(roleFiltered.status, 200, JSON.stringify(roleFiltered.body));
+    assert.deepEqual(
+      roleFiltered.body.users.map((entry) => entry.id),
+      [fixtures[0].id],
+    );
+    const statusFiltered = await list(`?q=${encodedQuery}&status=SUSPENDED`);
+    assert.equal(statusFiltered.status, 200, JSON.stringify(statusFiltered.body));
+    assert.deepEqual(
+      statusFiltered.body.users.map((entry) => entry.id),
+      [fixtures[1].id],
+    );
+    const emailFiltered = await list(
+      `?q=${encodeURIComponent(fixtures[0].email.toUpperCase())}`,
+    );
+    assert.equal(emailFiltered.status, 200, JSON.stringify(emailFiltered.body));
+    assert.deepEqual(
+      emailFiltered.body.users.map((entry) => entry.id),
+      [fixtures[0].id],
+    );
+
+    const firstPage = await list(`?q=${encodedQuery}&limit=2`);
+    assert.equal(firstPage.status, 200, JSON.stringify(firstPage.body));
+    assert.deepEqual(
+      firstPage.body.users.map((entry) => entry.id),
+      [fixtures[2].id, fixtures[1].id],
+    );
+    assert.ok(firstPage.body.cursor);
+    const secondPage = await list(
+      `?q=${encodedQuery}&limit=2&cursor=${encodeURIComponent(firstPage.body.cursor)}`,
+    );
+    assert.equal(secondPage.status, 200, JSON.stringify(secondPage.body));
+    assert.deepEqual(
+      secondPage.body.users.map((entry) => entry.id),
+      [fixtures[0].id],
+    );
+    assert.equal(secondPage.body.cursor, null);
+
+    const otherTenantList = await list(`?q=${encodedQuery}`, otherAdminToken);
+    assert.equal(otherTenantList.status, 200, JSON.stringify(otherTenantList.body));
+    assert.deepEqual(
+      otherTenantList.body.users.map((entry) => entry.id),
+      [crossTenantUser.id],
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
