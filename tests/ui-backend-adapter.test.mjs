@@ -1,34 +1,213 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFile(new URL(path, root), "utf8");
 
-test("UI backend flag defaults to Edge and is forwarded to the worker", async () => {
-  const [page, example, compose, workerEnv] = await Promise.all([
+async function loadBackend() {
+  const input = await source("app/backend.ts");
+  const output = ts.transpileModule(input, {
+    compilerOptions: {
+      module: ts.ModuleKind.ES2022,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+  return import(`data:text/javascript;base64,${Buffer.from(output).toString("base64")}`);
+}
+
+function mockBrowser(t, fetchMock) {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const values = new Map();
+  globalThis.fetch = fetchMock;
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    },
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  });
+  return values;
+}
+
+const user = {
+  id: "user-1",
+  tenantId: "tenant-1",
+  email: "owner@example.test",
+  displayName: "Тестовый владелец",
+  roles: ["OWNER"],
+};
+
+const tokens = (accessToken, refreshToken) => ({
+  accessToken,
+  refreshToken,
+  accessTokenExpiresInSeconds: 900,
+  refreshTokenExpiresAt: "2026-12-26T00:00:00.000Z",
+});
+
+test("UI backend flag defaults to Edge and NestJS settings are forwarded", async () => {
+  const [page, example, compose, cloudCompose, workerEnv, worker] = await Promise.all([
     source("app/page.tsx"),
     source(".env.example"),
     source("docker-compose.yml"),
+    source("docker-compose.cloud.yml"),
     source("docker/write-worker-env.mjs"),
+    source("worker/index.ts"),
   ]);
 
   assert.match(page, /backend=\{process\.env\.DCHAT_UI_BACKEND\}/u);
+  assert.match(page, /apiOrigin=\{process\.env\.DCHAT_NEST_API_ORIGIN\}/u);
+  assert.match(page, /organizationSlug=\{process\.env\.DCHAT_NEST_ORGANIZATION_SLUG\}/u);
   assert.match(example, /DCHAT_UI_BACKEND=edge/u);
+  assert.match(example, /DCHAT_NEST_API_ORIGIN=http:\/\/localhost:3001/u);
   assert.match(compose, /DCHAT_UI_BACKEND:\s*\$\{DCHAT_UI_BACKEND:-edge\}/u);
+  assert.match(compose, /DCHAT_NEST_ORGANIZATION_SLUG:/u);
+  assert.match(cloudCompose, /DCHAT_NEST_API_ORIGIN:\s*""/u);
   assert.match(workerEnv, /"DCHAT_UI_BACKEND"/u);
+  assert.match(workerEnv, /"DCHAT_NEST_API_ORIGIN"/u);
+  assert.match(workerEnv, /"DCHAT_NEST_ORGANIZATION_SLUG"/u);
+  assert.match(worker, /DCHAT_UI_BACKEND !== "nestjs"/u);
+  assert.match(worker, /connect-src 'self'\$\{configuredNestApiOrigin\(env\)/u);
 });
 
-test("session restoration goes through the backend adapter with Edge fallback", async () => {
-  const [backend, experience] = await Promise.all([
+test("session and workspace loading use the adapter with Edge and read-only guards", async () => {
+  const [backend, experience, shell] = await Promise.all([
     source("app/backend.ts"),
     source("app/DChatExperience.tsx"),
+    source("app/DChatShell.tsx"),
   ]);
 
   assert.match(backend, /export interface BackendAdapter/u);
   assert.match(backend, /return value === "nestjs" \? "nestjs" : "edge"/u);
-  assert.match(backend, /return edgeAdapter/u);
-  assert.match(experience, /createBackendAdapter\(backend\)/u);
+  assert.match(backend, /createNestAdapter\(options\) : edgeAdapter/u);
+  assert.match(experience, /createBackendAdapter\(platformUser \? "edge" : backend/u);
   assert.match(experience, /backendAdapter\.getSession\(\)/u);
+  assert.match(experience, /backendAdapter\.getProviders\(\)/u);
+  assert.match(experience, /backendAdapter\.logout\(\)/u);
   assert.doesNotMatch(experience, /fetch\("\/api\/auth\/me"/u);
+  assert.match(shell, /backendAdapter\.getWorkspace\(controller\.signal\)/u);
+  assert.match(shell, /backendAdapter\.getMessages\(/u);
+  assert.match(shell, /const readOnly = backendAdapter\.kind === "nestjs"/u);
+  assert.match(shell, /if \(readOnly\) return;/u);
+  assert.doesNotMatch(shell, /fetch\("\/api\/bootstrap"/u);
+});
+
+test("NestJS login sends organization slug and normalizes a read-only workspace", async (t) => {
+  const calls = [];
+  mockBrowser(t, async (url, init = {}) => {
+    calls.push({ url, init });
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/chats/page?limit=50")) {
+      return Response.json({
+        items: [{
+          id: "chat-1",
+          type: "DIRECT",
+          title: null,
+          avatarUrl: null,
+          unreadCount: 2,
+          lastMessage: null,
+          participants: [
+            { userId: user.id, displayName: user.displayName, avatarUrl: null, role: "OWNER", canPost: true },
+            { userId: "user-2", displayName: "Собеседник", avatarUrl: null, role: "MEMBER", canPost: true },
+          ],
+          crmLink: null,
+          updatedAt: "2026-11-26T10:00:00.000Z",
+        }],
+        nextCursor: null,
+      });
+    }
+    if (url.endsWith("/pinned-conversations")) {
+      return Response.json({ pinnedConversationIds: ["chat-1"] });
+    }
+    if (url.includes("/chats/chat-1/messages")) {
+      return Response.json({
+        items: [
+          { id: "message-2", chatId: "chat-1", senderId: "user-2", kind: "TEXT", text: "Новое", replyToMessageId: null, forwardedFromMessageId: null, reactions: [], createdAt: "2026-11-26T10:02:00.000Z", editedAt: null, deletedAt: null },
+          { id: "message-1", chatId: "chat-1", senderId: "user-2", kind: "TEXT", text: "Старое", replyToMessageId: null, forwardedFromMessageId: null, reactions: [], createdAt: "2026-11-26T10:01:00.000Z", editedAt: null, deletedAt: null },
+        ],
+        nextCursor: "older",
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  assert.equal(adapter.kind, "nestjs");
+  const login = await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  assert.equal(login.status, 200);
+  const loginCall = calls.find((call) => call.url.endsWith("/auth/login"));
+  assert.deepEqual(JSON.parse(loginCall.init.body), {
+    organizationSlug: "preview-tenant",
+    email: user.email,
+    password: "password-1",
+  });
+  assert.equal(loginCall.init.credentials, "omit");
+
+  const workspaceResponse = await adapter.getWorkspace();
+  const workspace = await workspaceResponse.json();
+  assert.equal(workspace.conversations[0].title, "Собеседник");
+  assert.equal(workspace.conversations[0].memberRole, "owner");
+  assert.deepEqual(workspace.messagesByConversation["chat-1"].map((message) => message.id), ["message-1", "message-2"]);
+  assert.equal(workspace.messagesByConversation["chat-1"][0].sender.displayName, "Собеседник");
+  assert.equal(workspace.featureFlags.calls, false);
+  assert.ok(calls.every((call) => !call.url.startsWith("/api/")));
+});
+
+test("parallel 401 responses share one refresh and retry once", async (t) => {
+  let refreshCalls = 0;
+  let messageCalls = 0;
+  const authorization = [];
+  mockBrowser(t, async (url, init = {}) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("expired-access", "refresh-1") });
+    }
+    if (url.endsWith("/auth/refresh")) {
+      refreshCalls += 1;
+      assert.deepEqual(JSON.parse(init.body), { refreshToken: "refresh-1" });
+      return Response.json({ user, tokens: tokens("fresh-access", "refresh-2") });
+    }
+    if (url.includes("/chats/chat-1/messages")) {
+      messageCalls += 1;
+      authorization.push(init.headers.authorization);
+      if (init.headers.authorization === "Bearer expired-access") {
+        return Response.json({ code: "UNAUTHORIZED" }, { status: 401 });
+      }
+      assert.equal(init.headers.authorization, "Bearer fresh-access");
+      return Response.json({ items: [], nextCursor: null });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  const responses = await Promise.all([
+    adapter.getMessages("chat-1", null, 30),
+    adapter.getMessages("chat-1", null, 30),
+  ]);
+  assert.deepEqual(responses.map((response) => response.status), [200, 200]);
+  assert.equal(refreshCalls, 1);
+  assert.equal(messageCalls, 4);
+  assert.deepEqual(authorization, [
+    "Bearer expired-access",
+    "Bearer expired-access",
+    "Bearer fresh-access",
+    "Bearer fresh-access",
+  ]);
 });

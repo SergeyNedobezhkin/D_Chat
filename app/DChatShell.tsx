@@ -78,6 +78,7 @@ import { ContactProfileDialog } from "./ContactProfileDialog";
 import contactDirectoryStyles from "./ContactDirectoryControls.module.css";
 import newChatStyles from "./NewChatDialog.module.css";
 import { useMessageScroll } from "./useMessageScroll";
+import type { BackendAdapter } from "./backend";
 
 type Contour = "internal" | "external";
 type ChatFilter = "all" | "unread" | "groups";
@@ -996,12 +997,15 @@ function Avatar({
 export function DChatShell({
   currentUser,
   authMethod = "sites",
+  backendAdapter,
   onRequestSignOut,
 }: {
   currentUser: { name: string; email: string; role?: string };
   authMethod?: "sites" | "session";
+  backendAdapter: BackendAdapter;
   onRequestSignOut?: () => void;
 }) {
+  const readOnly = backendAdapter.kind === "nestjs";
   const [selectedId, setSelectedId] = useState("");
   const [filter, setFilter] = useState<ChatFilter>("all");
   const [query, setQuery] = useState("");
@@ -1244,16 +1248,20 @@ export function DChatShell({
     (member) => member.id === apiViewerId,
   );
   const canManageSelectedConversation =
-    viewerIsAdmin ||
-    selectedViewerMembership?.conversationRole === "owner" ||
-    selectedViewerMembership?.conversationRole === "admin";
+    !readOnly &&
+    (viewerIsAdmin ||
+      selectedViewerMembership?.conversationRole === "owner" ||
+      selectedViewerMembership?.conversationRole === "admin");
   const canDeleteSelectedConversation =
-    viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner";
+    !readOnly &&
+    (viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner");
   const regularMemberCanManageSelectedPin =
+    !readOnly &&
     (selected.apiKind === "direct" || selected.apiKind === "group") &&
     selected.memberRole === "member" &&
     selected.canPost === true;
   const canManageSelectedPin =
+    !readOnly &&
     currentUser.role !== "auditor" &&
     (viewerIsAdmin ||
       selected.memberRole === "owner" ||
@@ -1264,10 +1272,12 @@ export function DChatShell({
     selected.id,
   );
   const selectedConversationPinDisabled =
+    readOnly ||
     pinnedConversationsSaving ||
     selected.source !== "api" ||
     (!selectedConversationIsPinned && pinnedConversationIds.length >= 8);
   const canStartCall =
+    !readOnly &&
     featureFlags.calls !== false &&
     dataMode === "api" &&
     selected.source === "api" &&
@@ -2162,12 +2172,7 @@ export function DChatShell({
       failedReadReceiptsRef.current.clear();
       setPinnedMessagesByChat({});
       try {
-        const response = await fetch("/api/bootstrap", {
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: { accept: "application/json" },
-          signal: controller.signal,
-        });
+        const response = await backendAdapter.getWorkspace(controller.signal);
         const payload = (await response.json().catch(() => ({}))) as
           | ApiWorkspace
           | { error?: { code?: string; message?: string } };
@@ -2309,7 +2314,7 @@ export function DChatShell({
 
     void loadWorkspace();
     return () => controller.abort();
-  }, [workspaceLoadAttempt]);
+  }, [backendAdapter, workspaceLoadAttempt]);
 
   useEffect(() => {
     if (!toast) return;
@@ -2319,6 +2324,7 @@ export function DChatShell({
 
   useEffect(() => {
     if (
+      readOnly ||
       dataMode !== "api" ||
       selected.source !== "api" ||
       selected.id === emptyWorkspaceConversation.id
@@ -2366,10 +2372,11 @@ export function DChatShell({
         }
       });
     return () => controller.abort();
-  }, [dataMode, selected.id, selected.source]);
+  }, [dataMode, readOnly, selected.id, selected.source]);
 
   useEffect(() => {
     if (
+      readOnly ||
       dataMode !== "api" ||
       selected.source !== "api" ||
       selected.id === emptyWorkspaceConversation.id
@@ -2409,7 +2416,7 @@ export function DChatShell({
         }
       });
     return () => controller.abort();
-  }, [dataMode, selected.id, selected.source]);
+  }, [dataMode, readOnly, selected.id, selected.source]);
 
   const discardPendingMedia = useCallback(
     (media: PendingMedia | null = pendingMedia) => {
@@ -2474,6 +2481,7 @@ export function DChatShell({
   const showToast = (message: string) => setToast(message);
 
   const updatePinnedConversationIds = async (nextConversationIds: string[]) => {
+    if (readOnly) return;
     if (pinnedConversationsSaving) {
       throw new Error("Сохранение закреплённых чатов уже выполняется");
     }
@@ -2713,6 +2721,7 @@ export function DChatShell({
   };
 
   const chooseReply = (message: Message) => {
+    if (readOnly) return;
     setReplyingTo(message);
     setMessageMenu(null);
     setComposerPickerOpen(false);
@@ -4362,6 +4371,7 @@ export function DChatShell({
 
   const markVisibleConversationRead = useCallback(
     async (conversationId: string, messageId: string) => {
+      if (readOnly) return;
       const failedReceipt = failedReadReceiptsRef.current.get(conversationId);
       if (
         selectedConversationIdRef.current !== conversationId ||
@@ -4414,7 +4424,7 @@ export function DChatShell({
         }
       }
     },
-    [],
+    [readOnly],
   );
 
   const loadConversationMessagePage = useCallback(
@@ -4433,17 +4443,10 @@ export function DChatShell({
         );
       }
       try {
-        const cursorQuery = cursor
-          ? `&cursor=${encodeURIComponent(cursor)}`
-          : "";
-        const response = await fetch(
-          `/api/conversations/${encodeURIComponent(
-            conversationId,
-          )}/messages?limit=30${cursorQuery}`,
-          {
-            credentials: "same-origin",
-            headers: { accept: "application/json" },
-          },
+        const response = await backendAdapter.getMessages(
+          conversationId,
+          cursor,
+          30,
         );
         if (!response.ok) {
           throw new Error(`Messages API returned ${response.status}`);
@@ -4497,7 +4500,7 @@ export function DChatShell({
         }
       }
     },
-    [apiViewerId, markVisibleConversationRead],
+    [apiViewerId, backendAdapter, markVisibleConversationRead],
   );
 
   useEffect(() => {
@@ -4594,6 +4597,7 @@ export function DChatShell({
     messageId: string,
     emoji: string,
   ) => {
+    if (readOnly) return;
     const reactionKey = `${conversationId}:${messageId}:${emoji}`;
     if (pendingReactionKeysRef.current.has(reactionKey)) return;
     pendingReactionKeysRef.current.add(reactionKey);
@@ -4701,12 +4705,14 @@ export function DChatShell({
   };
 
   const openNewConversationDialog = () => {
+    if (readOnly) return;
     resetConversationDialog();
     setMemberTargetConversationId(null);
     setNewChatOpen(true);
   };
 
   const openDirectory = () => {
+    if (readOnly) return;
     setDirectoryQuery("");
     setDirectoryError("");
     setContactProfileUser(null);
@@ -4879,6 +4885,7 @@ export function DChatShell({
   };
 
   const openConversationResources = async (panel: "files" | "links") => {
+    if (readOnly) return;
     setResourcePanel(panel);
     setResourceLoading(true);
     setResourceError("");
@@ -5462,6 +5469,7 @@ export function DChatShell({
 
   const sendMessage = (event?: FormEvent, overrideText?: string) => {
     event?.preventDefault();
+    if (readOnly) return;
     if (pendingAttachment && overrideText === undefined) {
       void uploadPendingAttachment();
       return;
@@ -5652,7 +5660,7 @@ export function DChatShell({
               <IconButton
                 label="Новый чат"
                 onClick={openNewConversationDialog}
-                disabled={workspaceLoading || Boolean(workspaceError)}
+                disabled={readOnly || workspaceLoading || Boolean(workspaceError)}
               >
                 <CirclePlus size={19} />
               </IconButton>
@@ -5663,13 +5671,13 @@ export function DChatShell({
             <button type="button" className={!callHistoryOpen && !directoryOpen && !settingsOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(false); setDirectoryOpen(false); setMobileView("list"); }}>
               <MessageCircleMore size={20} /><span>Чаты</span>
             </button>
-            <button type="button" className={directoryOpen ? "active" : ""} onClick={openDirectory}>
+            <button type="button" disabled={readOnly} className={directoryOpen ? "active" : ""} onClick={openDirectory}>
               <Users size={20} /><span>Контакты</span>
             </button>
-            <button type="button" title="История звонков" className={callHistoryOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(true); setDirectoryOpen(false); setDetailsOpen(false); setMobileView("chat"); }}>
+            <button type="button" disabled={readOnly} title="История звонков" className={callHistoryOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(true); setDirectoryOpen(false); setDetailsOpen(false); setMobileView("chat"); }}>
               <Phone size={20} /><span>Звонки</span>
             </button>
-            <button type="button" className={settingsOpen ? "active" : ""} onClick={() => setSettingsOpen(true)}>
+            <button type="button" disabled={readOnly} className={settingsOpen ? "active" : ""} onClick={() => setSettingsOpen(true)}>
               <CircleUserRound size={20} /><span>Профиль</span>
             </button>
           </nav>
@@ -5681,6 +5689,7 @@ export function DChatShell({
               callHistoryOpen ? undefined : selected.id
             }
             disabled={
+              readOnly ||
               workspaceLoading ||
               Boolean(workspaceError) ||
               pinnedConversationsSaving
@@ -5875,6 +5884,7 @@ export function DChatShell({
                   <button
                     type="button"
                     className="profile-settings"
+                    disabled={readOnly}
                     onClick={() => {
                       setProfileMenuOpen(false);
                       setSettingsOpen(true);
@@ -5891,7 +5901,7 @@ export function DChatShell({
                       <strong>{authMethodLabel}</strong>
                      </span>
                    </div>
-                  {viewerIsAdmin && (
+                  {!readOnly && viewerIsAdmin && (
                     <a
                       className="profile-admin"
                       href="/admin"
@@ -6214,6 +6224,7 @@ export function DChatShell({
                 <button
                   type="button"
                   className="primary-action"
+                  disabled={readOnly}
                   onClick={openNewConversationDialog}
                 >
                   <CirclePlus size={18} />
@@ -6472,6 +6483,7 @@ export function DChatShell({
                               type="button"
                               key={`${message.id}-${reaction.emoji}`}
                               className={reaction.mine ? "mine" : ""}
+                              disabled={readOnly}
                               onClick={() =>
                                 toggleReaction(
                                   selected.id,
@@ -6532,6 +6544,7 @@ export function DChatShell({
                           <button
                             type="button"
                             className="add-reaction"
+                            disabled={readOnly}
                             aria-label="Добавить реакцию"
                             onClick={() =>
                               setReactionPickerFor((current) =>
@@ -6588,6 +6601,7 @@ export function DChatShell({
             )}
           </div>
 
+          {!readOnly && (
           <form
             ref={composerPickerRef}
             className="composer-wrap"
@@ -7163,6 +7177,7 @@ export function DChatShell({
               DChat · на связи
             </span>
           </form>
+          )}
             </>
           ) : (
             <div
@@ -7215,7 +7230,7 @@ export function DChatShell({
                         </button>
                       )}
                   </div>
-                ) : !workspaceLoading && conversationItems.length === 0 ? (
+                ) : !readOnly && !workspaceLoading && conversationItems.length === 0 ? (
                   <button
                     type="button"
                     className="primary-action"
@@ -7285,7 +7300,7 @@ export function DChatShell({
               <button
                 type="button"
                 className={selected.muted ? "is-active" : ""}
-                disabled={mutingConversationIds.includes(selected.id)}
+                disabled={readOnly || mutingConversationIds.includes(selected.id)}
                 onClick={() => void toggleSelectedMuted()}
               >
                 <Bell size={17} />
@@ -7303,6 +7318,7 @@ export function DChatShell({
               </button>
               <button
                 type="button"
+                disabled={readOnly}
                 onClick={archiveSelectedConversation}
               >
                 <Archive size={17} />
@@ -7403,6 +7419,7 @@ export function DChatShell({
           <section className="context-section context-links">
             <button
               type="button"
+              disabled={readOnly}
               onClick={() => void openConversationResources("files")}
             >
               <span className="context-icon violet">
@@ -7420,6 +7437,7 @@ export function DChatShell({
             </button>
             <button
               type="button"
+              disabled={readOnly}
               onClick={() => void openConversationResources("links")}
             >
               <span className="context-icon mint">
@@ -8817,30 +8835,34 @@ export function DChatShell({
                 : "Закрепить тему"}
             </button>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => chooseReply(activeMenuMessage)}
-          >
-            <Reply size={17} />
-            Ответить
-            <kbd>R</kbd>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={
-              !canForwardFromSelectedConversation ||
-              activeMenuMessage.id.startsWith("local-") ||
-              activeMenuMessage.status === "pending" ||
-              activeMenuMessage.status === "failed"
-            }
-            onClick={() => beginForward(activeMenuMessage)}
-          >
-            <Forward size={17} />
-            Переслать
-          </button>
-          {!activeMenuMessage.own && (
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => chooseReply(activeMenuMessage)}
+              >
+                <Reply size={17} />
+                Ответить
+                <kbd>R</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={
+                  !canForwardFromSelectedConversation ||
+                  activeMenuMessage.id.startsWith("local-") ||
+                  activeMenuMessage.status === "pending" ||
+                  activeMenuMessage.status === "failed"
+                }
+                onClick={() => beginForward(activeMenuMessage)}
+              >
+                <Forward size={17} />
+                Переслать
+              </button>
+            </>
+          )}
+          {!readOnly && !activeMenuMessage.own && (
             <>
               <span className="menu-divider" />
               <button
@@ -8881,6 +8903,7 @@ export function DChatShell({
         </button>
         <button
           type="button"
+          disabled={readOnly}
           className={directoryOpen ? "active" : ""}
           onClick={openDirectory}
         >
@@ -8889,6 +8912,7 @@ export function DChatShell({
         </button>
         <button
           type="button"
+          disabled={readOnly}
           className={callHistoryOpen ? "active" : ""}
           title="История входящих, исходящих и пропущенных звонков"
           onClick={() => {
@@ -8903,6 +8927,7 @@ export function DChatShell({
         </button>
         <button
           type="button"
+          disabled={readOnly}
           className={settingsOpen ? "active" : ""}
           onClick={() => setSettingsOpen(true)}
         >

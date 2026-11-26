@@ -21,6 +21,8 @@ export default async function Home() {
         }
         platformSignOutPath={chatGPTSignOutPath("/")}
         backend={process.env.DCHAT_UI_BACKEND}
+        apiOrigin={process.env.DCHAT_NEST_API_ORIGIN}
+        organizationSlug={process.env.DCHAT_NEST_ORGANIZATION_SLUG}
       />
     </AppErrorBoundary>
   );

@@ -399,12 +399,15 @@ test("notification APIs are authenticated, same-origin and never expose subscrip
     "window.location.assign(platformSignOutPath)",
     signOut,
   );
-  const sessionRevoke = experience.indexOf(
-    'fetch("/api/auth/logout"',
-    signOut,
-  );
+  const backend = await readFile(new URL("app/backend.ts", root), "utf8");
+  const sessionRevoke = backend.indexOf('edgeFetch("/api/auth/logout"');
   assert.ok(signOut > 0 && detach > signOut);
-  assert.ok(detach < sitesRedirect && detach < sessionRevoke);
+  assert.match(
+    experience,
+    /if \(backendAdapter\.kind === "edge"\) \{\s*await detachPushSubscriptionForSignOut\(\);/u,
+  );
+  assert.ok(detach < sitesRedirect);
+  assert.ok(sessionRevoke > 0);
 });
 
 test("notification settings expose auto-save feedback on mobile and keyboard focus", async () => {

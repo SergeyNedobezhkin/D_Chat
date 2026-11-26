@@ -51,7 +51,7 @@ backend. Миграция backend является текущим направл
 | 2 | Создать parity-матрицу и integration-проверки на PostgreSQL/Redis | Завершено | 7 integration-сценариев проходят на реальных сервисах |
 | 3 | Исправить tenant-aware связи, монотонный read marker и payload hash | Завершено | 10 integration-сценариев и оба Docker-запуска проходят |
 | 4 | Переносить идентичность → чаты → сообщения → остальные функции | Завершено в подтверждённом объёме: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, контакты и directory search, удаление чатов, личные pins, глобальные и chat notification preferences, пересылка, pinned topics, реакции, создание жалоб, admin review, admin audit и admin users list/update перенесены; CLIENT ждёт отдельного решения о customer/meeting | 48 integration-сценариев, 49 TAP-тестов проходят; неблокированные малые backend-срезы исчерпаны |
-| 5 | Подключить UI через адаптер и feature flag | В работе | Добавлен адаптер восстановления сессии и `DCHAT_UI_BACKEND`; пока используется Edge |
+| 5 | Подключить UI через адаптер и feature flag | В работе | Edge по умолчанию; NestJS read-only preview за флагом: login/logout, refresh/me, чаты и история; mutations отключены |
 | 6 | Проверить перенос данных на копии, сравнение и rollback | Не начат | Production-данные не изменяются |
 | 7 | Превратить старые routes в proxy/BFF либо удалить | Не начат | Только после успешного переключения и отдельного подтверждения |
 
@@ -140,8 +140,11 @@ backend. Миграция backend является текущим направл
 
 ### Этап 5 — подключение UI
 
-- Добавлены `app/backend.ts` и флаг `DCHAT_UI_BACKEND=edge`; восстановление сессии переведено на адаптер.
-- NestJS auth и workspace будут подключаться вместе следующим срезом; до этого любое значение флага использует рабочий Edge fallback.
+- Добавлены `app/backend.ts` и `DCHAT_UI_BACKEND=edge`; Edge login/logout/providers/bootstrap/messages работают через адаптер.
+- За `DCHAT_UI_BACKEND=nestjs` добавлен read-only preview: bearer login/logout, refresh/me, список чатов, pins и история с нормализацией ответов.
+- Access token хранится в памяти, refresh token — в `sessionStorage`; параллельные 401 используют один refresh и один retry.
+- Отключены неподключённые mutations и разделы; поиск, выбор чата, история, копирование и выход сохранены. Регистрация и OAuth остаются на Edge.
+- CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только в NestJS-режиме; production по умолчанию остаётся на Edge.
 
 ### Обслуживание — перенос Docker Desktop
 
@@ -160,8 +163,10 @@ backend. Миграция backend является текущим направл
 - Обычный Docker восстановлен после integration; Web, NestJS, PostgreSQL и Redis healthy, все 5 HTTP/readiness-проверок возвращают 200 на портах 3000/3001.
 - После integration тестовые tenants/users/chats/messages/reactions/reports/operation requests/outbox/audit/preferences/contacts удалены (`0|0|0|0|0|0|0|0|0|0|0`); запущены 4 обычных контейнера, mail capture удалён.
 - Перенос Docker проверен холодным перезапуском: 8 образов, 5 контейнеров, 3 volumes и контрольные данные сохранены.
+- Read-only UI preview: полный регресс 166/166, сборки, lint и typecheck успешны; integration — 48 сценариев и 49/49 TAP-проверок.
+- В браузере проверены NestJS login, direct chat, порядок сообщений, read-only guards, refresh/me после перезагрузки и logout 204 с очисткой token; обращений к Edge API не было.
+- Edge rollback проверен на прежней сессии и чате с рабочим composer; 4 контейнера healthy, 5 HTTP-проверок возвращают 200. Временный tenant и mail capture удалены.
 
 ## Следующее действие
 
-Сопоставить контракты и следующим срезом вместе подключить NestJS auth и workspace/bootstrap с bearer-token адаптером и Edge rollback.
-CLIENT и остальные заблокированные функции вынести в отдельные решения; production-данные и старые routes пока не переключать и не удалять.
+Следующим срезом этапа 5 расширить read-only parity: пагинацию списка чатов и первоначальной истории. Mutations и полное переключение production оставить отдельными этапами; старые routes не удалять.

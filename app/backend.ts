@@ -6,6 +6,8 @@ export type BackendViewer = {
   displayName: string;
   email: string;
   role?: string;
+  roles?: string[];
+  tenantId?: string;
 };
 
 export type BackendProviders = Partial<{
@@ -20,8 +22,27 @@ export type BackendSession = {
   providers?: BackendProviders;
 };
 
+export type BackendAdapterOptions = {
+  apiOrigin?: string;
+  organizationSlug?: string;
+};
+
 export interface BackendAdapter {
+  readonly kind: UiBackend;
   getSession(): Promise<BackendSession | null>;
+  login(input: {
+    email: string;
+    password: string;
+    clientNonce: string;
+  }): Promise<Response>;
+  logout(): Promise<Response>;
+  getProviders(): Promise<Response>;
+  getWorkspace(signal?: AbortSignal): Promise<Response>;
+  getMessages(
+    conversationId: string,
+    cursor: string | null,
+    limit: number,
+  ): Promise<Response>;
 }
 
 type EdgeSessionResponse = {
@@ -35,12 +56,76 @@ type EdgeSessionResponse = {
   providers?: BackendProviders;
 };
 
+type NestUser = {
+  id: string;
+  tenantId: string;
+  email: string;
+  displayName: string;
+  roles: string[];
+};
+
+type NestSession = {
+  user: NestUser;
+  tokens: {
+    accessToken: string;
+    refreshToken: string;
+    accessTokenExpiresInSeconds: number;
+    refreshTokenExpiresAt: string;
+  };
+};
+
+type NestParticipant = {
+  userId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  role: "OWNER" | "ADMIN" | "MEMBER" | "GUEST";
+  canPost: boolean;
+};
+
+type NestMessage = {
+  id: string;
+  chatId: string;
+  senderId: string | null;
+  kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE";
+  text: string | null;
+  replyToMessageId: string | null;
+  forwardedFromMessageId: string | null;
+  reactions: Array<{ emoji: string; count: number; mine: boolean }>;
+  createdAt: string;
+  editedAt: string | null;
+  deletedAt: string | null;
+};
+
+type NestChat = {
+  id: string;
+  type: "DIRECT" | "GROUP" | "CHANNEL" | "CLIENT";
+  title: string | null;
+  avatarUrl: string | null;
+  unreadCount: number;
+  lastMessage: NestMessage | null;
+  participants: NestParticipant[];
+  crmLink: { entityType: string; externalId: string } | null;
+  updatedAt: string;
+};
+
+const nestRefreshStorageKey = "dchat:nestjs:refresh-token:v1";
+const nestProviders = {
+  providers: { local: true, github: false, google: false },
+  emailRegistrationAvailable: false,
+};
+
+function edgeFetch(path: string, init?: RequestInit): Promise<Response> {
+  return fetch(path, {
+    credentials: "same-origin",
+    cache: "no-store",
+    ...init,
+  });
+}
+
 const edgeAdapter: BackendAdapter = {
+  kind: "edge",
   async getSession() {
-    const response = await fetch("/api/auth/me", {
-      credentials: "same-origin",
-      cache: "no-store",
-    });
+    const response = await edgeFetch("/api/auth/me");
     const payload = (await response.json().catch(() => ({}))) as EdgeSessionResponse;
     const viewer = payload.viewer;
     if (!response.ok || !viewer?.displayName || !viewer.email) return null;
@@ -55,19 +140,413 @@ const edgeAdapter: BackendAdapter = {
       providers: payload.providers,
     };
   },
+  login({ email, password, clientNonce }) {
+    return edgeFetch("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password, clientNonce }),
+    });
+  },
+  logout() {
+    return edgeFetch("/api/auth/logout", { method: "POST" });
+  },
+  getProviders() {
+    return edgeFetch("/api/auth/providers");
+  },
+  getWorkspace(signal) {
+    return edgeFetch("/api/bootstrap", {
+      headers: { accept: "application/json" },
+      signal,
+    });
+  },
+  getMessages(conversationId, cursor, limit) {
+    const cursorQuery = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+    return edgeFetch(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages?limit=${limit}${cursorQuery}`,
+      { headers: { accept: "application/json" } },
+    );
+  },
 };
+
+function readStoredRefreshToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(nestRefreshStorageKey);
+  } catch {
+    return null;
+  }
+}
+
+function storeRefreshToken(token: string | null): void {
+  try {
+    if (token) window.sessionStorage.setItem(nestRefreshStorageKey, token);
+    else window.sessionStorage.removeItem(nestRefreshStorageKey);
+  } catch {
+    // The in-memory session still works when browser storage is unavailable.
+  }
+}
+
+function normalizedError(payload: unknown, status: number): Response {
+  const source = payload as {
+    code?: string;
+    message?: string | string[];
+    error?: { code?: string; message?: string };
+  };
+  return Response.json(
+    {
+      error: {
+        code: source.error?.code ?? source.code,
+        message:
+          source.error?.message ??
+          (Array.isArray(source.message) ? source.message.join(" ") : source.message),
+      },
+    },
+    { status },
+  );
+}
+
+function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
+  const apiOrigin = options.apiOrigin?.trim().replace(/\/$/, "") ?? "";
+  const organizationSlug = options.organizationSlug?.trim() ?? "";
+  const baseUrl = `${apiOrigin}/api/v1`;
+  let accessToken: string | null = null;
+  let viewer: NestUser | null = null;
+  let refreshPromise: Promise<void> | null = null;
+  const participantsByChat = new Map<string, NestParticipant[]>();
+
+  function applySession(session: NestSession): void {
+    accessToken = session.tokens.accessToken;
+    viewer = session.user;
+    storeRefreshToken(session.tokens.refreshToken);
+  }
+
+  function clearSession(): void {
+    accessToken = null;
+    viewer = null;
+    participantsByChat.clear();
+    storeRefreshToken(null);
+  }
+
+  async function refresh(signal?: AbortSignal): Promise<void> {
+    if (refreshPromise) return refreshPromise;
+    const refreshToken = readStoredRefreshToken();
+    if (!refreshToken) throw new Error("NestJS refresh token is unavailable");
+    refreshPromise = (async () => {
+      try {
+        const response = await fetch(`${baseUrl}/auth/refresh`, {
+          method: "POST",
+          credentials: "omit",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ refreshToken }),
+          signal,
+        });
+        const payload = (await response.json().catch(() => ({}))) as NestSession;
+        if (!response.ok || !payload.tokens?.accessToken || !payload.user) {
+          clearSession();
+          throw new Error("NestJS session refresh was rejected");
+        }
+        applySession(payload);
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
+  }
+
+  async function request(
+    path: string,
+    init: Omit<RequestInit, "body"> & {
+      body?: BodyInit | null | (() => BodyInit | null);
+    } = {},
+    retry = true,
+  ): Promise<Response> {
+    if (!accessToken && readStoredRefreshToken()) await refresh(init.signal ?? undefined);
+    const { body, ...rest } = init;
+    const response = await fetch(`${baseUrl}${path}`, {
+      ...rest,
+      credentials: "omit",
+      headers: {
+        accept: "application/json",
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+        ...rest.headers,
+      },
+      body: typeof body === "function" ? body() : body,
+    });
+    if (response.status !== 401 || !retry || !readStoredRefreshToken()) return response;
+    try {
+      await refresh(init.signal ?? undefined);
+    } catch {
+      return response;
+    }
+    return request(path, init, false);
+  }
+
+  function senderFor(message: NestMessage): {
+    id: string;
+    displayName: string;
+    email?: string;
+    avatarUrl?: string | null;
+    role?: string;
+    roles?: string[];
+  } {
+    if (message.kind === "SYSTEM" || !message.senderId) {
+      return { id: "system", displayName: "DChat" };
+    }
+    if (viewer?.id === message.senderId) {
+      return {
+        id: viewer.id,
+        displayName: viewer.displayName,
+        email: viewer.email,
+        role: viewer.roles[0]?.toLowerCase(),
+        roles: viewer.roles.map((role) => role.toLowerCase()),
+      };
+    }
+    const participant = participantsByChat
+      .get(message.chatId)
+      ?.find((item) => item.userId === message.senderId);
+    return participant
+      ? {
+          id: participant.userId,
+          displayName: participant.displayName,
+          avatarUrl: participant.avatarUrl,
+          role: participant.role.toLowerCase(),
+        }
+      : { id: message.senderId, displayName: "Участник" };
+  }
+
+  function normalizeMessage(message: NestMessage) {
+    return {
+      id: message.id,
+      conversationId: message.chatId,
+      kind:
+        message.kind === "SYSTEM"
+          ? "system"
+          : message.kind === "TEXT"
+            ? "text"
+            : message.kind === "VOICE"
+              ? "voice"
+              : "file",
+      body: message.deletedAt ? "Сообщение удалено" : (message.text ?? "Вложение"),
+      status: message.deletedAt ? "deleted" : message.editedAt ? "edited" : "visible",
+      createdAt: message.createdAt,
+      sender: senderFor(message),
+      deliveryStatus: "sent",
+      reactions: message.reactions,
+      replyToId: message.replyToMessageId,
+      forwardedFromId: message.forwardedFromMessageId,
+    };
+  }
+
+  function normalizeChat(chat: NestChat) {
+    participantsByChat.set(chat.id, chat.participants);
+    const membership = chat.participants.find((item) => item.userId === viewer?.id);
+    const other = chat.participants.find((item) => item.userId !== viewer?.id);
+    const kind =
+      chat.type === "DIRECT"
+        ? "direct"
+        : chat.type === "CHANNEL"
+          ? "channel"
+          : chat.type === "CLIENT"
+            ? "customer"
+            : "group";
+    return {
+      id: chat.id,
+      kind,
+      roomType: "chat",
+      title:
+        chat.title ??
+        (chat.type === "DIRECT" ? other?.displayName : undefined) ??
+        "Личный диалог",
+      avatarUrl: chat.avatarUrl,
+      lastMessageAt: chat.lastMessage?.createdAt ?? chat.updatedAt,
+      lastMessagePreview: chat.lastMessage
+        ? chat.lastMessage.deletedAt
+          ? "Сообщение удалено"
+          : (chat.lastMessage.text ??
+            (chat.lastMessage.kind === "SYSTEM" ? "Системное сообщение" : "Вложение"))
+        : null,
+      unreadCount: chat.unreadCount,
+      securityLevel: "standard",
+      memberRole: membership?.role.toLowerCase() ?? "member",
+      canPost: membership?.canPost === true,
+      crm: chat.crmLink
+        ? { entityType: chat.crmLink.entityType, entityId: chat.crmLink.externalId }
+        : null,
+      members: chat.participants.map((participant) => ({
+        id: participant.userId,
+        displayName: participant.displayName,
+        avatarUrl: participant.avatarUrl,
+        role: participant.role.toLowerCase(),
+        conversationRole: participant.role.toLowerCase(),
+        canPost: participant.canPost,
+      })),
+    };
+  }
+
+  async function messagePage(
+    conversationId: string,
+    cursor: string | null,
+    limit: number,
+    signal?: AbortSignal,
+  ) {
+    const cursorQuery = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+    const response = await request(
+      `/chats/${encodeURIComponent(conversationId)}/messages?limit=${limit}${cursorQuery}`,
+      { signal },
+    );
+    if (!response.ok) return response;
+    const payload = (await response.json()) as {
+      items: NestMessage[];
+      nextCursor: string | null;
+    };
+    return Response.json({
+      messages: payload.items.slice().reverse().map(normalizeMessage),
+      cursor: payload.nextCursor,
+    });
+  }
+
+  return {
+    kind: "nestjs",
+    async getSession() {
+      if (!accessToken && !readStoredRefreshToken()) return null;
+      if (!accessToken) await refresh();
+      const response = await request("/auth/me");
+      const payload = (await response.json().catch(() => ({}))) as NestUser;
+      if (!response.ok || !payload.id || !payload.email) return null;
+      viewer = payload;
+      return {
+        viewer: {
+          id: payload.id,
+          tenantId: payload.tenantId,
+          displayName: payload.displayName,
+          email: payload.email,
+          role: payload.roles[0]?.toLowerCase(),
+          roles: payload.roles.map((role) => role.toLowerCase()),
+        },
+        method: "session",
+        providers: nestProviders.providers,
+      };
+    },
+    async login({ email, password }) {
+      if (!organizationSlug) {
+        return normalizedError(
+          { code: "BACKEND_NOT_CONFIGURED", message: "Organization slug is not configured." },
+          503,
+        );
+      }
+      const response = await fetch(`${baseUrl}/auth/login`, {
+        method: "POST",
+        credentials: "omit",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ organizationSlug, email, password }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as NestSession & {
+        code?: string;
+        message?: string | string[];
+      };
+      if (!response.ok || !payload.tokens?.accessToken || !payload.user) {
+        clearSession();
+        return normalizedError(payload, response.status);
+      }
+      applySession(payload);
+      return Response.json({
+        viewer: {
+          id: payload.user.id,
+          displayName: payload.user.displayName,
+          email: payload.user.email,
+          role: payload.user.roles[0]?.toLowerCase(),
+        },
+        auth: { method: "session" },
+        ...nestProviders,
+      });
+    },
+    async logout() {
+      if (!accessToken && !readStoredRefreshToken()) return new Response(null, { status: 204 });
+      const response = await request("/auth/logout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: () => JSON.stringify({ refreshToken: readStoredRefreshToken() }),
+      });
+      if (response.ok || response.status === 401) {
+        clearSession();
+        return new Response(null, { status: 204 });
+      }
+      return response;
+    },
+    async getProviders() {
+      return Response.json({
+        ...nestProviders,
+        providers: { ...nestProviders.providers, local: Boolean(organizationSlug) },
+      });
+    },
+    async getWorkspace(signal) {
+      if (!viewer) {
+        const session = await this.getSession();
+        if (!session) return normalizedError({ code: "UNAUTHORIZED" }, 401);
+      }
+      const [chatsResponse, pinsResponse] = await Promise.all([
+        request("/chats/page?limit=50", { signal }),
+        request("/pinned-conversations", { signal }),
+      ]);
+      if (!chatsResponse.ok) return chatsResponse;
+      if (!pinsResponse.ok) return pinsResponse;
+      const [chatPage, pins] = (await Promise.all([
+        chatsResponse.json(),
+        pinsResponse.json(),
+      ])) as [
+        { items: NestChat[]; nextCursor: string | null },
+        { pinnedConversationIds: string[] },
+      ];
+      const conversations = chatPage.items.map(normalizeChat);
+      const messageResponses = await Promise.all(
+        chatPage.items.slice(0, 6).map((chat) => messagePage(chat.id, null, 30, signal)),
+      );
+      const failedMessage = messageResponses.find((response) => !response.ok);
+      if (failedMessage) return failedMessage;
+      const messagePayloads = (await Promise.all(
+        messageResponses.map((response) => response.json()),
+      )) as Array<{ messages: unknown[] }>;
+      const currentViewer = viewer!;
+      const roles = currentViewer.roles.map((role) => role.toLowerCase());
+      return Response.json({
+        viewer: {
+          id: currentViewer.id,
+          displayName: currentViewer.displayName,
+          email: currentViewer.email,
+          role: roles[0],
+          roles,
+          isAdmin: roles.includes("owner") || roles.includes("admin"),
+        },
+        conversations,
+        messagesByConversation: Object.fromEntries(
+          chatPage.items.slice(0, 6).map((chat, index) => [
+            chat.id,
+            messagePayloads[index]!.messages,
+          ]),
+        ),
+        featureFlags: {
+          calls: false,
+          voice_messages: false,
+          video_messages: false,
+          message_forwarding: false,
+          external_guests: false,
+        },
+        pinnedConversationIds: pins.pinnedConversationIds,
+        cursor: chatPage.nextCursor,
+      });
+    },
+    getMessages(conversationId, cursor, limit) {
+      return messagePage(conversationId, cursor, limit);
+    },
+  };
+}
 
 export function readUiBackend(value: unknown): UiBackend {
   return value === "nestjs" ? "nestjs" : "edge";
 }
 
-export function createBackendAdapter(value: unknown): BackendAdapter {
-  const backend = readUiBackend(value);
-  // Until the NestJS auth and workspace slices land together, every selection
-  // keeps the working Edge path instead of leaving the UI half-switched.
-  switch (backend) {
-    case "nestjs":
-    case "edge":
-      return edgeAdapter;
-  }
+export function createBackendAdapter(
+  value: unknown,
+  options: BackendAdapterOptions = {},
+): BackendAdapter {
+  return readUiBackend(value) === "nestjs" ? createNestAdapter(options) : edgeAdapter;
 }

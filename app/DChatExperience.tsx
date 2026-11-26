@@ -178,12 +178,23 @@ export function DChatExperience({
   platformUser,
   platformSignOutPath,
   backend = "edge",
+  apiOrigin,
+  organizationSlug,
 }: {
   platformUser: ViewerIdentity | null;
   platformSignOutPath: string;
   backend?: string;
+  apiOrigin?: string;
+  organizationSlug?: string;
 }) {
-  const backendAdapter = useMemo(() => createBackendAdapter(backend), [backend]);
+  const backendAdapter = useMemo(
+    () =>
+      createBackendAdapter(platformUser ? "edge" : backend, {
+        apiOrigin,
+        organizationSlug,
+      }),
+    [apiOrigin, backend, organizationSlug, platformUser],
+  );
   const [auth, setAuth] = useState<AuthState>(() =>
     platformUser
       ? {
@@ -288,10 +299,7 @@ export function DChatExperience({
       }
 
       try {
-        const response = await fetch("/api/auth/providers", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
+        const response = await backendAdapter.getProviders();
         const payload = (await response.json().catch(() => ({}))) as AuthResponse;
         if (!cancelled) {
           if (response.ok) applyProviders(payload.providers);
@@ -329,19 +337,25 @@ export function DChatExperience({
       verification && !resend ? "/api/auth/verify-email" : authMode === "register" ? "/api/auth/register" : "/api/auth/login";
 
     try {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(verification && !resend ? { challenge: verification.challenge, code: verificationCode } : {
-          email,
-          password,
-          ...(authMode === "register" ? { displayName } : {}),
-          clientNonce: crypto.randomUUID(),
-        }),
-      });
+      const response = authMode === "login" && !(verification && !resend)
+        ? await backendAdapter.login({
+            email,
+            password,
+            clientNonce: crypto.randomUUID(),
+          })
+        : await fetch(endpoint, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "content-type": "application/json",
+            },
+            body: JSON.stringify(verification && !resend ? { challenge: verification.challenge, code: verificationCode } : {
+              email,
+              password,
+              ...(authMode === "register" ? { displayName } : {}),
+              clientNonce: crypto.randomUUID(),
+            }),
+          });
       const payload = (await response.json().catch(() => ({}))) as AuthResponse;
 
       if (response.ok && payload.verification) {
@@ -404,17 +418,16 @@ export function DChatExperience({
 
   async function signOut() {
     if (auth.status !== "authenticated") return;
-    await detachPushSubscriptionForSignOut();
+    if (backendAdapter.kind === "edge") {
+      await detachPushSubscriptionForSignOut();
+    }
     if (auth.method === "sites") {
       window.location.assign(platformSignOutPath);
       return;
     }
 
     try {
-      const response = await fetch("/api/auth/logout", {
-        method: "POST",
-        credentials: "same-origin",
-      });
+      const response = await backendAdapter.logout();
       if (!response.ok) {
         throw new Error("logout rejected");
       }
@@ -441,6 +454,7 @@ export function DChatExperience({
             role: auth.viewer.role,
           }}
           authMethod={auth.method}
+          backendAdapter={backendAdapter}
           onRequestSignOut={() => void signOut()}
         />
         {sessionNotice && (

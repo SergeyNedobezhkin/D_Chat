@@ -31,8 +31,9 @@ test("builds the DChat workspace instead of the starter", async () => {
   assert.match(page, /DChatExperience/);
   assert.match(experience, /DChatShell/);
   assert.match(experience, /\/api\/auth\/register/);
-  assert.match(experience, /\/api\/auth\/login/);
-  assert.match(experience, /\/api\/auth\/logout/);
+  const backend = await readFile(new URL("app/backend.ts", root), "utf8");
+  assert.match(backend, /\/api\/auth\/login/);
+  assert.match(backend, /\/api\/auth\/logout/);
   assert.match(experience, /\/api\/auth\/oauth\/github\/start/);
   assert.match(experience, /\/api\/auth\/oauth\/google\/start/);
   assert.match(experience, /import "\.\/auth-premium\.css"/);

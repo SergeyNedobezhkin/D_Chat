@@ -9,6 +9,8 @@ interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
   DCHAT_AUTH_SECRET?: string;
+  DCHAT_UI_BACKEND?: string;
+  DCHAT_NEST_API_ORIGIN?: string;
   DCHAT_VAPID_PUBLIC_KEY?: string;
   DCHAT_VAPID_PRIVATE_KEY?: string;
   DCHAT_VAPID_SUBJECT?: string;
@@ -46,6 +48,7 @@ const worker = {
       return withSecurityHeaders(
         await handleInternalScheduledRequest(request, env),
         request,
+        env,
       );
     }
 
@@ -58,7 +61,7 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
-      return withSecurityHeaders(response, request);
+      return withSecurityHeaders(response, request, env);
     }
 
     const response = await handler.fetch(request, env, ctx);
@@ -69,7 +72,7 @@ const worker = {
         }),
       );
     }
-    return withSecurityHeaders(response, request);
+    return withSecurityHeaders(response, request, env);
   },
   async scheduled(
     _controller: ScheduledController,
@@ -184,14 +187,24 @@ function isNotificationDispatchMutation(
   );
 }
 
-function withSecurityHeaders(response: Response, request: Request): Response {
+function configuredNestApiOrigin(env: Env): string {
+  if (env.DCHAT_UI_BACKEND !== "nestjs") return "";
+  try {
+    const url = new URL(env.DCHAT_NEST_API_ORIGIN?.trim() ?? "");
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+function withSecurityHeaders(response: Response, request: Request, env: Env): Response {
   const headers = new Headers(response.headers);
   const requestUrl = new URL(request.url);
   const contentSecurityPolicy = [
     "default-src 'self'",
     "base-uri 'self'",
     "child-src 'none'",
-    "connect-src 'self'",
+    `connect-src 'self'${configuredNestApiOrigin(env) ? ` ${configuredNestApiOrigin(env)}` : ""}`,
     "font-src 'self'",
     "frame-src 'none'",
     "frame-ancestors 'none'",

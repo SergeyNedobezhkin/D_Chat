@@ -42,6 +42,7 @@ services:
   web:
     environment:
       DCHAT_PUBLIC_ORIGIN: https://${DCHAT_DOMAIN:?Set DCHAT_DOMAIN in .env}
+      DCHAT_NEST_API_ORIGIN: ""
       DCHAT_SECURE_COOKIES: "true"
       DCHAT_TRUST_PROXY_HEADERS: enabled
       DCHAT_TRUST_SITES_IDENTITY: disabled
