@@ -4437,6 +4437,354 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("admin report review preserves pagination, tenant access and atomic audit", async () => {
+    const memberPassword = `Admin-review-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `admin-review-member-${randomUUID()}@example.test`,
+        displayName: `Admin review reporter ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const reviewChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Admin review group ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: member.id, role: "MEMBER" },
+          ],
+        },
+      },
+    });
+    const messages = [];
+    const reports = [];
+    const baseTime = Date.now() - 60_000;
+    for (let index = 0; index < 3; index += 1) {
+      const message = await prisma.message.create({
+        data: {
+          tenantId: tenant.id,
+          chatId: reviewChat.id,
+          senderId: user.id,
+          text: `Admin review message ${index} ${randomUUID()}`,
+        },
+      });
+      messages.push(message);
+      const createdAt = new Date(baseTime + index * 1_000);
+      reports.push(
+        await prisma.messageReport.create({
+          data: {
+            id: `report_${randomUUID()}`,
+            tenantId: tenant.id,
+            conversationId: reviewChat.id,
+            messageId: message.id,
+            reporterId: member.id,
+            reason: "harassment",
+            details: `Admin review evidence ${index} ${randomUUID()}`,
+            status: index === 2 ? "reviewing" : "open",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        }),
+      );
+    }
+    const crossTenantReport = await prisma.messageReport.create({
+      data: {
+        id: `report_${randomUUID()}`,
+        tenantId: otherTenant.id,
+        conversationId: otherChat.id,
+        messageId: otherMessage.id,
+        reporterId: otherUser.id,
+        reason: "harassment",
+        details: `Cross tenant review ${randomUUID()}`,
+      },
+    });
+    const login = async (emailAddress, accountPassword, organizationSlug) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug,
+          email: emailAddress,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const memberToken = await login(member.email, memberPassword, tenant.slug);
+    const otherAdminToken = await login(
+      otherUser.email,
+      password,
+      otherTenant.slug,
+    );
+    const list = (query = "", token = session.tokens.accessToken) =>
+      request(`/admin/reports${query}`, { token });
+    const review = (reportId, body, token = session.tokens.accessToken) =>
+      request(`/admin/reports/${reportId}`, { method: "PATCH", token, body });
+
+    assert.equal((await list("", null)).status, 401);
+    assert.equal((await review(reports[0].id, { status: "reviewing" }, null)).status, 401);
+    assert.equal((await list("", memberToken)).status, 403);
+    assert.equal(
+      (await review(reports[0].id, { status: "reviewing" }, memberToken)).status,
+      403,
+    );
+    for (const query of [
+      "?status=unknown",
+      "?reason=unknown",
+      "?cursor=not-a-cursor",
+      "?limit=0",
+      "?limit=101",
+      "?limit=1.5",
+      "?limit=abc",
+    ]) {
+      const response = await list(query);
+      assert.equal(response.status, 400, `${query}: ${JSON.stringify(response.body)}`);
+    }
+    assert.equal((await review("invalid.report", { status: "resolved" })).status, 400);
+    for (const body of [
+      {},
+      { status: "open" },
+      { status: "unknown" },
+      { status: "resolved", resolution: "x".repeat(1001) },
+      { status: "resolved", unexpected: true },
+    ]) {
+      const response = await review(reports[0].id, body);
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+    }
+    for (const reportId of [`report_${randomUUID()}`, crossTenantReport.id]) {
+      const response = await review(reportId, { status: "resolved" });
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "REPORT_NOT_FOUND");
+    }
+    const crossTenantReview = await review(
+      reports[0].id,
+      { status: "resolved" },
+      otherAdminToken,
+    );
+    assert.equal(crossTenantReview.status, 404);
+    assert.equal(crossTenantReview.body.code, "REPORT_NOT_FOUND");
+
+    const outboxBefore = await prisma.outboxEvent.count({
+      where: { tenantId: tenant.id },
+    });
+    const all = await list("?limit=100");
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.ok(all.body.reports.some((report) => report.id === reports[0].id));
+    assert.ok(!all.body.reports.some((report) => report.id === crossTenantReport.id));
+    const listed = all.body.reports.find((report) => report.id === reports[0].id);
+    assert.deepEqual(
+      Object.keys(listed).sort(),
+      [
+        "createdAt",
+        "details",
+        "id",
+        "message",
+        "reason",
+        "reporter",
+        "resolution",
+        "resolvedAt",
+        "status",
+        "updatedAt",
+      ].sort(),
+    );
+    assert.deepEqual(
+      Object.keys(listed.message).sort(),
+      ["body", "conversationId", "createdAt", "id", "senderId"].sort(),
+    );
+    assert.deepEqual(
+      Object.keys(listed.reporter).sort(),
+      ["displayName", "email", "id"].sort(),
+    );
+    assert.equal(listed.message.body, messages[0].text);
+    assert.equal(listed.message.conversationId, reviewChat.id);
+    assert.equal(listed.message.senderId, user.id);
+    assert.equal(listed.reporter.id, member.id);
+    assert.equal(listed.reporter.displayName, member.displayName);
+    assert.equal(listed.reporter.email, member.email);
+    assert.equal(listed.tenantId, undefined);
+    assert.equal(listed.reporterId, undefined);
+    assert.equal(listed.clientNonce, undefined);
+    assert.equal(listed.reviewedBy, undefined);
+
+    const otherTenantList = await list(
+      "?reason=harassment&limit=100",
+      otherAdminToken,
+    );
+    assert.equal(otherTenantList.status, 200);
+    assert.deepEqual(
+      otherTenantList.body.reports.map((report) => report.id),
+      [crossTenantReport.id],
+    );
+
+    const firstPage = await list("?reason=harassment&limit=2");
+    assert.equal(firstPage.status, 200, JSON.stringify(firstPage.body));
+    assert.deepEqual(
+      firstPage.body.reports.map((report) => report.id),
+      [reports[2].id, reports[1].id],
+    );
+    assert.ok(firstPage.body.cursor);
+    const secondPage = await list(
+      `?reason=harassment&limit=2&cursor=${encodeURIComponent(firstPage.body.cursor)}`,
+    );
+    assert.equal(secondPage.status, 200, JSON.stringify(secondPage.body));
+    assert.deepEqual(
+      secondPage.body.reports.map((report) => report.id),
+      [reports[0].id],
+    );
+    assert.equal(secondPage.body.cursor, null);
+    const openPage = await list("?reason=harassment&status=open&limit=100");
+    assert.deepEqual(
+      openPage.body.reports.map((report) => report.id),
+      [reports[1].id, reports[0].id],
+    );
+    const reviewingPage = await list(
+      "?reason=harassment&status=reviewing&limit=100",
+    );
+    assert.deepEqual(
+      reviewingPage.body.reports.map((report) => report.id),
+      [reports[2].id],
+    );
+
+    const reviewing = await review(reports[0].id, { status: "reviewing" });
+    assert.equal(reviewing.status, 200, JSON.stringify(reviewing.body));
+    assert.equal(reviewing.body.report.status, "reviewing");
+    assert.equal(reviewing.body.report.resolution, null);
+    assert.equal(reviewing.body.report.resolvedAt, null);
+    let stored = await prisma.messageReport.findUniqueOrThrow({
+      where: { id: reports[0].id },
+    });
+    assert.equal(stored.reviewedBy, user.id);
+    assert.equal(stored.resolvedAt, null);
+    let audits = await prisma.auditLog.findMany({
+      where: {
+        tenantId: tenant.id,
+        action: "admin.report.update",
+        resourceType: "message_report",
+        resourceId: reports[0].id,
+      },
+    });
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].metadata.before, "open");
+    assert.equal(audits[0].metadata.after, "reviewing");
+    assert.equal(typeof audits[0].metadata.requestId, "string");
+    assert.ok(audits[0].metadata.requestId.length > 0);
+
+    const repeated = await review(reports[0].id, { status: "reviewing" });
+    assert.equal(repeated.status, 200, JSON.stringify(repeated.body));
+    audits = await prisma.auditLog.findMany({
+      where: {
+        tenantId: tenant.id,
+        action: "admin.report.update",
+        resourceType: "message_report",
+        resourceId: reports[0].id,
+      },
+      orderBy: { occurredAt: "asc" },
+    });
+    assert.equal(audits.length, 2);
+    assert.equal(audits[1].metadata.before, "reviewing");
+    assert.equal(audits[1].metadata.after, "reviewing");
+
+    const resolved = await review(reports[1].id, { status: "resolved" });
+    assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
+    assert.equal(resolved.body.report.status, "resolved");
+    assert.equal(resolved.body.report.resolution, "Решение принято администратором");
+    assert.ok(resolved.body.report.resolvedAt);
+    stored = await prisma.messageReport.findUniqueOrThrow({
+      where: { id: reports[1].id },
+    });
+    assert.equal(stored.reviewedBy, user.id);
+    assert.ok(stored.resolvedAt);
+    const resolvedAudit = await prisma.auditLog.findFirstOrThrow({
+      where: {
+        tenantId: tenant.id,
+        action: "admin.report.update",
+        resourceType: "message_report",
+        resourceId: reports[1].id,
+      },
+    });
+    assert.equal(resolvedAudit.metadata.before, "open");
+    assert.equal(resolvedAudit.metadata.after, "resolved");
+
+    const customResolution = `Custom dismissal ${randomUUID()}`;
+    const dismissed = await review(reports[2].id, {
+      status: "dismissed",
+      resolution: `  ${customResolution}  `,
+    });
+    assert.equal(dismissed.status, 200, JSON.stringify(dismissed.body));
+    assert.equal(dismissed.body.report.status, "dismissed");
+    assert.equal(dismissed.body.report.resolution, customResolution);
+    assert.ok(dismissed.body.report.resolvedAt);
+    const dismissedAudit = await prisma.auditLog.findFirstOrThrow({
+      where: {
+        tenantId: tenant.id,
+        action: "admin.report.update",
+        resourceType: "message_report",
+        resourceId: reports[2].id,
+      },
+    });
+    assert.equal(dismissedAudit.metadata.before, "reviewing");
+    assert.equal(dismissedAudit.metadata.after, "dismissed");
+
+    const parallelInputs = [
+      { status: "reviewing" },
+      { status: "resolved", resolution: `Parallel resolved ${randomUUID()}` },
+      {
+        status: "dismissed",
+        resolution: `  Parallel dismissed ${randomUUID()}  `,
+      },
+      { status: "reviewing", resolution: null },
+    ];
+    const parallel = await Promise.all(
+      parallelInputs.map((body) => review(reports[2].id, body)),
+    );
+    assert.ok(
+      parallel.every((response) => response.status === 200),
+      JSON.stringify(parallel.map((response) => response.body)),
+    );
+    stored = await prisma.messageReport.findUniqueOrThrow({
+      where: { id: reports[2].id },
+    });
+    assert.ok(parallelInputs.some((input) => input.status === stored.status));
+    assert.equal(stored.reviewedBy, user.id);
+    if (stored.status === "reviewing") {
+      assert.equal(stored.resolution, null);
+      assert.equal(stored.resolvedAt, null);
+    } else {
+      assert.ok(stored.resolution);
+      assert.ok(stored.resolvedAt);
+    }
+    audits = await prisma.auditLog.findMany({
+      where: {
+        tenantId: tenant.id,
+        action: "admin.report.update",
+        resourceType: "message_report",
+        resourceId: reports[2].id,
+      },
+    });
+    assert.equal(audits.length, 5);
+    assert.ok(audits.every((audit) => typeof audit.metadata.requestId === "string"));
+    const remainingAfter = audits.map((audit) => audit.metadata.after);
+    const finalIndex = remainingAfter.indexOf(stored.status);
+    assert.ok(finalIndex >= 0);
+    remainingAfter.splice(finalIndex, 1);
+    assert.deepEqual(
+      audits.map((audit) => audit.metadata.before).sort(),
+      ["reviewing", ...remainingAfter].sort(),
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({ where: { tenantId: tenant.id } }),
+      outboxBefore,
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });

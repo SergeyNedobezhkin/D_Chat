@@ -1,6 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 
-type CursorKind = "chat" | "message";
+type CursorKind = "chat" | "message" | "report";
 
 interface CursorPayload {
   v: 1;
@@ -11,6 +11,7 @@ interface CursorPayload {
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RESOURCE_ID_PATTERN = /^[A-Za-z0-9:_-]{1,100}$/;
 
 export function encodeCursor(
   kind: CursorKind,
@@ -38,11 +39,15 @@ export function decodeCursor(
       Buffer.from(value, "base64url").toString("utf8"),
     ) as Partial<CursorPayload>;
     const at = new Date(payload.at ?? "");
+    const validId =
+      expectedKind === "report"
+        ? RESOURCE_ID_PATTERN.test(payload.id ?? "")
+        : UUID_PATTERN.test(payload.id ?? "");
     if (
       payload.v !== 1 ||
       payload.kind !== expectedKind ||
       !payload.id ||
-      !UUID_PATTERN.test(payload.id) ||
+      !validId ||
       Number.isNaN(at.getTime())
     ) {
       throw new Error("invalid payload");

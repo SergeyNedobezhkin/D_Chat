@@ -1,11 +1,16 @@
 import {
   MESSAGE_KINDS,
   MESSAGE_REACTION_EMOJIS,
+  MESSAGE_REPORT_REASONS,
+  MESSAGE_REPORT_STATUSES,
+  type AdminReportReviewStatus,
   type CreateChatRequest,
+  type ListAdminReportsQuery,
   type ListChatsQuery,
   type ListMessagesQuery,
   type MessageKind,
   type SendMessageRequest,
+  type UpdateAdminReportRequest,
 } from "@d-chat/contracts";
 import { Transform, Type } from "class-transformer";
 import {
@@ -97,6 +102,42 @@ export class ReportMessageDto {
   @Length(8, 100)
   @Matches(/^[A-Za-z0-9._:-]+$/)
   clientNonce?: string | null;
+}
+
+export class ListAdminReportsQueryDto implements ListAdminReportsQuery {
+  @IsOptional()
+  @IsIn([...MESSAGE_REPORT_STATUSES])
+  status?: (typeof MESSAGE_REPORT_STATUSES)[number];
+
+  @IsOptional()
+  @IsIn([...MESSAGE_REPORT_REASONS])
+  reason?: (typeof MESSAGE_REPORT_REASONS)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  cursor?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 30;
+}
+
+export class UpdateAdminReportDto implements UpdateAdminReportRequest {
+  @Transform(trim)
+  @IsIn(["reviewing", "resolved", "dismissed"])
+  status!: AdminReportReviewStatus;
+
+  @ValidateIf(
+    (_object, value) => value !== undefined && value !== null && value !== "",
+  )
+  @Transform(trim)
+  @IsString()
+  @Length(1, 1000)
+  resolution?: string | null;
 }
 
 export class UpdateConversationNotificationPreferencesDto {

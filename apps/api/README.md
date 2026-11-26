@@ -22,7 +22,8 @@ workspaces and shared `@d-chat/contracts` package.
 - Message reactions with an emoji allowlist, per-viewer aggregates, nonce/payload-hash
   idempotency, and atomic audit/outbox records.
 - Message reports with tenant/member isolation, self-report prevention, repeat
-  deduplication, and atomic audit records.
+  deduplication, and atomic audit records. Owner/admin report listing includes
+  filters and keyset pagination; review updates are serialized and audited atomically.
 - Authenticated Socket.IO namespace `/chat` with tenant-qualified rooms and
   the official Redis adapter for cross-replica fan-out.
 - Runtime per-tenant limits stored in Redis and editable by tenant
@@ -100,6 +101,8 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `DELETE` | `/conversations/:conversationId/pin` | Access token + pin management |
 | `POST` | `/conversations/:conversationId/messages/:messageId/reactions` | Access token + posting membership |
 | `POST` | `/messages/:messageId/report` | Access token + membership |
+| `GET` | `/admin/reports?status=&reason=&cursor=&limit=` | Owner/admin |
+| `PATCH` | `/admin/reports/:reportId` | Owner/admin |
 | `POST` | `/chats` | Access token |
 | `GET` | `/chats` | Access token + membership |
 | `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
@@ -195,7 +198,8 @@ npm run api:test:integration
 сбой доставки, вход, refresh rotation, logout/revoke и replay defense, текущий
 пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, личные
 pins, настройки уведомлений чата, pinned topics и реакции с nonce/payload hash,
-агрегатами и параллельными toggle, жалобы с дедупликацией и tenant limits в Redis.
+агрегатами и параллельными toggle, жалобы с дедупликацией, admin review с
+пагинацией и параллельными PATCH и tenant limits в Redis.
 Тестовый mail capture доступен только во внутренней
 Docker-сети и не отправляет реальные письма. Override не используется обычным
 запуском. Тест не предназначен для внешней или production БД.

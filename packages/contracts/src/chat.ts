@@ -91,6 +91,52 @@ export interface ReportMessageResponse {
   deduplicated: boolean;
 }
 
+export interface AdminReportView {
+  id: string;
+  reason: MessageReportReason;
+  details: string | null;
+  status: MessageReportStatus;
+  resolution: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  message: {
+    id: string;
+    body: string;
+    conversationId: string;
+    senderId: string | null;
+    createdAt: string;
+  };
+  reporter: {
+    id: string;
+    displayName: string;
+    email: string;
+  };
+}
+
+export interface ListAdminReportsQuery {
+  status?: MessageReportStatus;
+  reason?: MessageReportReason;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ListAdminReportsResponse {
+  reports: AdminReportView[];
+  cursor: string | null;
+}
+
+export type AdminReportReviewStatus = Exclude<MessageReportStatus, "open">;
+
+export interface UpdateAdminReportRequest {
+  status: AdminReportReviewStatus;
+  resolution?: string | null;
+}
+
+export interface UpdateAdminReportResponse {
+  report: AdminReportView;
+}
+
 export interface ChatParticipant {
   userId: string;
   displayName: string;
