@@ -153,6 +153,9 @@ after(async () => {
       await transaction.conversationNotificationPreference.deleteMany({
         where: { tenantId: currentTenant.id },
       });
+      await transaction.globalNotificationPreference.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.userConversationPin.deleteMany({
         where: { tenantId: currentTenant.id },
       });
@@ -3263,6 +3266,137 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       }),
       auditBefore + replacements.length + 4,
     );
+  });
+
+  await t.test("global notification preferences preserve defaults, partial updates and tenant isolation", async () => {
+    const path = "/notifications/preferences";
+    const get = (token = session.tokens.accessToken) => request(path, { token });
+    const patch = (body, token = session.tokens.accessToken) =>
+      request(path, { method: "PATCH", token, body });
+    const defaults = {
+      pushEnabled: true,
+      messageNotifications: true,
+      callNotifications: true,
+      showPreviews: false,
+      soundEnabled: true,
+      updatedAt: null,
+    };
+    assert.equal((await get(null)).status, 401);
+    assert.equal((await patch({ pushEnabled: false }, null)).status, 401);
+
+    await prisma.globalNotificationPreference.create({
+      data: {
+        tenantId: otherTenant.id,
+        userId: otherUser.id,
+        pushEnabled: false,
+        messageNotifications: false,
+        callNotifications: false,
+        showPreviews: true,
+        soundEnabled: false,
+      },
+    });
+    assert.deepEqual((await get()).body, { preferences: defaults });
+
+    const invalidBodies = [
+      {},
+      { pushEnabled: null },
+      { messageNotifications: "yes" },
+      { callNotifications: 0 },
+      { showPreviews: [] },
+      { soundEnabled: {} },
+      { unexpected: true },
+    ];
+    for (const body of invalidBodies) {
+      const response = await patch(body);
+      assert.equal(response.status, 400, `${JSON.stringify(body)} -> ${JSON.stringify(response.body)}`);
+    }
+    assert.equal((await patch({})).body.code, "NOTIFICATION_PREFERENCES_PATCH_EMPTY");
+    assert.equal(
+      await prisma.globalNotificationPreference.count({
+        where: { tenantId: tenant.id, userId: user.id },
+      }),
+      0,
+    );
+
+    const auditBefore = await prisma.auditLog.count({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "notification.preferences.updated",
+        resourceId: user.id,
+      },
+    });
+    const first = await patch({ pushEnabled: false, showPreviews: true });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual(first.body.preferences, {
+      pushEnabled: false,
+      messageNotifications: true,
+      callNotifications: true,
+      showPreviews: true,
+      soundEnabled: true,
+      updatedAt: first.body.preferences.updatedAt,
+    });
+    assert.ok(first.body.preferences.updatedAt);
+    assert.equal(first.body.preferences.tenantId, undefined);
+    assert.equal(first.body.preferences.userId, undefined);
+    assert.deepEqual((await get()).body, first.body);
+
+    const second = await patch({ messageNotifications: false });
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.preferences.pushEnabled, false);
+    assert.equal(second.body.preferences.messageNotifications, false);
+    assert.equal(second.body.preferences.showPreviews, true);
+    assert.equal((await patch({ soundEnabled: true })).status, 200);
+
+    const parallel = await Promise.all([
+      patch({ callNotifications: false }),
+      patch({ soundEnabled: false }),
+    ]);
+    for (const response of parallel) {
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+    }
+    const merged = await get();
+    assert.equal(merged.body.preferences.pushEnabled, false);
+    assert.equal(merged.body.preferences.messageNotifications, false);
+    assert.equal(merged.body.preferences.callNotifications, false);
+    assert.equal(merged.body.preferences.showPreviews, true);
+    assert.equal(merged.body.preferences.soundEnabled, false);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "notification.preferences.updated",
+          resourceId: user.id,
+        },
+      }),
+      auditBefore + 5,
+    );
+    const changedFieldsAudit = await prisma.auditLog.findFirstOrThrow({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "notification.preferences.updated",
+        resourceId: user.id,
+        metadata: { path: ["changedFields"], equals: ["pushEnabled", "showPreviews"] },
+      },
+    });
+    assert.equal(changedFieldsAudit.resourceType, "user");
+    const isolated = await prisma.globalNotificationPreference.findUniqueOrThrow({
+      where: {
+        tenantId_userId: { tenantId: otherTenant.id, userId: otherUser.id },
+      },
+    });
+    assert.equal(isolated.pushEnabled, false);
+    assert.equal(isolated.showPreviews, true);
+    assert.equal(isolated.soundEnabled, false);
+    assert.equal(
+      await prisma.globalNotificationPreference.count({
+        where: { tenantId: { in: [tenant.id, otherTenant.id] } },
+      }),
+      2,
+    );
+    assert.equal((await request("/auth/me", { token: session.tokens.accessToken })).status, 200);
   });
 
   await t.test("conversation notification preferences validate, normalize and reset atomically", async () => {

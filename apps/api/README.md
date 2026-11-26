@@ -97,6 +97,8 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `POST` | `/auth/sessions/revoke-all` | Access token |
 | `GET` | `/profile` | Access token |
 | `PATCH` | `/profile` | Access token |
+| `GET` | `/notifications/preferences` | Access token |
+| `PATCH` | `/notifications/preferences` | Access token |
 | `GET` | `/pinned-conversations` | Access token + membership |
 | `PUT` | `/pinned-conversations` | Access token + membership |
 | `GET` | `/conversations/:conversationId/notification-preferences` | Access token + membership |

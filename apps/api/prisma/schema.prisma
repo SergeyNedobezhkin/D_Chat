@@ -95,6 +95,7 @@ model Tenant {
   conversationPins        UserConversationPin[]
   conversationTopics      ConversationPin[]
   notificationPreferences ConversationNotificationPreference[]
+  globalNotificationPreferences GlobalNotificationPreference[]
   messages                Message[]
   messageReads            MessageRead[]
   messageReactions        MessageReaction[]
@@ -127,6 +128,7 @@ model User {
   conversationPins        UserConversationPin[]
   pinnedMessages          ConversationPin[]                    @relation("ConversationPinCreator")
   notificationPreferences ConversationNotificationPreference[]
+  globalNotificationPreference GlobalNotificationPreference?
   createdChats            Chat[]                               @relation("CreatedChats")
   sentMessages            Message[]                            @relation("SentMessages")
   messageReads            MessageRead[]
@@ -238,6 +240,21 @@ model UserConversationPin {
 
   @@id([userId, chatId])
   @@unique([tenantId, userId, position])
+}
+
+model GlobalNotificationPreference {
+  tenantId             String   @db.Uuid
+  userId               String   @db.Uuid
+  pushEnabled          Boolean  @default(true)
+  messageNotifications Boolean  @default(true)
+  callNotifications    Boolean  @default(true)
+  showPreviews         Boolean  @default(false)
+  soundEnabled         Boolean  @default(true)
+  updatedAt            DateTime @updatedAt
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                 User     @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, userId])
 }
 
 model ConversationNotificationPreference {

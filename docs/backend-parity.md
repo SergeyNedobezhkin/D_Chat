@@ -24,7 +24,7 @@
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
 | Вложения и media | Upload/download/delete, avatar | Только типы сообщений; нет media API | Отдельный этап после сообщений |
 | Звонки | P2P signaling, история, TURN credentials | Нет | Отдельный этап |
-| Уведомления | Preferences, subscriptions, Web Push | Нет | Отдельный этап |
+| Уведомления | Preferences, subscriptions, Web Push | Глобальные `GET/PATCH /notifications/preferences`: пять boolean-настроек, defaults, tenant/user isolation, сериализация partial updates и атомарный audit; subscriptions и Web Push не перенесены | Push-доставка — отдельный этап |
 | Tenant/RBAC | Tenant-scoped session и membership | Tenant-scoped JWT, RBAC и membership | Сохранить и проверять во всех этапах |
 | Tenant limits | Нет эквивалентного NestJS policy API | Redis-backed limits для owner/admin | Уже есть в NestJS |
 | CRM/outbox | Метаданные и продуктовый outbox | Transactional outbox, Redis Stream, retry | Сохранить; нужен внешний consumer |
