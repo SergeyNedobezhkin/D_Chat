@@ -143,6 +143,7 @@ backend. Миграция backend является текущим направл
 - Добавлены `app/backend.ts` и `DCHAT_UI_BACKEND=edge`; Edge login/logout/providers/bootstrap/messages работают через адаптер.
 - За `DCHAT_UI_BACKEND=nestjs` добавлен read-only preview: bearer login/logout, refresh/me, список чатов, pins и история с нормализацией ответов.
 - Access token хранится в памяти, refresh token — в `sessionStorage`; параллельные 401 используют один refresh и один retry.
+- Исправлено восстановление сессии: атомарная refresh-транзакция получила timeout 15 секунд; при temporary 5xx/network ошибках refresh token сохраняется, при 401/403 или некорректной session payload удаляется.
 - Отключены неподключённые mutations и разделы; поиск, выбор чата, история, копирование и выход сохранены. Регистрация и OAuth остаются на Edge.
 - CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только в NestJS-режиме; production по умолчанию остаётся на Edge.
 
@@ -166,6 +167,8 @@ backend. Миграция backend является текущим направл
 - Read-only UI preview: полный регресс 166/166, сборки, lint и typecheck успешны; integration — 48 сценариев и 49/49 TAP-проверок.
 - В браузере проверены NestJS login, direct chat, порядок сообщений, read-only guards, refresh/me после перезагрузки и logout 204 с очисткой token; обращений к Edge API не было.
 - Edge rollback проверен на прежней сессии и чате с рабочим composer; 4 контейнера healthy, 5 HTTP-проверок возвращают 200. Временный tenant и mail capture удалены.
+- Исправление refresh: полный регресс 167/167, сборки, lint и typecheck успешны; integration — 48 сценариев, 49 TAP-проверок, 48 passed и 1 ожидаемый skip первичного owner bootstrap на непустой базе.
+- Пять перезагрузок NestJS UI и контрольная перезагрузка после integration сохранили сессию и открыли чат без формы входа. Обычные 4 контейнера healthy, 5 HTTP-проверок возвращают 200, свежих P2028 нет; mail capture удалён, ручной preview tenant сохранён, активен `DCHAT_UI_BACKEND=nestjs`.
 
 ## Следующее действие
 

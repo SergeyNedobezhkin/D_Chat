@@ -40,8 +40,9 @@
   использует адаптер. `nestjs` включает read-only preview: login/logout, refresh/me,
   список чатов, pins и историю; производственный контур по умолчанию не переключён.
 - NestJS access token хранится в памяти, refresh token — в `sessionStorage`;
-  параллельные 401 используют общий refresh и один retry. Неподключённые mutations
-  и разделы отключены, регистрация/OAuth остаются на Edge.
+  параллельные 401 используют общий refresh и один retry. При temporary 5xx/network
+  ошибках refresh token сохраняется, при 401/403 или некорректной session payload
+  удаляется. Неподключённые mutations и разделы отключены, регистрация/OAuth остаются на Edge.
 - CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только при
   `DCHAT_UI_BACKEND=nestjs`; при откате на Edge остаётся `connect-src 'self'`.
 - Модели чатов и сообщений различаются. Общие контракты `@d-chat/contracts`

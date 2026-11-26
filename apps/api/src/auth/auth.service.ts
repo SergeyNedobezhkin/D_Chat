@@ -160,7 +160,7 @@ export class AuthService {
         data: { replacedById: replacementId },
       });
       return true;
-    });
+    }, { timeout: 15_000 });
 
     if (!rotated) {
       await this.revokeCompromisedFamily(

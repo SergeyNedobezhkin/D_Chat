@@ -240,9 +240,13 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
           signal,
         });
         const payload = (await response.json().catch(() => ({}))) as NestSession;
-        if (!response.ok || !payload.tokens?.accessToken || !payload.user) {
-          clearSession();
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) clearSession();
           throw new Error("NestJS session refresh was rejected");
+        }
+        if (!payload.tokens?.accessToken || !payload.user) {
+          clearSession();
+          throw new Error("NestJS session refresh returned an invalid session");
         }
         applySession(payload);
       } finally {

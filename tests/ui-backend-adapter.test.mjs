@@ -211,3 +211,33 @@ test("parallel 401 responses share one refresh and retry once", async (t) => {
     "Bearer fresh-access",
   ]);
 });
+
+test("refresh preserves the token on transient failures and clears it on rejection", async (t) => {
+  let refreshStatus = 503;
+  const storage = mockBrowser(t, async (url) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/auth/refresh")) {
+      return Response.json({ code: "REFRESH_FAILED" }, { status: refreshStatus });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const options = {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  };
+  const adapter = createBackendAdapter("nestjs", options);
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+
+  const afterReload = createBackendAdapter("nestjs", options);
+  await assert.rejects(afterReload.getSession(), /refresh was rejected/u);
+  assert.equal(storage.get("dchat:nestjs:refresh-token:v1"), "refresh-1");
+
+  refreshStatus = 401;
+  const afterRejectedRefresh = createBackendAdapter("nestjs", options);
+  await assert.rejects(afterRejectedRefresh.getSession(), /refresh was rejected/u);
+  assert.equal(storage.has("dchat:nestjs:refresh-token:v1"), false);
+});
