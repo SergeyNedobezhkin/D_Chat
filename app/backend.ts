@@ -487,8 +487,11 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         const session = await this.getSession();
         if (!session) return normalizedError({ code: "UNAUTHORIZED" }, 401);
       }
+      const conversationLimit = 50;
+      const previewMessageLimit = 30;
+      const memberPreviewLimit = 100;
       const [chatsResponse, pinsResponse] = await Promise.all([
-        request("/chats/page?limit=50", { signal }),
+        request(`/chats/page?limit=${conversationLimit}`, { signal }),
         request("/pinned-conversations", { signal }),
       ]);
       if (!chatsResponse.ok) return chatsResponse;
@@ -501,14 +504,23 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         { pinnedConversationIds: string[] },
       ];
       const conversations = chatPage.items.map(normalizeChat);
+      const previewedChats = chatPage.items.slice(0, 6);
       const messageResponses = await Promise.all(
-        chatPage.items.slice(0, 6).map((chat) => messagePage(chat.id, null, 30, signal)),
+        previewedChats.map((chat) =>
+          messagePage(chat.id, null, previewMessageLimit, signal),
+        ),
       );
       const failedMessage = messageResponses.find((response) => !response.ok);
       if (failedMessage) return failedMessage;
       const messagePayloads = (await Promise.all(
         messageResponses.map((response) => response.json()),
       )) as Array<{ messages: unknown[] }>;
+      const messagesByConversation: Record<string, unknown[]> = Object.fromEntries(
+        chatPage.items.map((chat) => [chat.id, []]),
+      );
+      previewedChats.forEach((chat, index) => {
+        messagesByConversation[chat.id] = messagePayloads[index]!.messages;
+      });
       const currentViewer = viewer!;
       const roles = currentViewer.roles.map((role) => role.toLowerCase());
       return Response.json({
@@ -521,12 +533,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
           isAdmin: roles.includes("owner") || roles.includes("admin"),
         },
         conversations,
-        messagesByConversation: Object.fromEntries(
-          chatPage.items.slice(0, 6).map((chat, index) => [
-            chat.id,
-            messagePayloads[index]!.messages,
-          ]),
-        ),
+        messagesByConversation,
         featureFlags: {
           calls: false,
           voice_messages: false,
@@ -536,6 +543,13 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         },
         pinnedConversationIds: pins.pinnedConversationIds,
         cursor: chatPage.nextCursor,
+        conversationPage: {
+          limit: conversationLimit,
+          hasMore: chatPage.nextCursor !== null,
+          previewMessageLimit,
+          memberPreviewLimit,
+          previewedConversationIds: previewedChats.map((chat) => chat.id),
+        },
       });
     },
     getMessages(conversationId, cursor, limit) {

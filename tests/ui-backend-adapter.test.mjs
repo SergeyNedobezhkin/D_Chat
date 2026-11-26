@@ -241,3 +241,121 @@ test("refresh preserves the token on transient failures and clears it on rejecti
   await assert.rejects(afterRejectedRefresh.getSession(), /refresh was rejected/u);
   assert.equal(storage.has("dchat:nestjs:refresh-token:v1"), false);
 });
+
+test("NestJS workspace exposes chat pagination and bounded initial history", async (t) => {
+  const messageRequests = [];
+  const chats = Array.from({ length: 7 }, (_, index) => ({
+    id: `chat-${index + 1}`,
+    type: "GROUP",
+    title: `Чат ${index + 1} — 🚀`,
+    avatarUrl: null,
+    unreadCount: index,
+    lastMessage: null,
+    participants: [
+      { userId: user.id, displayName: user.displayName, avatarUrl: null, role: "OWNER", canPost: true },
+    ],
+    crmLink: null,
+    updatedAt: `2026-11-26T10:0${index}:00.000Z`,
+  }));
+  mockBrowser(t, async (url) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/chats/page?limit=50")) {
+      return Response.json({ items: chats, nextCursor: "chat-page-2" });
+    }
+    if (url.endsWith("/pinned-conversations")) {
+      return Response.json({ pinnedConversationIds: ["chat-7"] });
+    }
+    const messageMatch = url.match(/\/chats\/(chat-\d+)\/messages\?limit=30$/u);
+    if (messageMatch) {
+      messageRequests.push(messageMatch[1]);
+      return Response.json({ items: [], nextCursor: null });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  const response = await adapter.getWorkspace();
+  const workspace = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(workspace.conversations.length, 7);
+  assert.equal(workspace.cursor, "chat-page-2");
+  assert.deepEqual(workspace.conversationPage, {
+    limit: 50,
+    hasMore: true,
+    previewMessageLimit: 30,
+    memberPreviewLimit: 100,
+    previewedConversationIds: ["chat-1", "chat-2", "chat-3", "chat-4", "chat-5", "chat-6"],
+  });
+  assert.deepEqual(messageRequests.sort(), ["chat-1", "chat-2", "chat-3", "chat-4", "chat-5", "chat-6"]);
+  assert.deepEqual(Object.keys(workspace.messagesByConversation).sort(), chats.map((chat) => chat.id));
+  assert.deepEqual(workspace.messagesByConversation["chat-7"], []);
+  assert.deepEqual(workspace.pinnedConversationIds, ["chat-7"]);
+});
+
+test("NestJS message pages preserve cursor encoding and chronological order", async (t) => {
+  const messageCalls = [];
+  const olderCursor = "older / страница?&=";
+  const message = (id, text, createdAt) => ({
+    id,
+    chatId: "chat-1",
+    senderId: user.id,
+    kind: "TEXT",
+    text,
+    replyToMessageId: null,
+    forwardedFromMessageId: null,
+    reactions: [],
+    createdAt,
+    editedAt: null,
+    deletedAt: null,
+  });
+  mockBrowser(t, async (url) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.includes("/chats/chat-1/messages")) {
+      const parsed = new URL(url);
+      messageCalls.push(parsed.searchParams.get("cursor"));
+      if (!parsed.searchParams.has("cursor")) {
+        assert.equal(parsed.searchParams.get("limit"), "2");
+        return Response.json({
+          items: [
+            message("message-3", "Новейшее 🚀", "2026-11-26T10:03:00.000Z"),
+            message("message-2", "Среднее", "2026-11-26T10:02:00.000Z"),
+          ],
+          nextCursor: olderCursor,
+        });
+      }
+      assert.equal(parsed.searchParams.get("cursor"), olderCursor);
+      assert.equal(parsed.searchParams.get("limit"), "1");
+      return Response.json({
+        items: [message("message-1", "Самое раннее", "2026-11-26T10:01:00.000Z")],
+        nextCursor: null,
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  const latest = await (await adapter.getMessages("chat-1", null, 2)).json();
+  const older = await (await adapter.getMessages("chat-1", latest.cursor, 1)).json();
+
+  assert.deepEqual(latest.messages.map((item) => item.id), ["message-2", "message-3"]);
+  assert.equal(latest.messages[1].body, "Новейшее 🚀");
+  assert.equal(latest.cursor, olderCursor);
+  assert.deepEqual(older.messages.map((item) => item.id), ["message-1"]);
+  assert.equal(older.cursor, null);
+  assert.deepEqual(messageCalls, [null, olderCursor]);
+});

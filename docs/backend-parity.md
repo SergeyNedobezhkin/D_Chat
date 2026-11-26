@@ -43,6 +43,9 @@
   параллельные 401 используют общий refresh и один retry. При temporary 5xx/network
   ошибках refresh token сохраняется, при 401/403 или некорректной session payload
   удаляется. Неподключённые mutations и разделы отключены, регистрация/OAuth остаются на Edge.
+- Workspace NestJS передаёт `conversationPage` с limit 50, hasMore, шестью preview
+  по 30 сообщений и cursor следующей страницы. Для чатов вне preview возвращается
+  пустая начальная история; сообщения загружаются страницами по cursor в хронологическом порядке.
 - CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только при
   `DCHAT_UI_BACKEND=nestjs`; при откате на Edge остаётся `connect-src 'self'`.
 - Модели чатов и сообщений различаются. Общие контракты `@d-chat/contracts`
