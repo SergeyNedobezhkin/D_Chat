@@ -156,6 +156,9 @@ after(async () => {
       await transaction.globalNotificationPreference.deleteMany({
         where: { tenantId: currentTenant.id },
       });
+      await transaction.contact.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.userConversationPin.deleteMany({
         where: { tenantId: currentTenant.id },
       });
@@ -3395,6 +3398,146 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
         where: { tenantId: { in: [tenant.id, otherTenant.id] } },
       }),
       2,
+    );
+    assert.equal((await request("/auth/me", { token: session.tokens.accessToken })).status, 200);
+  });
+
+  await t.test("contacts preserve native directory fields, tenant access and atomic audit", async () => {
+    const contactMarker = randomUUID().slice(0, 8);
+    const passwordHash = await argon2.hash(`Contacts-${randomUUID()}-password`);
+    const createAccount = (label, status = "ACTIVE") =>
+      prisma.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: `${label}-${randomUUID()}@example.test`,
+          displayName: `${label} ${contactMarker}`,
+          passwordHash,
+          roles: ["EMPLOYEE"],
+          status,
+        },
+      });
+    const alpha = await createAccount("contact-alpha");
+    const beta = await createAccount("contact-beta");
+    const suspended = await createAccount("contact-suspended", "SUSPENDED");
+    const list = (suffix = "", token = session.tokens.accessToken) =>
+      request(`/contacts${suffix}`, { token });
+    const add = (userId, token = session.tokens.accessToken) =>
+      request("/contacts", { method: "POST", token, body: { userId } });
+    const remove = (userId, token = session.tokens.accessToken) =>
+      request(`/contacts?userId=${encodeURIComponent(userId)}`, { method: "DELETE", token });
+
+    assert.equal((await list("", null)).status, 401);
+    assert.equal((await add(alpha.id, null)).status, 401);
+    assert.equal((await remove(alpha.id, null)).status, 401);
+    assert.deepEqual((await list()).body, { contacts: [] });
+    for (const limit of ["0", "101", "1.5", "abc"]) {
+      assert.equal((await list(`?limit=${limit}`)).status, 400);
+    }
+    assert.equal((await list(`?q=${"x".repeat(101)}`)).status, 400);
+    assert.equal(
+      (await request("/contacts", {
+        method: "POST",
+        token: session.tokens.accessToken,
+        body: {},
+      })).status,
+      400,
+    );
+    assert.equal((await add("not-a-uuid")).status, 400);
+    assert.equal((await add(user.id)).status, 409);
+    assert.equal((await add(user.id)).body.code, "CONTACT_SELF");
+    for (const userId of [randomUUID(), otherUser.id, suspended.id]) {
+      const response = await add(userId);
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "USER_NOT_FOUND");
+    }
+
+    const first = await add(alpha.id);
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.deepEqual(first.body.contact, {
+      id: alpha.id,
+      email: alpha.email,
+      displayName: alpha.displayName,
+      avatarUrl: null,
+      roles: ["EMPLOYEE"],
+      status: "ACTIVE",
+      lastSeenAt: null,
+      isContact: true,
+    });
+    assert.equal(first.body.contact.accountType, undefined);
+    assert.equal(first.body.contact.jobTitle, undefined);
+    assert.equal(first.body.contact.passwordHash, undefined);
+    assert.equal(first.body.contact.tokenVersion, undefined);
+    assert.equal((await add(alpha.id)).status, 201);
+    assert.equal(
+      await prisma.contact.count({
+        where: { tenantId: tenant.id, ownerUserId: user.id, contactUserId: alpha.id },
+      }),
+      1,
+    );
+
+    const parallel = await Promise.all([add(beta.id), add(beta.id)]);
+    for (const response of parallel) {
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+    }
+    assert.equal(
+      await prisma.contact.count({
+        where: { tenantId: tenant.id, ownerUserId: user.id, contactUserId: beta.id },
+      }),
+      1,
+    );
+    const both = await list(`?q=${contactMarker}`);
+    assert.equal(both.status, 200, JSON.stringify(both.body));
+    assert.deepEqual(
+      both.body.contacts.map((contact) => contact.id),
+      [alpha.id, beta.id],
+    );
+    assert.equal((await list(`?q=${contactMarker}&limit=1`)).body.contacts.length, 1);
+    assert.deepEqual(
+      (await list(`?q=${encodeURIComponent(alpha.displayName.toUpperCase())}`)).body.contacts.map((contact) => contact.id),
+      [alpha.id],
+    );
+    assert.deepEqual(
+      (await list(`?q=${encodeURIComponent(beta.email)}`)).body.contacts.map((contact) => contact.id),
+      [beta.id],
+    );
+    assert.deepEqual((await list("?q=no-such-contact")).body, { contacts: [] });
+    assert.equal(
+      await prisma.auditLog.count({
+        where: { tenantId: tenant.id, actorId: user.id, action: "contact.add" },
+      }),
+      4,
+    );
+
+    assert.equal((await remove("not-a-uuid")).status, 400);
+    assert.equal(
+      (await request("/contacts", { method: "DELETE", token: session.tokens.accessToken })).status,
+      400,
+    );
+    assert.deepEqual((await remove(randomUUID())).body, { removed: true });
+    assert.deepEqual((await remove(alpha.id)).body, { removed: true });
+    assert.deepEqual((await remove(alpha.id)).body, { removed: true });
+    assert.deepEqual(
+      (await list(`?q=${contactMarker}`)).body.contacts.map((contact) => contact.id),
+      [beta.id],
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: { tenantId: tenant.id, actorId: user.id, action: "contact.remove" },
+      }),
+      3,
+    );
+
+    await prisma.user.update({
+      where: { id: beta.id },
+      data: { status: "SUSPENDED" },
+    });
+    assert.deepEqual((await list(`?q=${contactMarker}`)).body, { contacts: [] });
+    assert.equal((await add(beta.id)).status, 404);
+    assert.equal(
+      await prisma.contact.count({
+        where: { tenantId: tenant.id, ownerUserId: user.id },
+      }),
+      1,
     );
     assert.equal((await request("/auth/me", { token: session.tokens.accessToken })).status, 200);
   });

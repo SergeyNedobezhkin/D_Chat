@@ -12,6 +12,7 @@ import { validateEnvironment } from "./config/environment";
 import { DatabaseModule } from "./database/database.module";
 import { HealthModule } from "./health/health.module";
 import { ChatModule } from "./modules/chat/chat.module";
+import { ContactsModule } from "./modules/contacts/contacts.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
 import { OutboxModule } from "./outbox/outbox.module";
 import { RealtimeModule } from "./realtime/realtime.module";
@@ -37,6 +38,7 @@ import { TenantLimitsModule } from "./tenant-limits/tenant-limits.module";
     OutboxModule,
     AuthModule,
     ChatModule,
+    ContactsModule,
     NotificationsModule,
     RealtimeModule,
     HealthModule,

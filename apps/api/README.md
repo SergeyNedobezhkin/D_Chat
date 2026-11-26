@@ -99,6 +99,9 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `PATCH` | `/profile` | Access token |
 | `GET` | `/notifications/preferences` | Access token |
 | `PATCH` | `/notifications/preferences` | Access token |
+| `GET` | `/contacts?q=&limit=` | Access token |
+| `POST` | `/contacts` | Access token + active user in the same tenant |
+| `DELETE` | `/contacts?userId=` | Access token |
 | `GET` | `/pinned-conversations` | Access token + membership |
 | `PUT` | `/pinned-conversations` | Access token + membership |
 | `GET` | `/conversations/:conversationId/notification-preferences` | Access token + membership |
