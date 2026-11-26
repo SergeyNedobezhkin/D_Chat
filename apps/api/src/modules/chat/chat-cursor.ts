@@ -1,6 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 
-type CursorKind = "chat" | "message" | "report";
+type CursorKind = "chat" | "message" | "report" | "audit";
 
 interface CursorPayload {
   v: 1;

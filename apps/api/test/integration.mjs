@@ -4785,6 +4785,173 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("admin audit list preserves filters, pagination and tenant isolation", async () => {
+    const memberPassword = `Admin-audit-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `admin-audit-member-${randomUUID()}@example.test`,
+        displayName: `Admin audit member ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const action = `admin.audit.fixture.${randomUUID()}`;
+    const baseTime = Date.now() - 30_000;
+    const entries = [];
+    for (let index = 0; index < 3; index += 1) {
+      entries.push(
+        await prisma.auditLog.create({
+          data: {
+            tenantId: tenant.id,
+            actorId: index === 0 ? user.id : index === 1 ? member.id : null,
+            action,
+            resourceType: index === 1 ? "message" : "message_report",
+            resourceId:
+              index === 2 ? null : `audit-resource-${index}-${randomUUID()}`,
+            metadata: {
+              fixture: marker,
+              sequence: index,
+              nested: { safe: true },
+            },
+            occurredAt: new Date(baseTime + index * 1_000),
+          },
+        }),
+      );
+    }
+    const crossTenantEntry = await prisma.auditLog.create({
+      data: {
+        tenantId: otherTenant.id,
+        actorId: otherUser.id,
+        action,
+        resourceType: "message_report",
+        resourceId: `cross-tenant-${randomUUID()}`,
+        metadata: { fixture: marker, crossTenant: true },
+      },
+    });
+    const login = async (emailAddress, accountPassword, organizationSlug) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug,
+          email: emailAddress,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const memberToken = await login(member.email, memberPassword, tenant.slug);
+    const otherAdminToken = await login(
+      otherUser.email,
+      password,
+      otherTenant.slug,
+    );
+    const list = (query = "", token = session.tokens.accessToken) =>
+      request(`/admin/audit${query}`, { token });
+
+    assert.equal((await list("", null)).status, 401);
+    assert.equal((await list("", memberToken)).status, 403);
+    for (const query of [
+      `?action=${"x".repeat(101)}`,
+      "?action=%20%20",
+      "?actorId=not-a-uuid",
+      "?cursor=not-a-cursor",
+      "?limit=0",
+      "?limit=101",
+      "?limit=1.5",
+      "?unexpected=true",
+    ]) {
+      const response = await list(query);
+      assert.equal(response.status, 400, `${query}: ${JSON.stringify(response.body)}`);
+    }
+
+    const all = await list(`?action=${action}&limit=100`);
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.deepEqual(
+      all.body.entries.map((entry) => entry.id),
+      [entries[2].id, entries[1].id, entries[0].id],
+    );
+    assert.ok(!all.body.entries.some((entry) => entry.id === crossTenantEntry.id));
+    assert.equal(all.body.cursor, null);
+    for (const entry of all.body.entries) {
+      assert.deepEqual(
+        Object.keys(entry).sort(),
+        [
+          "action",
+          "actorEmail",
+          "actorId",
+          "actorName",
+          "conversationId",
+          "entityId",
+          "entityType",
+          "id",
+          "metadata",
+          "occurredAt",
+        ].sort(),
+      );
+      assert.equal(entry.tenantId, undefined);
+      assert.equal(entry.ipAddress, undefined);
+      assert.equal(entry.userAgent, undefined);
+      assert.equal(entry.conversationId, null);
+      assert.equal(entry.metadata.fixture, marker);
+      assert.deepEqual(entry.metadata.nested, { safe: true });
+    }
+    assert.equal(all.body.entries[2].actorId, user.id);
+    assert.equal(all.body.entries[2].actorName, user.displayName);
+    assert.equal(all.body.entries[2].actorEmail, user.email);
+    assert.equal(all.body.entries[2].entityType, "message_report");
+    assert.equal(all.body.entries[2].entityId, entries[0].resourceId);
+    assert.equal(all.body.entries[2].metadata.sequence, 0);
+    assert.equal(all.body.entries[1].actorId, member.id);
+    assert.equal(all.body.entries[1].actorName, member.displayName);
+    assert.equal(all.body.entries[1].actorEmail, member.email);
+    assert.equal(all.body.entries[1].entityType, "message");
+    assert.equal(all.body.entries[0].actorId, null);
+    assert.equal(all.body.entries[0].actorName, null);
+    assert.equal(all.body.entries[0].actorEmail, null);
+    assert.equal(all.body.entries[0].entityId, null);
+
+    const firstPage = await list(`?action=${action}&limit=2`);
+    assert.equal(firstPage.status, 200, JSON.stringify(firstPage.body));
+    assert.deepEqual(
+      firstPage.body.entries.map((entry) => entry.id),
+      [entries[2].id, entries[1].id],
+    );
+    assert.ok(firstPage.body.cursor);
+    const secondPage = await list(
+      `?action=${action}&limit=2&cursor=${encodeURIComponent(firstPage.body.cursor)}`,
+    );
+    assert.equal(secondPage.status, 200, JSON.stringify(secondPage.body));
+    assert.deepEqual(
+      secondPage.body.entries.map((entry) => entry.id),
+      [entries[0].id],
+    );
+    assert.equal(secondPage.body.cursor, null);
+
+    for (const [actorId, expectedId] of [
+      [user.id, entries[0].id],
+      [member.id, entries[1].id],
+    ]) {
+      const filtered = await list(`?action=${action}&actorId=${actorId}`);
+      assert.equal(filtered.status, 200, JSON.stringify(filtered.body));
+      assert.deepEqual(
+        filtered.body.entries.map((entry) => entry.id),
+        [expectedId],
+      );
+    }
+    const missingActor = await list(`?action=${action}&actorId=${randomUUID()}`);
+    assert.deepEqual(missingActor.body.entries, []);
+    const otherTenantList = await list(`?action=${action}`, otherAdminToken);
+    assert.equal(otherTenantList.status, 200);
+    assert.deepEqual(
+      otherTenantList.body.entries.map((entry) => entry.id),
+      [crossTenantEntry.id],
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
