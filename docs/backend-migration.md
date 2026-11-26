@@ -50,7 +50,7 @@ backend. Миграция backend является текущим направл
 | 1 | Зафиксировать NestJS как единственный целевой backend | Завершено | Архитектурное правило записано; Docker-запуск подтверждён |
 | 2 | Создать parity-матрицу и integration-проверки на PostgreSQL/Redis | Завершено | 7 integration-сценариев проходят на реальных сервисах |
 | 3 | Исправить tenant-aware связи, монотонный read marker и payload hash | Завершено | 10 integration-сценариев и оба Docker-запуска проходят |
-| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, контакты и directory search, удаление чатов, личные pins, глобальные и chat notification preferences, пересылка, pinned topics, реакции, создание жалоб, admin review, admin audit и admin users list/update перенесены; CLIENT ждёт решения о customer/meeting | 48 integration-сценариев, 49 TAP-тестов проходят; далее остальные подтверждённые функции |
+| 4 | Переносить идентичность → чаты → сообщения → остальные функции | Завершено в подтверждённом объёме: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, контакты и directory search, удаление чатов, личные pins, глобальные и chat notification preferences, пересылка, pinned topics, реакции, создание жалоб, admin review, admin audit и admin users list/update перенесены; CLIENT ждёт отдельного решения о customer/meeting | 48 integration-сценариев, 49 TAP-тестов проходят; неблокированные малые backend-срезы исчерпаны |
 | 5 | Подключить UI через адаптер и feature flag | Не начат | Edge сохраняется как резервный путь |
 | 6 | Проверить перенос данных на копии, сравнение и rollback | Не начат | Production-данные не изменяются |
 | 7 | Превратить старые routes в proxy/BFF либо удалить | Не начат | Только после успешного переключения и отдельного подтверждения |
@@ -135,6 +135,7 @@ backend. Миграция backend является текущим направл
 - Добавлен `GET /users/search`: ACTIVE/tenant isolation, исключение viewer, поиск по имени/email, exact-first ordering и лимит 1–50; расширенный профиль не имитируется, новая миграция не потребовалась.
 - Создание CLIENT не переносилось: сначала нужно решение о customer/accountType и legacy `roomType`/`securityLevel`; approval, customer/external и ADMIN chat-приглашения также не переносились.
 - OAuth, owner recovery, расширенные поля профиля и avatar upload не переносились.
+- Финальная сверка parity: неблокированные малые backend-срезы исчерпаны. CLIENT/admin chats/overview и расширенный профиль ждут продуктовых решений; media, звонки, Web Push и feature flags остаются отдельными этапами; bootstrap относится к подключению UI.
 
 ### Обслуживание — перенос Docker Desktop
 
@@ -155,5 +156,5 @@ backend. Миграция backend является текущим направл
 
 ## Следующее действие
 
-Продолжить этап 4 следующими подтверждёнными backend-функциями по parity.
-CLIENT вынести в отдельное продуктовое решение; UI, production-данные и старые routes пока не переключать и не удалять.
+Перейти к этапу 5: подключить уже перенесённый backend к UI через адаптер и feature flag, сохранив Edge резервным путём.
+CLIENT и остальные заблокированные функции вынести в отдельные решения; production-данные и старые routes пока не переключать и не удалять.
