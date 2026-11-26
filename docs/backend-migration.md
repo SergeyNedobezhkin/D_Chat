@@ -50,7 +50,7 @@ backend. Миграция backend является текущим направл
 | 1 | Зафиксировать NestJS как единственный целевой backend | Завершено | Архитектурное правило записано; Docker-запуск подтверждён |
 | 2 | Создать parity-матрицу и integration-проверки на PostgreSQL/Redis | Завершено | 7 integration-сценариев проходят на реальных сервисах |
 | 3 | Исправить tenant-aware связи, монотонный read marker и payload hash | Завершено | 10 integration-сценариев и оба Docker-запуска проходят |
-| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, удаление чатов, личные pins, notification preferences, пересылка и pinned topics перенесены; CLIENT ждёт решения о customer/meeting | 39 integration-сценариев, 40 TAP-тестов проходят; далее реакции и жалобы |
+| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, удаление чатов, личные pins, notification preferences, пересылка, pinned topics и реакции перенесены; CLIENT ждёт решения о customer/meeting | 40 integration-сценариев, 41 TAP-тест проходит; далее жалобы |
 | 5 | Подключить UI через адаптер и feature flag | Не начат | Edge сохраняется как резервный путь |
 | 6 | Проверить перенос данных на копии, сравнение и rollback | Не начат | Production-данные не изменяются |
 | 7 | Превратить старые routes в proxy/BFF либо удалить | Не начат | Только после успешного переключения и отдельного подтверждения |
@@ -118,6 +118,9 @@ backend. Миграция backend является текущим направл
 - Двенадцатая миграция добавляет tenant-aware FK с отвязкой при удалении источника; deleted/non-member/cross-tenant источники отклоняются.
 - Добавлены `GET/PUT/DELETE /conversations/:conversationId/pin`: один общий pin на чат, замена, идемпотентное снятие, RBAC/canPost и атомарный audit.
 - Тринадцатая миграция добавляет tenant-aware `ConversationPin`; безопасный ответ обрезает Unicode-текст до 240 символов, а stale/deleted/cross-chat содержимое не раскрывается и не удаляет более новый pin.
+- Четыре проверенных среза от личных pins до pinned topics отправлены коммитом `7b87729`.
+- Добавлен `POST /conversations/:conversationId/messages/:messageId/reactions`: allowlist emoji, переключение, count/mine в истории и summary, nonce с payload hash и сроком 7 дней, атомарные audit/outbox.
+- Четырнадцатая миграция добавляет tenant-aware `MessageReaction` и `OperationRequest`; параллельные toggle сериализуются message row lock, повторы не создают новых событий.
 - Создание CLIENT не переносилось: сначала нужно решение о customer/accountType и legacy `roomType`/`securityLevel`; approval, customer/external и ADMIN chat-приглашения также не переносились.
 - OAuth, owner recovery, расширенные поля профиля и avatar upload не переносились.
 
@@ -131,14 +134,14 @@ backend. Миграция backend является текущим направл
 ## Последние подтверждённые проверки
 
 - Полный регресс этапов 3–4: unit 162/162; сборка, lint и typecheck — успешно.
-- Integration: 39 сценариев, 40 TAP-тестов на реальных PostgreSQL/Redis; два прогона с новыми случайными данными успешны, без пропусков.
-- Все 13 Prisma-миграций применены; схема базы актуальна.
-- Обычный Docker восстановлен после integration; Web, NestJS, PostgreSQL и Redis healthy, все 5 HTTP/readiness-проверок возвращают 200.
+- Integration: 40 сценариев, 41 TAP-тест на реальных PostgreSQL/Redis; два прогона с новыми случайными данными успешны, без пропусков.
+- Все 14 Prisma-миграций применены; схема базы актуальна.
+- Обычный Docker восстановлен после integration; Web, NestJS, PostgreSQL и Redis healthy, все 5 HTTP/readiness-проверок возвращают 200 на портах 3000/3001.
 - В браузере проверены основной интерфейс и страница приглашения; временная вкладка закрыта, временных Node/cmd-процессов нет.
-- После integration тестовые tenants/users/chats/messages/invitations/pins/notification preferences/conversation pins удалены (`0|0|0|0|0|0|0|0`); запущены 4 обычных контейнера, mail capture удалён.
+- После integration тестовые tenants/users/chats/messages/reactions/operation requests/outbox/audit удалены (`0|0|0|0|0|0|0|0`); запущены 4 обычных контейнера, mail capture удалён.
 - Перенос Docker проверен холодным перезапуском: 8 образов, 5 контейнеров, 3 volumes и контрольные данные сохранены.
 
 ## Следующее действие
 
-Продолжить этап 4 отдельными срезами реакций и жалоб по parity.
+Продолжить этап 4 отдельным срезом жалоб по parity.
 CLIENT вынести в отдельное продуктовое решение; UI, production-данные и старые routes пока не переключать и не удалять.

@@ -5,6 +5,8 @@ import { ChatController } from "./chat.controller";
 import { ChatService } from "./chat.service";
 import { ConversationPinController } from "./conversation-pin.controller";
 import { ConversationPinService } from "./conversation-pin.service";
+import { MessageReactionController } from "./message-reaction.controller";
+import { MessageReactionService } from "./message-reaction.service";
 import { NotificationPreferencesController } from "./notification-preferences.controller";
 import { NotificationPreferencesService } from "./notification-preferences.service";
 import { PinnedConversationsController } from "./pinned-conversations.controller";
@@ -17,12 +19,14 @@ import { PinnedConversationsService } from "./pinned-conversations.service";
     PinnedConversationsController,
     NotificationPreferencesController,
     ConversationPinController,
+    MessageReactionController,
   ],
   providers: [
     ChatService,
     PinnedConversationsService,
     NotificationPreferencesService,
     ConversationPinService,
+    MessageReactionService,
   ],
   exports: [ChatService],
 })

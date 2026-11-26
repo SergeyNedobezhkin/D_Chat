@@ -18,7 +18,8 @@
 | Закреплённые чаты и настройки чата | Есть | Личные `GET/PUT /pinned-conversations`: до 8 чатов, ordered replacement, tenant/member isolation, stale-pin filtering, атомарный audit и сериализация параллельных замен; `GET/PATCH/DELETE /conversations/:conversationId/notification-preferences`: all/mentions/muted, call notifications, ограниченный или бессрочный mute, нормализация истёкшего mute, атомарный audit и сериализация partial updates; `GET/PUT/DELETE /conversations/:conversationId/pin`: один общий pin, RBAC/canPost, замена, идемпотентное снятие, безопасный Unicode-summary и атомарный audit | Сообщения |
 | Сообщения | GET/POST, ответы и пересылка | GET/POST, ответы и пересылка через `forwardedFromMessageId` в том же POST: наследование текста/типа, tenant/member isolation, исключение удалённых источников, tenant-aware FK с отвязкой при удалении и учёт источника в payload hash | Сообщения |
 | Read receipts | Есть | Есть; монотонный `lastReadAt` | Перенос сообщений |
-| Реакции и жалобы | Есть | Нет | После основных сообщений |
+| Реакции | Есть | `POST /conversations/:conversationId/messages/:messageId/reactions`: разрешённые emoji, count/mine в сообщениях и summary, nonce с payload hash, атомарные audit/outbox и tenant/member isolation | Завершено |
+| Жалобы | Есть | Нет | После реакций |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
 | Вложения и media | Upload/download/delete, avatar | Только типы сообщений; нет media API | Отдельный этап после сообщений |

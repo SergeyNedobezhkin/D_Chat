@@ -13,6 +13,40 @@ export const MESSAGE_KINDS = [
 ] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
+export const MESSAGE_REACTION_EMOJIS = [
+  "👍",
+  "❤️",
+  "🔥",
+  "🎉",
+  "👏",
+  "💡",
+  "✅",
+  "👀",
+  "👌",
+] as const;
+export type MessageReactionEmoji = (typeof MESSAGE_REACTION_EMOJIS)[number];
+
+export interface MessageReactionView {
+  emoji: string;
+  count: number;
+  mine: boolean;
+}
+
+export interface ToggleMessageReactionRequest {
+  emoji: MessageReactionEmoji;
+  clientNonce?: string;
+}
+
+export interface ToggleMessageReactionResponse {
+  conversationId: string;
+  messageId: string;
+  reactions: MessageReactionView[];
+  changed: boolean;
+  active: boolean;
+  deduplicated: boolean;
+  outboxEventId: string | null;
+}
+
 export interface ChatParticipant {
   userId: string;
   displayName: string;
@@ -132,6 +166,7 @@ export interface MessageView {
   replyToMessageId: string | null;
   forwardedFromMessageId: string | null;
   metadata: Record<string, unknown>;
+  reactions: MessageReactionView[];
   createdAt: string;
   editedAt: string | null;
   deletedAt: string | null;

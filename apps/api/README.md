@@ -19,6 +19,8 @@ workspaces and shared `@d-chat/contracts` package.
 - Global authentication and RBAC guards.
 - Tenant-scoped chat queries, opaque keyset cursors for chats/messages,
   idempotent message sends with replies and authorized forwarding, and read receipts.
+- Message reactions with an emoji allowlist, per-viewer aggregates, nonce/payload-hash
+  idempotency, and atomic audit/outbox records.
 - Authenticated Socket.IO namespace `/chat` with tenant-qualified rooms and
   the official Redis adapter for cross-replica fan-out.
 - Runtime per-tenant limits stored in Redis and editable by tenant
@@ -94,6 +96,7 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `GET` | `/conversations/:conversationId/pin` | Access token + membership |
 | `PUT` | `/conversations/:conversationId/pin` | Access token + pin management |
 | `DELETE` | `/conversations/:conversationId/pin` | Access token + pin management |
+| `POST` | `/conversations/:conversationId/messages/:messageId/reactions` | Access token + posting membership |
 | `POST` | `/chats` | Access token |
 | `GET` | `/chats` | Access token + membership |
 | `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
@@ -188,7 +191,9 @@ npm run api:test:integration
 пять попыток, истечение кода, смена credential, параллельное подтверждение,
 сбой доставки, вход, refresh rotation, logout/revoke и replay defense, текущий
 пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, личные
-pins, настройки уведомлений чата и pinned topics, а также tenant limits в Redis. Тестовый mail capture доступен только во внутренней
+pins, настройки уведомлений чата, pinned topics и реакции с nonce/payload hash,
+агрегатами и параллельными toggle, а также tenant limits в Redis. Тестовый mail
+capture доступен только во внутренней
 Docker-сети и не отправляет реальные письма. Override не используется обычным
 запуском. Тест не предназначен для внешней или production БД.
 

@@ -97,6 +97,8 @@ model Tenant {
   notificationPreferences ConversationNotificationPreference[]
   messages                Message[]
   messageReads            MessageRead[]
+  messageReactions        MessageReaction[]
+  operationRequests       OperationRequest[]
   refreshTokens           RefreshToken[]
   authRequests            AuthRequest[]
   emailVerifications      EmailVerification[]
@@ -127,6 +129,8 @@ model User {
   createdChats            Chat[]                               @relation("CreatedChats")
   sentMessages            Message[]                            @relation("SentMessages")
   messageReads            MessageRead[]
+  messageReactions        MessageReaction[]
+  operationRequests       OperationRequest[]
   refreshTokens           RefreshToken[]
   authRequests            AuthRequest[]
   emailVerification       EmailVerification?
@@ -289,6 +293,7 @@ model Message {
   forwards               Message[]         @relation("MessageForwards")
   pinnedIn               ConversationPin[] @relation("ConversationPinnedMessage")
   reads                  MessageRead[]
+  reactions              MessageReaction[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, chatId, clientMessageId])
@@ -310,6 +315,38 @@ model MessageRead {
 
   @@id([tenantId, messageId, userId])
   @@index([tenantId, chatId, userId, readAt(sort: Desc)])
+}
+
+model MessageReaction {
+  tenantId  String   @db.Uuid
+  messageId String   @db.Uuid
+  userId    String   @db.Uuid
+  emoji     String   @db.VarChar(16)
+  createdAt DateTime @default(now())
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  message   Message  @relation(fields: [tenantId, messageId], references: [tenantId, id], onDelete: Cascade)
+  user      User     @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, messageId, userId, emoji])
+  @@index([tenantId, messageId])
+  @@index([tenantId, userId])
+}
+
+model OperationRequest {
+  tenantId      String   @db.Uuid
+  actorId       String   @db.Uuid
+  scope         String   @db.VarChar(160)
+  clientNonce   String   @db.VarChar(100)
+  requestHash   String   @db.Char(64)
+  entityId      String   @db.Uuid
+  outboxEventId String?  @db.Uuid
+  createdAt     DateTime @default(now())
+  expiresAt     DateTime
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actor         User     @relation(fields: [tenantId, actorId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, actorId, scope, clientNonce])
+  @@index([tenantId, expiresAt])
 }
 
 model RefreshToken {

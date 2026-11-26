@@ -4,6 +4,8 @@ export const DOMAIN_EVENT_TYPES = {
   CHAT_CREATED: "chat.created.v1",
   MESSAGE_CREATED: "chat.message.created.v1",
   MESSAGE_READ: "chat.message.read.v1",
+  MESSAGE_REACTION_ADDED: "chat.message.reaction.added.v1",
+  MESSAGE_REACTION_REMOVED: "chat.message.reaction.removed.v1",
   CRM_TASK_REQUESTED: "crm.task.requested.v1",
 } as const;
 
@@ -47,6 +49,14 @@ export interface MessageReadPayload {
   readAt: string;
 }
 
+export interface MessageReactionPayload {
+  chatId: string;
+  messageId: string;
+  actorId: string;
+  emoji: string;
+  active: boolean;
+}
+
 export interface CrmTaskRequestedPayload {
   chatId: string;
   sourceMessageId: string;
@@ -60,6 +70,8 @@ export interface DomainEventPayloadMap {
   "chat.created.v1": ChatCreatedPayload;
   "chat.message.created.v1": MessageCreatedPayload;
   "chat.message.read.v1": MessageReadPayload;
+  "chat.message.reaction.added.v1": MessageReactionPayload;
+  "chat.message.reaction.removed.v1": MessageReactionPayload;
   "crm.task.requested.v1": CrmTaskRequestedPayload;
 }
 

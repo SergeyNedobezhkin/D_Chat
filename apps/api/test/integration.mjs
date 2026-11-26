@@ -132,7 +132,13 @@ after(async () => {
       await transaction.conversationPin.deleteMany({
         where: { tenantId: currentTenant.id },
       });
+      await transaction.messageReaction.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.message.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
+      await transaction.operationRequest.deleteMany({
         where: { tenantId: currentTenant.id },
       });
       await transaction.outboxEvent.deleteMany({
@@ -3785,6 +3791,378 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("message reactions preserve toggles, idempotency, aggregates and tenant access", async () => {
+    const memberPassword = `Reactions-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `reactions-${randomUUID()}@example.test`,
+        displayName: `Reaction member ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const reactionChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Reaction group ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: member.id, role: "MEMBER", canPost: true },
+          ],
+        },
+      },
+    });
+    const channel = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "CHANNEL",
+        title: `Reaction channel ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: member.id, role: "MEMBER", canPost: false },
+          ],
+        },
+      },
+    });
+    const otherChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Reaction other chat ${randomUUID()}`,
+        members: { create: { userId: user.id, role: "OWNER" } },
+      },
+    });
+    const nonMemberChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Reaction non-member ${randomUUID()}`,
+      },
+    });
+    const createMessage = (chatId, text, extra = {}) =>
+      prisma.message.create({
+        data: {
+          tenantId: tenant.id,
+          chatId,
+          senderId: user.id,
+          text,
+          ...extra,
+        },
+      });
+    const channelMessage = await createMessage(
+      channel.id,
+      `Reaction channel message ${randomUUID()}`,
+    );
+    const crossChatMessage = await createMessage(
+      otherChat.id,
+      `Reaction cross-chat message ${randomUUID()}`,
+    );
+    const nonMemberMessage = await createMessage(
+      nonMemberChat.id,
+      `Reaction non-member message ${randomUUID()}`,
+    );
+    const deletedMessage = await createMessage(
+      reactionChat.id,
+      `Reaction deleted message ${randomUUID()}`,
+      { deletedAt: new Date() },
+    );
+    const login = async (emailAddress, accountPassword, organizationSlug) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug,
+          email: emailAddress,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const memberToken = await login(member.email, memberPassword, tenant.slug);
+    const otherToken = await login(otherUser.email, password, otherTenant.slug);
+    const ownerToken = session.tokens.accessToken;
+    const messageBody = {
+      clientMessageId: randomUUID(),
+      text: `Reaction target ${randomUUID()}`,
+    };
+    const sent = await request(`/chats/${reactionChat.id}/messages`, {
+      method: "POST",
+      token: ownerToken,
+      body: messageBody,
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    assert.deepEqual(sent.body.reactions, []);
+    const messageId = sent.body.id;
+    const path = (chatId = reactionChat.id, targetId = messageId) =>
+      `/conversations/${chatId}/messages/${targetId}/reactions`;
+    const toggle = (body, token = ownerToken, chatId, targetId) =>
+      request(path(chatId, targetId), { method: "POST", token, body });
+
+    assert.equal((await toggle({ emoji: "👍" }, null)).status, 401);
+    assert.equal(
+      (
+        await request(
+          `/conversations/not-a-uuid/messages/${messageId}/reactions`,
+          { method: "POST", token: ownerToken, body: { emoji: "👍" } },
+        )
+      ).status,
+      400,
+    );
+    assert.equal((await toggle({ emoji: "👍" }, ownerToken, reactionChat.id, "bad")).status, 400);
+    for (const body of [
+      {},
+      { emoji: "" },
+      { emoji: "🤡" },
+      { emoji: "👍", clientNonce: "short" },
+      { emoji: "👍", clientNonce: "contains spaces" },
+      { emoji: "👍", unexpected: true },
+    ]) {
+      const response = await toggle(body);
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+    }
+    assert.equal(await prisma.messageReaction.count(), 0);
+
+    const nonce = `reaction-${randomUUID()}`;
+    const added = await toggle({ emoji: "👍", clientNonce: nonce });
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    assert.equal(added.body.conversationId, reactionChat.id);
+    assert.equal(added.body.messageId, messageId);
+    assert.equal(added.body.changed, true);
+    assert.equal(added.body.active, true);
+    assert.equal(added.body.deduplicated, false);
+    assert.match(added.body.outboxEventId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(added.body.reactions, [{ emoji: "👍", count: 1, mine: true }]);
+    const targetAudit = {
+      tenantId: tenant.id,
+      resourceType: "message",
+      resourceId: messageId,
+      action: { in: ["message.reaction.add", "message.reaction.remove"] },
+    };
+    const targetOutbox = {
+      tenantId: tenant.id,
+      aggregateType: "chat",
+      aggregateId: reactionChat.id,
+      eventType: {
+        in: ["chat.message.reaction.added.v1", "chat.message.reaction.removed.v1"],
+      },
+    };
+    assert.equal(await prisma.auditLog.count({ where: targetAudit }), 1);
+    assert.equal(await prisma.outboxEvent.count({ where: targetOutbox }), 1);
+
+    const replay = await toggle({ emoji: "👍", clientNonce: nonce });
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.changed, false);
+    assert.equal(replay.body.active, true);
+    assert.equal(replay.body.deduplicated, true);
+    assert.equal(replay.body.outboxEventId, added.body.outboxEventId);
+    assert.deepEqual(replay.body.reactions, added.body.reactions);
+    assert.equal(await prisma.auditLog.count({ where: targetAudit }), 1);
+    assert.equal(await prisma.outboxEvent.count({ where: targetOutbox }), 1);
+    assert.equal(
+      await prisma.messageReaction.count({
+        where: { tenantId: tenant.id, messageId },
+      }),
+      1,
+    );
+
+    const conflict = await toggle({ emoji: "❤️", clientNonce: nonce });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.code, "IDEMPOTENCY_KEY_REUSED");
+    const operationKey = {
+      tenantId: tenant.id,
+      actorId: user.id,
+      scope: `reaction.toggle:${messageId}`,
+      clientNonce: nonce,
+    };
+    await prisma.operationRequest.update({
+      where: { tenantId_actorId_scope_clientNonce: operationKey },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    const expiredReplay = await toggle({ emoji: "👍", clientNonce: nonce });
+    assert.equal(expiredReplay.status, 201, JSON.stringify(expiredReplay.body));
+    assert.equal(expiredReplay.body.changed, true);
+    assert.equal(expiredReplay.body.active, false);
+    assert.equal(expiredReplay.body.deduplicated, false);
+    assert.notEqual(expiredReplay.body.outboxEventId, added.body.outboxEventId);
+    assert.deepEqual(expiredReplay.body.reactions, []);
+    const replacementOperation = await prisma.operationRequest.findUniqueOrThrow({
+      where: { tenantId_actorId_scope_clientNonce: operationKey },
+    });
+    assert.match(replacementOperation.requestHash, /^[a-f0-9]{64}$/);
+    assert.ok(replacementOperation.expiresAt > new Date());
+
+    assert.equal((await toggle({ emoji: "👍" })).status, 201);
+    const memberAdded = await toggle({ emoji: "👍" }, memberToken);
+    assert.equal(memberAdded.status, 201, JSON.stringify(memberAdded.body));
+    assert.deepEqual(memberAdded.body.reactions, [{ emoji: "👍", count: 2, mine: true }]);
+    assert.equal((await toggle({ emoji: "❤️" })).status, 201);
+
+    const history = await request(`/chats/${reactionChat.id}/messages?limit=20`, {
+      token: ownerToken,
+    });
+    assert.equal(history.status, 200);
+    const historyTarget = history.body.items.find((item) => item.id === messageId);
+    assert.equal(historyTarget.reactions.length, 2);
+    assert.deepEqual(
+      historyTarget.reactions.find((item) => item.emoji === "👍"),
+      { emoji: "👍", count: 2, mine: true },
+    );
+    assert.deepEqual(
+      historyTarget.reactions.find((item) => item.emoji === "❤️"),
+      { emoji: "❤️", count: 1, mine: true },
+    );
+    assert.deepEqual(
+      historyTarget.reactions.map((item) => item.emoji),
+      historyTarget.reactions.map((item) => item.emoji).sort((a, b) => a.localeCompare(b)),
+    );
+    const memberHistory = await request(`/chats/${reactionChat.id}/messages?limit=20`, {
+      token: memberToken,
+    });
+    const memberTarget = memberHistory.body.items.find((item) => item.id === messageId);
+    assert.equal(memberTarget.reactions.find((item) => item.emoji === "👍").mine, true);
+    assert.equal(memberTarget.reactions.find((item) => item.emoji === "❤️").mine, false);
+
+    const summaries = await request("/chats", { token: ownerToken });
+    assert.equal(summaries.status, 200);
+    const summary = summaries.body.find((item) => item.id === reactionChat.id);
+    assert.equal(summary.lastMessage.id, messageId);
+    assert.deepEqual(summary.lastMessage.reactions, historyTarget.reactions);
+    const messageReplay = await request(`/chats/${reactionChat.id}/messages`, {
+      method: "POST",
+      token: ownerToken,
+      body: messageBody,
+    });
+    assert.equal(messageReplay.status, 201);
+    assert.equal(messageReplay.body.id, messageId);
+    assert.deepEqual(messageReplay.body.reactions, historyTarget.reactions);
+
+    const ownerRemoved = await toggle({ emoji: "👍" });
+    assert.equal(ownerRemoved.status, 201);
+    assert.equal(ownerRemoved.body.active, false);
+    assert.deepEqual(ownerRemoved.body.reactions.find((item) => item.emoji === "👍"), {
+      emoji: "👍",
+      count: 1,
+      mine: false,
+    });
+
+    const racing = await Promise.all(
+      Array.from({ length: 4 }, () => toggle({ emoji: "👀" })),
+    );
+    for (const response of racing) {
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+      assert.equal(response.body.changed, true);
+    }
+    assert.equal(
+      await prisma.messageReaction.count({
+        where: { tenantId: tenant.id, messageId, emoji: "👀" },
+      }),
+      0,
+    );
+    assert.equal(await prisma.auditLog.count({ where: targetAudit }), 10);
+    assert.equal(await prisma.outboxEvent.count({ where: targetOutbox }), 10);
+    const firstEvent = await prisma.outboxEvent.findUniqueOrThrow({
+      where: { id: added.body.outboxEventId },
+    });
+    assert.equal(firstEvent.eventType, "chat.message.reaction.added.v1");
+    assert.deepEqual(firstEvent.payload.payload, {
+      chatId: reactionChat.id,
+      messageId,
+      actorId: user.id,
+      emoji: "👍",
+      active: true,
+    });
+    const expiredEvent = await prisma.outboxEvent.findUniqueOrThrow({
+      where: { id: expiredReplay.body.outboxEventId },
+    });
+    assert.equal(expiredEvent.eventType, "chat.message.reaction.removed.v1");
+    assert.equal(expiredEvent.payload.payload.active, false);
+
+    const readOnly = await toggle(
+      { emoji: "👍" },
+      memberToken,
+      channel.id,
+      channelMessage.id,
+    );
+    assert.equal(readOnly.status, 403);
+    assert.equal(readOnly.body.code, "POSTING_DISABLED");
+    for (const targetId of [
+      randomUUID(),
+      deletedMessage.id,
+      crossChatMessage.id,
+      otherMessage.id,
+    ]) {
+      const response = await toggle({ emoji: "👍" }, ownerToken, reactionChat.id, targetId);
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "MESSAGE_NOT_FOUND");
+    }
+    assert.equal(
+      (await toggle({ emoji: "👍" }, memberToken, nonMemberChat.id, nonMemberMessage.id)).status,
+      403,
+    );
+    assert.equal((await toggle({ emoji: "👍" }, otherToken)).status, 403);
+
+    const disposableMessage = await createMessage(
+      reactionChat.id,
+      `Reaction message cascade ${randomUUID()}`,
+    );
+    assert.equal(
+      (await toggle({ emoji: "🔥" }, ownerToken, reactionChat.id, disposableMessage.id)).status,
+      201,
+    );
+    await prisma.message.delete({ where: { id: disposableMessage.id } });
+    assert.equal(
+      await prisma.messageReaction.count({
+        where: { tenantId: tenant.id, messageId: disposableMessage.id },
+      }),
+      0,
+    );
+    const disposableChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Reaction chat cascade ${randomUUID()}`,
+        members: { create: { userId: user.id, role: "OWNER" } },
+      },
+    });
+    const disposableChatMessage = await createMessage(
+      disposableChat.id,
+      `Reaction chat cascade message ${randomUUID()}`,
+    );
+    assert.equal(
+      (
+        await toggle(
+          { emoji: "🎉" },
+          ownerToken,
+          disposableChat.id,
+          disposableChatMessage.id,
+        )
+      ).status,
+      201,
+    );
+    const deletedChat = await request(`/chats/${disposableChat.id}`, {
+      method: "DELETE",
+      token: ownerToken,
+    });
+    assert.equal(deletedChat.status, 200, JSON.stringify(deletedChat.body));
+    assert.equal(
+      await prisma.messageReaction.count({
+        where: { tenantId: tenant.id, messageId: disposableChatMessage.id },
+      }),
+      0,
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
@@ -4217,6 +4595,29 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
           chatId: chat.id,
           messageId: otherMessage.id,
           userId: user.id,
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.messageReaction.create({
+        data: {
+          tenantId: tenant.id,
+          messageId: otherMessage.id,
+          userId: user.id,
+          emoji: "👍",
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.operationRequest.create({
+        data: {
+          tenantId: tenant.id,
+          actorId: otherUser.id,
+          scope: "integration.reaction",
+          clientNonce: `cross-tenant-${marker}`,
+          requestHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
+          entityId: otherMessage.id,
+          expiresAt: new Date(Date.now() + 60_000),
         },
       }),
     );

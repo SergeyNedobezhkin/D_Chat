@@ -1,5 +1,6 @@
 import {
   MESSAGE_KINDS,
+  MESSAGE_REACTION_EMOJIS,
   type CreateChatRequest,
   type ListChatsQuery,
   type ListMessagesQuery,
@@ -65,6 +66,18 @@ export class ReplacePinnedConversationsDto {
 export class PinConversationMessageDto {
   @IsUUID()
   messageId!: string;
+}
+
+export class ToggleMessageReactionDto {
+  @IsIn([...MESSAGE_REACTION_EMOJIS])
+  emoji!: (typeof MESSAGE_REACTION_EMOJIS)[number];
+
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Length(8, 100)
+  @Matches(/^[A-Za-z0-9._:-]+$/)
+  clientNonce?: string;
 }
 
 export class UpdateConversationNotificationPreferencesDto {

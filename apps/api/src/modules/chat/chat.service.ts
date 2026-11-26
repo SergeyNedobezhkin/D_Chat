@@ -48,6 +48,7 @@ import type {
   ListMessagesQueryDto,
   SendMessageDto,
 } from "./dto/chat.dto";
+import { loadReactionAggregates } from "./reaction-aggregates";
 
 @Injectable()
 export class ChatService {
@@ -630,6 +631,13 @@ export class ChatService {
     const unreadByChat = new Map(
       unreadRows.map((row) => [row.chatId, Number(row.unreadCount)]),
     );
+    const reactionAggregates = await loadReactionAggregates(
+      this.prisma,
+      principal,
+      records.flatMap((chat) =>
+        chat.messages[0] ? [chat.messages[0].id] : [],
+      ),
+    );
     const items = records.map(
       (chat): ChatSummary => ({
           id: chat.id,
@@ -640,7 +648,10 @@ export class ChatService {
           avatarUrl: chat.avatarUrl,
           unreadCount: unreadByChat.get(chat.id) ?? 0,
           lastMessage: chat.messages[0]
-            ? this.toMessageView(chat.messages[0])
+            ? this.toMessageView(
+                chat.messages[0],
+                reactionAggregates.get(chat.messages[0].id) ?? [],
+              )
             : null,
           participants: chat.members.map((member) => ({
             userId: member.user.id,
@@ -720,8 +731,18 @@ export class ChatService {
     const hasMore = records.length > limit;
     const page = records.slice(0, limit);
     const last = page[page.length - 1];
+    const reactionAggregates = await loadReactionAggregates(
+      this.prisma,
+      principal,
+      page.map((message) => message.id),
+    );
     return {
-      items: page.map((message) => this.toMessageView(message)),
+      items: page.map((message) =>
+        this.toMessageView(
+          message,
+          reactionAggregates.get(message.id) ?? [],
+        ),
+      ),
       nextCursor:
         hasMore && last
           ? encodeCursor("message", last.createdAt, last.id)
@@ -825,7 +846,11 @@ export class ChatService {
       },
     });
     if (existing) {
-      return this.toIdempotentMessageView(existing, clientMessageHash);
+      return await this.toIdempotentMessageView(
+        principal,
+        existing,
+        clientMessageHash,
+      );
     }
     await this.outbox.assertCapacity(
       principal.tenantId,
@@ -915,7 +940,11 @@ export class ChatService {
           },
         });
         if (duplicate) {
-          return this.toIdempotentMessageView(duplicate, clientMessageHash);
+          return await this.toIdempotentMessageView(
+            principal,
+            duplicate,
+            clientMessageHash,
+          );
         }
       }
       throw error;
@@ -927,10 +956,11 @@ export class ChatService {
     return view;
   }
 
-  private toIdempotentMessageView(
+  private async toIdempotentMessageView(
+    principal: AuthPrincipal,
     message: Message,
     clientMessageHash: string,
-  ): MessageView {
+  ): Promise<MessageView> {
     if (
       message.clientMessageHash !== null &&
       message.clientMessageHash !== clientMessageHash
@@ -940,7 +970,15 @@ export class ChatService {
         message: "clientMessageId was already used with a different payload",
       });
     }
-    return this.toMessageView(message);
+    const reactionAggregates = await loadReactionAggregates(
+      this.prisma,
+      principal,
+      [message.id],
+    );
+    return this.toMessageView(
+      message,
+      reactionAggregates.get(message.id) ?? [],
+    );
   }
 
   private messagePayloadHash(
@@ -1154,6 +1192,11 @@ export class ChatService {
         AND m."deletedAt" IS NULL
         AND m."createdAt" > COALESCE(cm."lastReadAt", cm."joinedAt")
     `);
+    const reactionAggregates = await loadReactionAggregates(
+      this.prisma,
+      principal,
+      chat.messages[0] ? [chat.messages[0].id] : [],
+    );
     return {
       id: chat.id,
       tenantId: chat.tenantId,
@@ -1163,7 +1206,10 @@ export class ChatService {
       avatarUrl: chat.avatarUrl,
       unreadCount: Number(unread[0]?.unreadCount ?? 0),
       lastMessage: chat.messages[0]
-        ? this.toMessageView(chat.messages[0])
+        ? this.toMessageView(
+            chat.messages[0],
+            reactionAggregates.get(chat.messages[0].id) ?? [],
+          )
         : null,
       participants: chat.members.map((member) => ({
         userId: member.user.id,
@@ -1204,7 +1250,10 @@ export class ChatService {
     return membership;
   }
 
-  private toMessageView(message: Message): MessageView {
+  private toMessageView(
+    message: Message,
+    reactions: MessageView["reactions"] = [],
+  ): MessageView {
     return {
       id: message.id,
       tenantId: message.tenantId,
@@ -1216,6 +1265,7 @@ export class ChatService {
       replyToMessageId: message.replyToMessageId,
       forwardedFromMessageId: message.forwardedFromMessageId,
       metadata: this.toJsonObject(message.metadata),
+      reactions,
       createdAt: message.createdAt.toISOString(),
       editedAt: message.editedAt?.toISOString() ?? null,
       deletedAt: message.deletedAt?.toISOString() ?? null,
