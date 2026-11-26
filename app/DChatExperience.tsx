@@ -18,6 +18,7 @@ import {
   UserRound,
   Video,
 } from "lucide-react";
+import { createBackendAdapter } from "./backend";
 import { DChatShell } from "./DChatShell";
 import { detachPushSubscriptionForSignOut } from "./notification-client";
 import "./auth-premium.css";
@@ -176,10 +177,13 @@ function ProviderGlyph({ provider }: { provider: "github" | "google" }) {
 export function DChatExperience({
   platformUser,
   platformSignOutPath,
+  backend = "edge",
 }: {
   platformUser: ViewerIdentity | null;
   platformSignOutPath: string;
+  backend?: string;
 }) {
+  const backendAdapter = useMemo(() => createBackendAdapter(backend), [backend]);
   const [auth, setAuth] = useState<AuthState>(() =>
     platformUser
       ? {
@@ -260,25 +264,16 @@ export function DChatExperience({
       }
 
       try {
-        const response = await fetch("/api/auth/me", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        const payload = (await response.json().catch(() => ({}))) as AuthResponse;
+        const session = await backendAdapter.getSession();
         if (cancelled) return;
-        applyProviders(payload.providers);
-        if (payload.providers) setProvidersReady(true);
+        applyProviders(session?.providers);
+        if (session?.providers) setProvidersReady(true);
 
-        if (response.ok && isViewer(payload.viewer)) {
+        if (session) {
           setAuth({
             status: "authenticated",
-            viewer: {
-              id: payload.viewer.id,
-              displayName: payload.viewer.displayName,
-              email: payload.viewer.email,
-              role: payload.viewer.role,
-            },
-            method: payload.auth?.method === "sites" ? "sites" : "session",
+            viewer: session.viewer,
+            method: session.method,
           });
           if (hasCompletedOnboarding()) {
             setShowWelcome(false);
@@ -312,7 +307,7 @@ export function DChatExperience({
     return () => {
       cancelled = true;
     };
-  }, [applyProviders, platformUser]);
+  }, [applyProviders, backendAdapter, platformUser]);
 
   const firstName = useMemo(() => {
     if (auth.status !== "authenticated") return "";
