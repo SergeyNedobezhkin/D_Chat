@@ -10,6 +10,7 @@ import { Transform, Type } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsObject,
@@ -21,6 +22,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from "class-validator";
 
 const trim = ({ value }: { value: unknown }) =>
@@ -51,6 +53,33 @@ export class CreateChatDto implements CreateChatRequest {
 export class AddChatMemberDto {
   @IsUUID()
   userId!: string;
+}
+
+export class ReplacePinnedConversationsDto {
+  @IsArray()
+  @ArrayMaxSize(8)
+  @IsUUID(undefined, { each: true })
+  conversationIds!: string[];
+}
+
+export class PinConversationMessageDto {
+  @IsUUID()
+  messageId!: string;
+}
+
+export class UpdateConversationNotificationPreferencesDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(["all", "mentions", "muted"])
+  mode?: "all" | "mentions" | "muted";
+
+  @Type(() => Object)
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  callNotifications?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined && value !== null)
+  @IsString()
+  mutedUntil?: string | null;
 }
 
 export class ListMessagesQueryDto implements ListMessagesQuery {
@@ -97,6 +126,10 @@ export class SendMessageDto implements SendMessageRequest {
   @IsOptional()
   @IsUUID()
   replyToMessageId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  forwardedFromMessageId?: string;
 
   @IsOptional()
   @IsObject()

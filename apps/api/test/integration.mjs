@@ -129,6 +129,9 @@ after(async () => {
       await transaction.messageRead.deleteMany({
         where: { tenantId: currentTenant.id },
       });
+      await transaction.conversationPin.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.message.deleteMany({
         where: { tenantId: currentTenant.id },
       });
@@ -136,6 +139,12 @@ after(async () => {
         where: { tenantId: currentTenant.id },
       });
       await transaction.auditLog.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
+      await transaction.conversationNotificationPreference.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
+      await transaction.userConversationPin.deleteMany({
         where: { tenantId: currentTenant.id },
       });
       await transaction.chatMember.deleteMany({
@@ -2990,6 +2999,792 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("personal pinned chats preserve order, access and atomic replacement", async () => {
+    const createAccessibleChat = async (label, additionalUserIds = []) => {
+      const record = await prisma.chat.create({
+        data: {
+          tenantId: tenant.id,
+          createdById: user.id,
+          type: "GROUP",
+          title: `${label} ${randomUUID()}`,
+        },
+      });
+      await prisma.chatMember.createMany({
+        data: [user.id, ...additionalUserIds].map((userId, index) => ({
+          tenantId: tenant.id,
+          chatId: record.id,
+          userId,
+          role: index === 0 ? "OWNER" : "MEMBER",
+        })),
+      });
+      return record;
+    };
+    const memberPassword = `Pins-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `pins-${randomUUID()}@example.test`,
+        displayName: `Pinned chats ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const second = await createAccessibleChat("Pinned second", [member.id]);
+    const third = await createAccessibleChat("Pinned third", [member.id]);
+    const deleted = await createAccessibleChat("Pinned deleted");
+    const nonMember = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Pinned non-member ${randomUUID()}`,
+      },
+    });
+    const memberLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: member.email,
+        password: memberPassword,
+      },
+    });
+    assert.equal(memberLogin.status, 200);
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+
+    const replace = (conversationIds, token = session.tokens.accessToken) =>
+      request("/pinned-conversations", {
+        method: "PUT",
+        token,
+        body: { conversationIds },
+      });
+    const list = (token = session.tokens.accessToken) =>
+      request("/pinned-conversations", { token });
+    const anonymousGet = await list(null);
+    const anonymousPut = await replace([], null);
+    assert.equal(anonymousGet.status, 401);
+    assert.equal(anonymousPut.status, 401);
+    for (const body of [
+      {},
+      { conversationIds: "not-an-array" },
+      { conversationIds: ["not-a-uuid"] },
+      { conversationIds: Array.from({ length: 9 }, () => randomUUID()) },
+      { conversationIds: [], unexpected: true },
+    ]) {
+      const response = await request("/pinned-conversations", {
+        method: "PUT",
+        token: session.tokens.accessToken,
+        body,
+      });
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+    }
+    const duplicate = await replace([second.id, second.id]);
+    assert.equal(duplicate.status, 400);
+    assert.equal(duplicate.body.code, "DUPLICATE_PINNED_CONVERSATION");
+    for (const conversationIds of [
+      [randomUUID()],
+      [otherChat.id],
+      [nonMember.id],
+    ]) {
+      const response = await replace(conversationIds);
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "CONVERSATION_NOT_FOUND");
+    }
+
+    const auditBefore = await prisma.auditLog.count({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "user.pinned_conversations.update",
+      },
+    });
+    assert.deepEqual((await list()).body, { pinnedConversationIds: [] });
+    const ordered = [second.id, chat.id, third.id];
+    const pinned = await replace(ordered);
+    assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+    assert.deepEqual(pinned.body, { pinnedConversationIds: ordered });
+    assert.deepEqual((await list()).body, pinned.body);
+    assert.equal(pinned.body.tenantId, undefined);
+    assert.equal(pinned.body.userId, undefined);
+    assert.equal(pinned.body.position, undefined);
+    assert.equal(pinned.body.passwordHash, undefined);
+    const stored = await prisma.userConversationPin.findMany({
+      where: { tenantId: tenant.id, userId: user.id },
+      orderBy: { position: "asc" },
+    });
+    assert.deepEqual(
+      stored.map((pin) => [pin.chatId, pin.position]),
+      ordered.map((chatId, position) => [chatId, position]),
+    );
+    assert.deepEqual((await list(memberLogin.body.tokens.accessToken)).body, {
+      pinnedConversationIds: [],
+    });
+    assert.deepEqual((await list(otherLogin.body.tokens.accessToken)).body, {
+      pinnedConversationIds: [],
+    });
+
+    const reordered = [third.id, second.id];
+    const reorderResponse = await replace(reordered);
+    assert.equal(reorderResponse.status, 200);
+    assert.deepEqual(reorderResponse.body, { pinnedConversationIds: reordered });
+    const replacements = [
+      [chat.id, third.id],
+      [second.id, chat.id],
+      [third.id],
+      [second.id, third.id, chat.id],
+      [],
+      [chat.id, second.id],
+    ];
+    const concurrent = await Promise.all(
+      replacements.map((conversationIds) => replace(conversationIds)),
+    );
+    for (let index = 0; index < concurrent.length; index += 1) {
+      assert.equal(
+        concurrent[index].status,
+        200,
+        JSON.stringify(concurrent[index].body),
+      );
+      assert.deepEqual(concurrent[index].body, {
+        pinnedConversationIds: replacements[index],
+      });
+    }
+    const afterRace = await list();
+    assert.equal(afterRace.status, 200);
+    assert.ok(
+      replacements.some(
+        (candidate) =>
+          JSON.stringify(candidate) ===
+          JSON.stringify(afterRace.body.pinnedConversationIds),
+      ),
+      JSON.stringify(afterRace.body),
+    );
+    const raceRows = await prisma.userConversationPin.findMany({
+      where: { tenantId: tenant.id, userId: user.id },
+      orderBy: { position: "asc" },
+    });
+    assert.deepEqual(
+      raceRows.map((pin) => pin.chatId),
+      afterRace.body.pinnedConversationIds,
+    );
+    assert.deepEqual(
+      raceRows.map((pin) => pin.position),
+      raceRows.map((_, index) => index),
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "user.pinned_conversations.update",
+        },
+      }),
+      auditBefore + 2 + replacements.length,
+    );
+
+    const memberPins = [second.id, third.id];
+    const memberPinned = await replace(
+      memberPins,
+      memberLogin.body.tokens.accessToken,
+    );
+    assert.equal(memberPinned.status, 200);
+    await prisma.chatMember.delete({
+      where: {
+        tenantId_chatId_userId: {
+          tenantId: tenant.id,
+          chatId: second.id,
+          userId: member.id,
+        },
+      },
+    });
+    assert.deepEqual((await list(memberLogin.body.tokens.accessToken)).body, {
+      pinnedConversationIds: [third.id],
+    });
+    assert.equal(
+      await prisma.userConversationPin.count({
+        where: { tenantId: tenant.id, userId: member.id },
+      }),
+      2,
+    );
+
+    assert.equal((await replace([deleted.id])).status, 200);
+    const deletedChat = await request(`/chats/${deleted.id}`, {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(deletedChat.status, 200, JSON.stringify(deletedChat.body));
+    assert.deepEqual((await list()).body, { pinnedConversationIds: [] });
+    assert.equal(
+      await prisma.userConversationPin.count({
+        where: { tenantId: tenant.id, userId: user.id, chatId: deleted.id },
+      }),
+      0,
+    );
+    assert.deepEqual((await list(memberLogin.body.tokens.accessToken)).body, {
+      pinnedConversationIds: [third.id],
+    });
+
+    assert.deepEqual((await replace([])).body, { pinnedConversationIds: [] });
+    assert.deepEqual(
+      (await replace([], memberLogin.body.tokens.accessToken)).body,
+      { pinnedConversationIds: [] },
+    );
+    assert.equal(
+      await prisma.userConversationPin.count({
+        where: { tenantId: tenant.id, userId: { in: [user.id, member.id] } },
+      }),
+      0,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "user.pinned_conversations.update",
+        },
+      }),
+      auditBefore + replacements.length + 4,
+    );
+  });
+
+  await t.test("conversation notification preferences validate, normalize and reset atomically", async () => {
+    const path = `/conversations/${chat.id}/notification-preferences`;
+    const get = (token = session.tokens.accessToken, target = path) =>
+      request(target, { token });
+    const patch = (body, token = session.tokens.accessToken, target = path) =>
+      request(target, { method: "PATCH", token, body });
+    const reset = (token = session.tokens.accessToken, target = path) =>
+      request(target, { method: "DELETE", token });
+    const defaults = {
+      conversationId: chat.id,
+      mode: "all",
+      callNotifications: true,
+      mutedUntil: null,
+      updatedAt: null,
+    };
+    assert.equal((await get(null)).status, 401);
+    assert.equal((await patch({ mode: "all" }, null)).status, 401);
+    assert.equal((await reset(null)).status, 401);
+    assert.equal(
+      (await get(session.tokens.accessToken, "/conversations/not-a-uuid/notification-preferences")).status,
+      400,
+    );
+    const nonMember = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Notification non-member ${randomUUID()}`,
+      },
+    });
+    for (const conversationId of [randomUUID(), otherChat.id, nonMember.id]) {
+      const response = await get(
+        session.tokens.accessToken,
+        `/conversations/${conversationId}/notification-preferences`,
+      );
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "CONVERSATION_NOT_FOUND");
+    }
+    assert.deepEqual((await get()).body, { preferences: defaults });
+
+    const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const invalidBodies = [
+      {},
+      { mode: "invalid" },
+      { mode: null },
+      { callNotifications: "yes" },
+      { callNotifications: null },
+      { mutedUntil: 123 },
+      { mode: "muted", mutedUntil: "not-a-date" },
+      { mode: "muted", mutedUntil: new Date(Date.now() - 1000).toISOString() },
+      { mode: "muted", mutedUntil: new Date(Date.now() + 30_000).toISOString() },
+      {
+        mode: "muted",
+        mutedUntil: new Date(Date.now() + 366 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+      { mode: "all", mutedUntil: future },
+      { unexpected: true },
+    ];
+    for (const body of invalidBodies) {
+      const response = await patch(body);
+      assert.equal(response.status, 400, `${JSON.stringify(body)} -> ${JSON.stringify(response.body)}`);
+    }
+    assert.equal((await patch({})).body.code, "CONVERSATION_NOTIFICATION_PATCH_EMPTY");
+    assert.equal(
+      (await patch({ mode: "all", mutedUntil: future })).body.code,
+      "MUTED_UNTIL_REQUIRES_MUTED_MODE",
+    );
+
+    const auditBefore = await prisma.auditLog.count({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "notification.conversation_preferences.updated",
+        resourceId: `${chat.id}:${user.id}`,
+      },
+    });
+    const mentions = await patch({ mode: "mentions", callNotifications: false });
+    assert.equal(mentions.status, 200, JSON.stringify(mentions.body));
+    assert.equal(mentions.body.preferences.conversationId, chat.id);
+    assert.equal(mentions.body.preferences.mode, "mentions");
+    assert.equal(mentions.body.preferences.callNotifications, false);
+    assert.equal(mentions.body.preferences.mutedUntil, null);
+    assert.ok(mentions.body.preferences.updatedAt);
+    assert.equal(mentions.body.preferences.tenantId, undefined);
+    assert.equal(mentions.body.preferences.userId, undefined);
+    assert.equal(mentions.body.preferences.passwordHash, undefined);
+
+    const muted = await patch({ mode: "muted", mutedUntil: future });
+    assert.equal(muted.status, 200, JSON.stringify(muted.body));
+    assert.equal(muted.body.preferences.mode, "muted");
+    assert.equal(muted.body.preferences.callNotifications, false);
+    assert.equal(muted.body.preferences.mutedUntil, future);
+    assert.deepEqual((await get()).body, muted.body);
+    const indefinite = await patch({ mutedUntil: null });
+    assert.equal(indefinite.status, 200);
+    assert.equal(indefinite.body.preferences.mode, "muted");
+    assert.equal(indefinite.body.preferences.mutedUntil, null);
+    const unmuted = await patch({ mode: "all" });
+    assert.equal(unmuted.status, 200);
+    assert.equal(unmuted.body.preferences.mutedUntil, null);
+    assert.equal(unmuted.body.preferences.callNotifications, false);
+
+    assert.equal((await patch({ mode: "muted", mutedUntil: future })).status, 200);
+    const expiredTimestamp = new Date("2026-01-01T00:00:00.000Z");
+    await prisma.conversationNotificationPreference.update({
+      where: { chatId_userId: { chatId: chat.id, userId: user.id } },
+      data: { mutedUntil: expiredTimestamp },
+    });
+    const expired = await get();
+    assert.equal(expired.status, 200);
+    assert.equal(expired.body.preferences.mode, "all");
+    assert.equal(expired.body.preferences.mutedUntil, null);
+    assert.equal(expired.body.preferences.callNotifications, false);
+    const afterExpiry = await patch({ callNotifications: true });
+    assert.equal(afterExpiry.status, 200);
+    assert.equal(afterExpiry.body.preferences.mode, "all");
+    assert.equal(afterExpiry.body.preferences.callNotifications, true);
+
+    const parallel = await Promise.all([
+      patch({ mode: "mentions" }),
+      patch({ callNotifications: false }),
+    ]);
+    for (const response of parallel) {
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+    }
+    const merged = await get();
+    assert.equal(merged.body.preferences.mode, "mentions");
+    assert.equal(merged.body.preferences.callNotifications, false);
+    assert.equal(merged.body.preferences.mutedUntil, null);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "notification.conversation_preferences.updated",
+          resourceId: `${chat.id}:${user.id}`,
+        },
+      }),
+      auditBefore + 8,
+    );
+    const changedFieldsAudit = await prisma.auditLog.findFirstOrThrow({
+      where: {
+        tenantId: tenant.id,
+        actorId: user.id,
+        action: "notification.conversation_preferences.updated",
+        resourceId: `${chat.id}:${user.id}`,
+        metadata: { path: ["changedFields"], equals: ["mode", "callNotifications"] },
+      },
+    });
+    assert.equal(changedFieldsAudit.resourceType, "conversation_notification_preferences");
+
+    const resetResponse = await reset();
+    assert.equal(resetResponse.status, 200, JSON.stringify(resetResponse.body));
+    assert.deepEqual(resetResponse.body, { preferences: defaults });
+    assert.deepEqual((await get()).body, { preferences: defaults });
+    assert.equal(
+      await prisma.conversationNotificationPreference.count({
+        where: { tenantId: tenant.id, chatId: chat.id, userId: user.id },
+      }),
+      0,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "notification.conversation_preferences.reset",
+          resourceId: `${chat.id}:${user.id}`,
+        },
+      }),
+      1,
+    );
+
+    const disposable = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Notification cascade ${randomUUID()}`,
+        members: {
+          create: { userId: user.id, role: "OWNER" },
+        },
+      },
+    });
+    const disposablePath = `/conversations/${disposable.id}/notification-preferences`;
+    assert.equal(
+      (await patch({ mode: "muted" }, session.tokens.accessToken, disposablePath)).status,
+      200,
+    );
+    assert.equal(
+      (await request(`/chats/${disposable.id}`, {
+        method: "DELETE",
+        token: session.tokens.accessToken,
+      })).status,
+      200,
+    );
+    assert.equal(
+      await prisma.conversationNotificationPreference.count({
+        where: { tenantId: tenant.id, chatId: disposable.id },
+      }),
+      0,
+    );
+  });
+
+  await t.test("conversation pinned topics preserve access, safety and atomic audit", async () => {
+    const memberPassword = `Topics-${randomUUID()}-password`;
+    const member = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `topics-${randomUUID()}@example.test`,
+        displayName: `Pinned topic member ${randomUUID()}`,
+        passwordHash: await argon2.hash(memberPassword),
+        roles: ["EMPLOYEE"],
+        status: "ACTIVE",
+      },
+    });
+    const topicChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Pinned topic group ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: member.id, role: "MEMBER", canPost: true },
+          ],
+        },
+      },
+    });
+    const channel = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "CHANNEL",
+        title: `Pinned topic channel ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: member.id, role: "MEMBER", canPost: false },
+          ],
+        },
+      },
+    });
+    const nonMemberChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Pinned topic non-member ${randomUUID()}`,
+      },
+    });
+    const createMessage = (chatId, text, extra = {}) =>
+      prisma.message.create({
+        data: {
+          tenantId: tenant.id,
+          chatId,
+          senderId: user.id,
+          text,
+          ...extra,
+        },
+      });
+    const secret = `pin-secret-${randomUUID()}`;
+    const first = await createMessage(topicChat.id, `Pinned topic ${randomUUID()}`, {
+      metadata: { secret },
+    });
+    const longBody = `😀`.repeat(239) + `🚀private-${randomUUID()}`;
+    const unicode = await createMessage(topicChat.id, longBody);
+    const alternate = await createMessage(
+      topicChat.id,
+      `Alternate pinned topic ${randomUUID()}`,
+    );
+    const racing = await createMessage(
+      topicChat.id,
+      `Concurrent pinned topic ${randomUUID()}`,
+    );
+    const channelMessage = await createMessage(
+      channel.id,
+      `Channel pinned topic ${randomUUID()}`,
+    );
+    const deletedMessage = await createMessage(
+      topicChat.id,
+      "Deleted pinned topic",
+      { deletedAt: new Date() },
+    );
+    const memberLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: member.email,
+        password: memberPassword,
+      },
+    });
+    assert.equal(memberLogin.status, 200, JSON.stringify(memberLogin.body));
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200, JSON.stringify(otherLogin.body));
+    const memberToken = memberLogin.body.tokens.accessToken;
+    const otherToken = otherLogin.body.tokens.accessToken;
+    const path = (chatId = topicChat.id) => `/conversations/${chatId}/pin`;
+    const get = (token = session.tokens.accessToken, chatId = topicChat.id) =>
+      request(path(chatId), { token });
+    const put = (
+      messageId,
+      token = session.tokens.accessToken,
+      chatId = topicChat.id,
+    ) => request(path(chatId), { method: "PUT", token, body: { messageId } });
+    const unpin = (token = session.tokens.accessToken, chatId = topicChat.id) =>
+      request(path(chatId), { method: "DELETE", token });
+
+    assert.equal((await get(null)).status, 401);
+    assert.equal((await put(first.id, null)).status, 401);
+    assert.equal((await unpin(null)).status, 401);
+    assert.equal((await get(session.tokens.accessToken, "not-a-uuid")).status, 400);
+    assert.equal((await put("not-a-uuid")).status, 400);
+    const unexpectedField = await request(path(), {
+      method: "PUT",
+      token: session.tokens.accessToken,
+      body: { messageId: first.id, unexpected: true },
+    });
+    assert.equal(unexpectedField.status, 400);
+    assert.deepEqual((await get()).body, { conversationId: topicChat.id, pin: null });
+
+    for (const messageId of [
+      randomUUID(),
+      channelMessage.id,
+      otherMessage.id,
+      deletedMessage.id,
+    ]) {
+      const response = await put(messageId);
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "PIN_MESSAGE_NOT_FOUND");
+    }
+    assert.equal((await get(otherToken)).status, 403);
+    assert.equal((await get(memberToken, nonMemberChat.id)).status, 403);
+    assert.equal((await put(first.id, otherToken)).status, 403);
+    assert.equal((await unpin(otherToken)).status, 403);
+    assert.equal(await prisma.conversationPin.count(), 0);
+
+    const pinned = await put(first.id);
+    assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+    assert.equal(pinned.body.conversationId, topicChat.id);
+    assert.deepEqual(Object.keys(pinned.body).sort(), ["conversationId", "pin"]);
+    assert.deepEqual(Object.keys(pinned.body.pin).sort(), [
+      "body",
+      "createdAt",
+      "id",
+      "kind",
+      "pinnedAt",
+      "sender",
+    ]);
+    assert.equal(pinned.body.pin.id, first.id);
+    assert.equal(pinned.body.pin.body, first.text);
+    assert.equal(pinned.body.pin.sender.displayName, user.displayName);
+    assert.deepEqual(Object.keys(pinned.body.pin.sender), ["displayName"]);
+    assert.equal(pinned.body.pin.kind, "TEXT");
+    assert.equal(pinned.body.pin.createdAt, first.createdAt.toISOString());
+    assert.ok(pinned.body.pin.pinnedAt);
+    assert.equal(JSON.stringify(pinned.body).includes(secret), false);
+    assert.deepEqual((await get()).body, pinned.body);
+
+    const unicodePin = await put(unicode.id);
+    assert.equal(unicodePin.status, 200, JSON.stringify(unicodePin.body));
+    assert.equal(unicodePin.body.pin.body, `😀`.repeat(239) + "…");
+    assert.equal(Array.from(unicodePin.body.pin.body).length, 240);
+    assert.equal(unicodePin.body.pin.body.includes("🚀"), false);
+    assert.equal(unicodePin.body.pin.body.includes("private-"), false);
+
+    const memberPinned = await put(first.id, memberToken);
+    assert.equal(memberPinned.status, 200, JSON.stringify(memberPinned.body));
+    assert.equal(memberPinned.body.pin.id, first.id);
+    await prisma.chatMember.update({
+      where: {
+        tenantId_chatId_userId: {
+          tenantId: tenant.id,
+          chatId: topicChat.id,
+          userId: member.id,
+        },
+      },
+      data: { canPost: false },
+    });
+    const readOnlyGroupPut = await put(unicode.id, memberToken);
+    assert.equal(readOnlyGroupPut.status, 403);
+    assert.equal(readOnlyGroupPut.body.code, "PIN_FORBIDDEN");
+    assert.equal((await unpin(memberToken)).status, 403);
+    await prisma.chatMember.update({
+      where: {
+        tenantId_chatId_userId: {
+          tenantId: tenant.id,
+          chatId: topicChat.id,
+          userId: member.id,
+        },
+      },
+      data: { canPost: true },
+    });
+
+    assert.deepEqual((await get(memberToken, channel.id)).body, {
+      conversationId: channel.id,
+      pin: null,
+    });
+    const channelForbidden = await put(channelMessage.id, memberToken, channel.id);
+    assert.equal(channelForbidden.status, 403);
+    assert.equal(channelForbidden.body.code, "PIN_FORBIDDEN");
+    assert.equal((await put(channelMessage.id, session.tokens.accessToken, channel.id)).status, 200);
+    const channelDeleteForbidden = await unpin(memberToken, channel.id);
+    assert.equal(channelDeleteForbidden.status, 403);
+    assert.equal(channelDeleteForbidden.body.code, "PIN_FORBIDDEN");
+    assert.equal((await get(memberToken, channel.id)).body.pin.id, channelMessage.id);
+
+    assert.equal((await put(unicode.id)).status, 200);
+    await prisma.message.update({
+      where: { id: unicode.id },
+      data: { deletedAt: new Date() },
+    });
+    const [staleRead, concurrentReplacement] = await Promise.all([
+      get(),
+      put(first.id),
+    ]);
+    assert.equal(staleRead.status, 200);
+    assert.equal(concurrentReplacement.status, 200);
+    assert.equal(concurrentReplacement.body.pin.id, first.id);
+    assert.equal((await get()).body.pin.id, first.id);
+    assert.equal(
+      await prisma.conversationPin.count({
+        where: { tenantId: tenant.id, chatId: topicChat.id },
+      }),
+      1,
+    );
+
+    await prisma.message.update({
+      where: { id: first.id },
+      data: { deletedAt: new Date() },
+    });
+    assert.deepEqual((await get()).body, { conversationId: topicChat.id, pin: null });
+    assert.equal(
+      await prisma.conversationPin.count({
+        where: { tenantId: tenant.id, chatId: topicChat.id },
+      }),
+      0,
+    );
+
+    await prisma.conversationPin.create({
+      data: {
+        tenantId: tenant.id,
+        chatId: topicChat.id,
+        messageId: channelMessage.id,
+        pinnedById: user.id,
+      },
+    });
+    assert.deepEqual((await get()).body, { conversationId: topicChat.id, pin: null });
+    assert.equal(
+      await prisma.conversationPin.count({
+        where: { tenantId: tenant.id, chatId: topicChat.id },
+      }),
+      0,
+    );
+
+    const concurrentPins = await Promise.all([put(alternate.id), put(racing.id)]);
+    for (const response of concurrentPins) {
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+    }
+    const raceRows = await prisma.conversationPin.findMany({
+      where: { tenantId: tenant.id, chatId: topicChat.id },
+    });
+    assert.equal(raceRows.length, 1);
+    assert.ok([alternate.id, racing.id].includes(raceRows[0].messageId));
+    assert.equal((await get()).body.pin.id, raceRows[0].messageId);
+
+    const unpinAuditBefore = await prisma.auditLog.count({
+      where: {
+        tenantId: tenant.id,
+        action: "conversation.unpin",
+        resourceType: "conversation_pin",
+        resourceId: topicChat.id,
+      },
+    });
+    const concurrentDeletes = await Promise.all([unpin(), unpin()]);
+    for (const response of concurrentDeletes) {
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.deepEqual(response.body, { conversationId: topicChat.id, pin: null });
+    }
+    assert.deepEqual((await unpin()).body, { conversationId: topicChat.id, pin: null });
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          action: "conversation.unpin",
+          resourceType: "conversation_pin",
+          resourceId: topicChat.id,
+        },
+      }),
+      unpinAuditBefore + 1,
+    );
+
+    const disposable = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Pinned topic cascade ${randomUUID()}`,
+        members: { create: { userId: user.id, role: "OWNER" } },
+      },
+    });
+    const disposableMessage = await createMessage(
+      disposable.id,
+      `Cascade pinned topic ${randomUUID()}`,
+    );
+    assert.equal((await put(disposableMessage.id, session.tokens.accessToken, disposable.id)).status, 200);
+    const deletedChat = await request(`/chats/${disposable.id}`, {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(deletedChat.status, 200, JSON.stringify(deletedChat.body));
+    assert.equal(
+      await prisma.conversationPin.count({
+        where: { tenantId: tenant.id, chatId: disposable.id },
+      }),
+      0,
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
@@ -3395,6 +4190,27 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       }),
     );
     await expectForeignKeyViolation(
+      prisma.message.create({
+        data: {
+          tenantId: tenant.id,
+          chatId: chat.id,
+          senderId: user.id,
+          forwardedFromMessageId: otherMessage.id,
+          text: "Cross-tenant forward",
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.conversationPin.create({
+        data: {
+          tenantId: tenant.id,
+          chatId: chat.id,
+          messageId: otherMessage.id,
+          pinnedById: user.id,
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
       prisma.messageRead.create({
         data: {
           tenantId: tenant.id,
@@ -3550,6 +4366,162 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(response.status, 200);
     const found = response.body.items.find((item) => item.id === chat.id);
     assert.equal(found.unreadCount, 0);
+  });
+
+  await t.test("message forwarding preserves source access and idempotency", async () => {
+    const send = (chatId, body, token = session.tokens.accessToken) =>
+      request(`/chats/${chatId}/messages`, { method: "POST", token, body });
+    const destination = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Forwarding destination ${randomUUID()}`,
+        members: { create: { userId: user.id, role: "OWNER" } },
+      },
+    });
+    const sourceText = `Forwarding source ${randomUUID()}`;
+    const source = await send(chat.id, {
+      clientMessageId: randomUUID(),
+      text: `  ${sourceText}  `,
+    });
+    assert.equal(source.status, 201, JSON.stringify(source.body));
+    assert.equal(source.body.forwardedFromMessageId, null);
+
+    const inheritedBody = {
+      clientMessageId: randomUUID(),
+      forwardedFromMessageId: source.body.id,
+    };
+    const inherited = await send(destination.id, inheritedBody);
+    assert.equal(inherited.status, 201, JSON.stringify(inherited.body));
+    assert.equal(inherited.body.chatId, destination.id);
+    assert.equal(inherited.body.kind, "TEXT");
+    assert.equal(inherited.body.text, sourceText);
+    assert.equal(inherited.body.forwardedFromMessageId, source.body.id);
+    assert.deepEqual(inherited.body.metadata, {});
+
+    const replay = await send(destination.id, inheritedBody);
+    assert.equal(replay.status, 201, JSON.stringify(replay.body));
+    assert.equal(replay.body.id, inherited.body.id);
+    const alternateSource = await prisma.message.create({
+      data: {
+        tenantId: tenant.id,
+        chatId: chat.id,
+        senderId: user.id,
+        text: `Alternate forwarding source ${randomUUID()}`,
+      },
+    });
+    const conflict = await send(destination.id, {
+      ...inheritedBody,
+      forwardedFromMessageId: alternateSource.id,
+    });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.code, "IDEMPOTENCY_CONFLICT");
+
+    const explicit = await send(destination.id, {
+      clientMessageId: randomUUID(),
+      forwardedFromMessageId: source.body.id,
+      text: `  Explicit forwarding text ${randomUUID()}  `,
+      metadata: { origin: "explicit" },
+    });
+    assert.equal(explicit.status, 201, JSON.stringify(explicit.body));
+    assert.match(explicit.body.text, /^Explicit forwarding text /);
+    assert.deepEqual(explicit.body.metadata, { origin: "explicit" });
+
+    const history = await request(`/chats/${destination.id}/messages?limit=10`, {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(history.status, 200);
+    assert.equal(history.body.items.length, 2);
+    assert.ok(
+      history.body.items.every(
+        (message) => message.forwardedFromMessageId === source.body.id,
+      ),
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          actorId: user.id,
+          action: "chat.message.send",
+          metadata: {
+            path: ["forwardedFromMessageId"],
+            equals: source.body.id,
+          },
+        },
+      }),
+      2,
+    );
+
+    for (const sourceId of [randomUUID(), otherMessage.id]) {
+      const response = await send(destination.id, {
+        clientMessageId: randomUUID(),
+        forwardedFromMessageId: sourceId,
+      });
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "FORWARD_SOURCE_NOT_FOUND");
+    }
+    const nonMemberChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Forwarding non-member ${randomUUID()}`,
+      },
+    });
+    const nonMemberSource = await prisma.message.create({
+      data: {
+        tenantId: tenant.id,
+        chatId: nonMemberChat.id,
+        senderId: user.id,
+        text: "Unavailable forwarding source",
+      },
+    });
+    const forbidden = await send(destination.id, {
+      clientMessageId: randomUUID(),
+      forwardedFromMessageId: nonMemberSource.id,
+    });
+    assert.equal(forbidden.status, 403);
+
+    const deletedSource = await prisma.message.create({
+      data: {
+        tenantId: tenant.id,
+        chatId: chat.id,
+        senderId: user.id,
+        text: "Deleted forwarding source",
+        deletedAt: new Date(),
+      },
+    });
+    const deleted = await send(destination.id, {
+      clientMessageId: randomUUID(),
+      forwardedFromMessageId: deletedSource.id,
+    });
+    assert.equal(deleted.status, 404);
+    assert.equal(deleted.body.code, "FORWARD_SOURCE_NOT_FOUND");
+    const malformed = await send(destination.id, {
+      clientMessageId: randomUUID(),
+      forwardedFromMessageId: "not-a-uuid",
+    });
+    assert.equal(malformed.status, 400);
+    const anonymous = await send(destination.id, inheritedBody, null);
+    assert.equal(anonymous.status, 401);
+
+    await prisma.message.delete({ where: { id: source.body.id } });
+    assert.equal(
+      await prisma.message.count({
+        where: {
+          tenantId: tenant.id,
+          chatId: destination.id,
+          forwardedFromMessageId: source.body.id,
+        },
+      }),
+      0,
+    );
+    const detached = await prisma.message.findMany({
+      where: { tenantId: tenant.id, chatId: destination.id },
+    });
+    assert.equal(detached.length, 2);
+    assert.ok(detached.every((message) => message.forwardedFromMessageId === null));
   });
 
   await t.test("message idempotency checks the payload hash", async () => {

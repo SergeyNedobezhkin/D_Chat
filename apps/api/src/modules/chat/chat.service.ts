@@ -752,9 +752,6 @@ export class ChatService {
     if (input.text !== undefined && typeof input.text !== "string") {
       throw new BadRequestException("Message text must be a string");
     }
-    if ((input.text?.length ?? 0) > limits.messageMaxCharacters) {
-      throw new BadRequestException("Message text is too long");
-    }
     if (
       input.metadata !== undefined &&
       (typeof input.metadata !== "object" ||
@@ -763,8 +760,36 @@ export class ChatService {
     ) {
       throw new BadRequestException("Message metadata must be an object");
     }
-    const kind: MessageKind = input.kind ?? "TEXT";
-    const text = input.text?.trim();
+
+    let forwardedSource: Message | null = null;
+    if (input.forwardedFromMessageId) {
+      forwardedSource = await this.prisma.message.findFirst({
+        where: {
+          id: input.forwardedFromMessageId,
+          tenantId: principal.tenantId,
+          deletedAt: null,
+        },
+      });
+      if (!forwardedSource) {
+        throw new NotFoundException({
+          code: "FORWARD_SOURCE_NOT_FOUND",
+          message: "Forwarded message is unavailable.",
+        });
+      }
+      await this.assertMember(principal, forwardedSource.chatId);
+    }
+
+    const kind: MessageKind = input.kind ?? forwardedSource?.kind ?? "TEXT";
+    if (forwardedSource && kind === "SYSTEM") {
+      throw new BadRequestException({
+        code: "INVALID_MESSAGE_KIND",
+        message: "System messages cannot be forwarded by users.",
+      });
+    }
+    const text = (input.text ?? forwardedSource?.text)?.trim();
+    if ((text?.length ?? 0) > limits.messageMaxCharacters) {
+      throw new BadRequestException("Message text is too long");
+    }
     if (kind === "TEXT" && !text) {
       throw new BadRequestException("Text message cannot be empty");
     }
@@ -773,6 +798,7 @@ export class ChatService {
       kind,
       text,
       input.replyToMessageId,
+      input.forwardedFromMessageId,
       metadata,
     );
 
@@ -819,6 +845,7 @@ export class ChatService {
             kind,
             text,
             replyToMessageId: input.replyToMessageId,
+            forwardedFromMessageId: input.forwardedFromMessageId,
             metadata,
           },
         });
@@ -866,6 +893,7 @@ export class ChatService {
             metadata: this.toJsonInput({
               chatId,
               kind,
+              forwardedFromMessageId: input.forwardedFromMessageId ?? null,
               correlationId,
             }),
           },
@@ -919,12 +947,14 @@ export class ChatService {
     kind: MessageKind,
     text: string | undefined,
     replyToMessageId: string | undefined,
+    forwardedFromMessageId: string | undefined,
     metadata: Prisma.InputJsonValue,
   ): string {
     const payload = {
       kind,
       text: text ?? null,
       replyToMessageId: replyToMessageId ?? null,
+      forwardedFromMessageId: forwardedFromMessageId ?? null,
       metadata: this.canonicalizeJson(metadata),
     };
     return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
@@ -1184,6 +1214,7 @@ export class ChatService {
       kind: message.kind,
       text: message.text,
       replyToMessageId: message.replyToMessageId,
+      forwardedFromMessageId: message.forwardedFromMessageId,
       metadata: this.toJsonObject(message.metadata),
       createdAt: message.createdAt.toISOString(),
       editedAt: message.editedAt?.toISOString() ?? null,

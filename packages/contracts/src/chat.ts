@@ -69,6 +69,52 @@ export interface DeleteChatResponse {
   deleted: true;
 }
 
+export interface ReplacePinnedConversationsRequest {
+  conversationIds: string[];
+}
+
+export interface PinnedConversationsResponse {
+  pinnedConversationIds: string[];
+}
+
+export type ConversationNotificationMode = "all" | "mentions" | "muted";
+
+export interface ConversationNotificationPreferences {
+  conversationId: string;
+  mode: ConversationNotificationMode;
+  callNotifications: boolean;
+  mutedUntil: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpdateConversationNotificationPreferencesRequest {
+  mode?: ConversationNotificationMode;
+  callNotifications?: boolean;
+  mutedUntil?: string | null;
+}
+
+export interface ConversationNotificationPreferencesResponse {
+  preferences: ConversationNotificationPreferences;
+}
+
+export interface ConversationPin {
+  id: string;
+  body: string;
+  sender: { displayName: string };
+  kind: MessageKind;
+  createdAt: string;
+  pinnedAt: string;
+}
+
+export interface ConversationPinResponse {
+  conversationId: string;
+  pin: ConversationPin | null;
+}
+
+export interface PinConversationMessageRequest {
+  messageId: string;
+}
+
 export interface CrmEntityLink {
   provider: string;
   entityType: "LEAD" | "DEAL" | "CONTACT" | "COMPANY" | "CASE";
@@ -84,6 +130,7 @@ export interface MessageView {
   kind: MessageKind;
   text: string | null;
   replyToMessageId: string | null;
+  forwardedFromMessageId: string | null;
   metadata: Record<string, unknown>;
   createdAt: string;
   editedAt: string | null;
@@ -95,6 +142,7 @@ export interface SendMessageRequest {
   kind?: MessageKind;
   text?: string;
   replyToMessageId?: string;
+  forwardedFromMessageId?: string;
   metadata?: Record<string, unknown>;
 }
 

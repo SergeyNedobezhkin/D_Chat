@@ -18,7 +18,7 @@ workspaces and shared `@d-chat/contracts` package.
   steps.
 - Global authentication and RBAC guards.
 - Tenant-scoped chat queries, opaque keyset cursors for chats/messages,
-  idempotent message sends, and read receipts.
+  idempotent message sends with replies and authorized forwarding, and read receipts.
 - Authenticated Socket.IO namespace `/chat` with tenant-qualified rooms and
   the official Redis adapter for cross-replica fan-out.
 - Runtime per-tenant limits stored in Redis and editable by tenant
@@ -86,6 +86,14 @@ All routes use the configurable `API_PREFIX` (`api/v1` by default).
 | `POST` | `/auth/sessions/revoke-all` | Access token |
 | `GET` | `/profile` | Access token |
 | `PATCH` | `/profile` | Access token |
+| `GET` | `/pinned-conversations` | Access token + membership |
+| `PUT` | `/pinned-conversations` | Access token + membership |
+| `GET` | `/conversations/:conversationId/notification-preferences` | Access token + membership |
+| `PATCH` | `/conversations/:conversationId/notification-preferences` | Access token + membership |
+| `DELETE` | `/conversations/:conversationId/notification-preferences` | Access token + membership |
+| `GET` | `/conversations/:conversationId/pin` | Access token + membership |
+| `PUT` | `/conversations/:conversationId/pin` | Access token + pin management |
+| `DELETE` | `/conversations/:conversationId/pin` | Access token + pin management |
 | `POST` | `/chats` | Access token |
 | `GET` | `/chats` | Access token + membership |
 | `GET` | `/chats/page?cursor=&limit=` | Access token + membership |
@@ -179,8 +187,8 @@ npm run api:test:integration
 зависимостей, регистрация и одноразовое подтверждение email, идемпотентность,
 пять попыток, истечение кода, смена credential, параллельное подтверждение,
 сбой доставки, вход, refresh rotation, logout/revoke и replay defense, текущий
-пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, а также
-tenant limits в Redis. Тестовый mail capture доступен только во внутренней
+пользователь, базовый профиль с audit, tenant-scoped чаты и сообщения, личные
+pins, настройки уведомлений чата и pinned topics, а также tenant limits в Redis. Тестовый mail capture доступен только во внутренней
 Docker-сети и не отправляет реальные письма. Override не используется обычным
 запуском. Тест не предназначен для внешней или production БД.
 
