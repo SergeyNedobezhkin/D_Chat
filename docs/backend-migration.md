@@ -133,6 +133,7 @@ backend. Миграция backend является текущим направл
 - Добавлены `GET/POST/DELETE /contacts`: поиск и лимит, ACTIVE/tenant isolation, нативные roles/status без имитации расширенного профиля, запрет self-contact, идемпотентные повторы и атомарный audit.
 - Семнадцатая миграция добавляет tenant-aware `Contact`; integration выявил гонку параллельного upsert, исправленную атомарным `createMany(skipDuplicates)` и проверенную повторными прогонами.
 - Добавлен `GET /users/search`: ACTIVE/tenant isolation, исключение viewer, поиск по имени/email, exact-first ordering и лимит 1–50; расширенный профиль не имитируется, новая миграция не потребовалась.
+- Integration directory search усилен кириллицей, case-insensitive exact-first и литеральными `%`/`_`; изменения отправлены коммитом `31ed8d8`.
 - Создание CLIENT не переносилось: сначала нужно решение о customer/accountType и legacy `roomType`/`securityLevel`; approval, customer/external и ADMIN chat-приглашения также не переносились.
 - OAuth, owner recovery, расширенные поля профиля и avatar upload не переносились.
 - Финальная сверка parity: неблокированные малые backend-срезы исчерпаны. CLIENT/admin chats/overview и расширенный профиль ждут продуктовых решений; media, звонки, Web Push и feature flags остаются отдельными этапами; bootstrap относится к подключению UI.
@@ -147,7 +148,7 @@ backend. Миграция backend является текущим направл
 ## Последние подтверждённые проверки
 
 - Полный регресс этапов 3–4: unit 162/162; сборка, lint и typecheck — успешно.
-- Integration: 48 сценариев, 49 TAP-тестов на реальных PostgreSQL/Redis; два прогона с новыми случайными данными успешны, без пропусков.
+- Integration: 48 сценариев, 49 TAP-тестов на реальных PostgreSQL/Redis; два прогона с новыми случайными Unicode-данными успешны, без пропусков; между прогонами выдержано полное 60-секундное окно rate limit.
 - Все 17 Prisma-миграций применены; схема базы актуальна.
 - Обычный Docker восстановлен после integration; Web, NestJS, PostgreSQL и Redis healthy, все 5 HTTP/readiness-проверок возвращают 200 на портах 3000/3001.
 - В браузере проверены основной интерфейс и страница приглашения; временная вкладка закрыта, временных Node/cmd-процессов нет.
