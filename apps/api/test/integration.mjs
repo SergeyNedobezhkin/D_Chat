@@ -3542,6 +3542,91 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal((await request("/auth/me", { token: session.tokens.accessToken })).status, 200);
   });
 
+  await t.test("directory search preserves exact-first ordering and tenant isolation", async () => {
+    const searchMarker = randomUUID().slice(0, 8);
+    const passwordHash = await argon2.hash(`Directory-${randomUUID()}-password`);
+    const createAccount = (label, displayName, tenantId = tenant.id, status = "ACTIVE") =>
+      prisma.user.create({
+        data: {
+          tenantId,
+          email: `${label}-${randomUUID()}@example.test`,
+          displayName,
+          passwordHash,
+          roles: ["EMPLOYEE"],
+          status,
+        },
+      });
+    const exact = await createAccount("directory-exact", searchMarker);
+    const partial = await createAccount("directory-partial", `AAA ${searchMarker}`);
+    const suspended = await createAccount(
+      "directory-suspended",
+      `Suspended ${searchMarker}`,
+      tenant.id,
+      "SUSPENDED",
+    );
+    const foreign = await createAccount(
+      "directory-foreign",
+      `Foreign ${searchMarker}`,
+      otherTenant.id,
+    );
+    const search = (suffix = "", token = session.tokens.accessToken) =>
+      request(`/users/search${suffix}`, { token });
+
+    assert.equal((await search("", null)).status, 401);
+    for (const limit of ["0", "51", "1.5", "abc"]) {
+      assert.equal((await search(`?limit=${limit}`)).status, 400);
+    }
+    assert.equal((await search(`?q=${"x".repeat(101)}`)).status, 400);
+
+    const result = await search(`?q=${searchMarker.toUpperCase()}`);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.cursor, null);
+    assert.deepEqual(
+      result.body.users.map((directoryUser) => directoryUser.id),
+      [exact.id, partial.id],
+    );
+    assert.deepEqual(result.body.users[0], {
+      id: exact.id,
+      email: exact.email,
+      displayName: exact.displayName,
+      avatarUrl: null,
+      roles: ["EMPLOYEE"],
+      status: "ACTIVE",
+      lastSeenAt: null,
+    });
+    for (const field of ["passwordHash", "tokenVersion", "accountType", "jobTitle", "isContact"]) {
+      assert.equal(result.body.users[0][field], undefined);
+    }
+    for (const excluded of [user.id, otherUser.id, suspended.id, foreign.id]) {
+      assert.equal(result.body.users.some((directoryUser) => directoryUser.id === excluded), false);
+    }
+
+    const limited = await search(`?q=${searchMarker}&limit=1`);
+    assert.equal(limited.status, 200, JSON.stringify(limited.body));
+    assert.deepEqual(limited.body, {
+      users: [result.body.users[0]],
+      cursor: null,
+    });
+    assert.equal((await search(`?q=${searchMarker}&limit=2`)).body.users.length, 2);
+    assert.deepEqual(
+      (await search(`?q=${encodeURIComponent(partial.email.toUpperCase())}`)).body.users.map(
+        (directoryUser) => directoryUser.id,
+      ),
+      [partial.id],
+    );
+    assert.deepEqual((await search("?q=no-such-directory-user")).body, {
+      users: [],
+      cursor: null,
+    });
+
+    const allUsers = await search("?limit=50");
+    assert.equal(allUsers.status, 200, JSON.stringify(allUsers.body));
+    for (const excluded of [user.id, otherUser.id, suspended.id, foreign.id]) {
+      assert.equal(allUsers.body.users.some((directoryUser) => directoryUser.id === excluded), false);
+    }
+    assert.equal((await request("/auth/me", { token: session.tokens.accessToken })).status, 200);
+  });
+
   await t.test("conversation notification preferences validate, normalize and reset atomically", async () => {
     const path = `/conversations/${chat.id}/notification-preferences`;
     const get = (token = session.tokens.accessToken, target = path) =>

@@ -34,3 +34,13 @@ export interface AddContactResponse {
 export interface RemoveContactResponse {
   removed: true;
 }
+
+export interface SearchUsersQuery {
+  q?: string;
+  limit?: number;
+}
+
+export interface SearchUsersResponse {
+  users: DirectoryUser[];
+  cursor: null;
+}

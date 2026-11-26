@@ -4,6 +4,7 @@ import type {
   DirectoryUser,
   ListContactsResponse,
   RemoveContactResponse,
+  SearchUsersResponse,
   UserRole,
 } from "@d-chat/contracts";
 import {
@@ -16,7 +17,10 @@ import { randomUUID } from "node:crypto";
 
 import type { AuthPrincipal } from "../../common/auth-principal";
 import { PrismaService } from "../../database/prisma.service";
-import type { ListContactsQueryDto } from "./dto/contacts.dto";
+import type {
+  ListContactsQueryDto,
+  SearchUsersQueryDto,
+} from "./dto/contacts.dto";
 
 const directoryUserSelect = {
   id: true,
@@ -65,6 +69,65 @@ export class ContactsService {
     });
     return {
       contacts: rows.map((row) => this.toContact(row.contactUser)),
+    };
+  }
+
+  async search(
+    principal: AuthPrincipal,
+    input: SearchUsersQueryDto,
+  ): Promise<SearchUsersResponse> {
+    const baseWhere: Prisma.UserWhereInput = {
+      tenantId: principal.tenantId,
+      id: { not: principal.userId },
+      status: "ACTIVE",
+    };
+    const orderBy: Prisma.UserOrderByWithRelationInput[] = [
+      { displayName: "asc" },
+      { id: "asc" },
+    ];
+    if (!input.q) {
+      const users = await this.prisma.user.findMany({
+        where: baseWhere,
+        select: directoryUserSelect,
+        orderBy,
+        take: input.limit,
+      });
+      return { users: users.map((user) => this.toDirectoryUser(user)), cursor: null };
+    }
+
+    const exactUsers = await this.prisma.user.findMany({
+      where: {
+        ...baseWhere,
+        OR: [
+          { displayName: { equals: input.q, mode: "insensitive" } },
+          { email: { equals: input.q, mode: "insensitive" } },
+        ],
+      },
+      select: directoryUserSelect,
+      orderBy,
+      take: input.limit,
+    });
+    const remaining = input.limit - exactUsers.length;
+    const matchingUsers = remaining
+      ? await this.prisma.user.findMany({
+          where: {
+            ...baseWhere,
+            id: { not: principal.userId, notIn: exactUsers.map((user) => user.id) },
+            OR: [
+              { displayName: { contains: input.q, mode: "insensitive" } },
+              { email: { contains: input.q, mode: "insensitive" } },
+            ],
+          },
+          select: directoryUserSelect,
+          orderBy,
+          take: remaining,
+        })
+      : [];
+    return {
+      users: [...exactUsers, ...matchingUsers].map((user) =>
+        this.toDirectoryUser(user),
+      ),
+      cursor: null,
     };
   }
 
