@@ -135,6 +135,9 @@ after(async () => {
       await transaction.messageReaction.deleteMany({
         where: { tenantId: currentTenant.id },
       });
+      await transaction.messageReport.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.message.deleteMany({
         where: { tenantId: currentTenant.id },
       });
@@ -4163,6 +4166,277 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("message reports preserve validation, deduplication, audit and tenant access", async () => {
+    const createReporter = async (label) => {
+      const accountPassword = `Reports-${randomUUID()}-password`;
+      const account = await prisma.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: `${label}-${randomUUID()}@example.test`,
+          displayName: `Report ${label} ${randomUUID()}`,
+          passwordHash: await argon2.hash(accountPassword),
+          roles: ["EMPLOYEE"],
+          status: "ACTIVE",
+        },
+      });
+      return { account, accountPassword };
+    };
+    const first = await createReporter("reporter");
+    const second = await createReporter("second-reporter");
+    const reportChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Report group ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: first.account.id, role: "MEMBER" },
+            { userId: second.account.id, role: "MEMBER" },
+          ],
+        },
+      },
+    });
+    const nonMemberChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Report non-member ${randomUUID()}`,
+      },
+    });
+    const createMessage = (chatId, text, extra = {}) =>
+      prisma.message.create({
+        data: {
+          tenantId: tenant.id,
+          chatId,
+          senderId: user.id,
+          text,
+          ...extra,
+        },
+      });
+    const target = await createMessage(
+      reportChat.id,
+      `Report target ${randomUUID()}`,
+    );
+    const nonMemberMessage = await createMessage(
+      nonMemberChat.id,
+      `Report non-member message ${randomUUID()}`,
+    );
+    const deletedMessage = await createMessage(
+      reportChat.id,
+      `Report deleted message ${randomUUID()}`,
+      { deletedAt: new Date() },
+    );
+    const login = async (emailAddress, accountPassword, organizationSlug) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug,
+          email: emailAddress,
+          password: accountPassword,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.tokens.accessToken;
+    };
+    const firstToken = await login(
+      first.account.email,
+      first.accountPassword,
+      tenant.slug,
+    );
+    const secondToken = await login(
+      second.account.email,
+      second.accountPassword,
+      tenant.slug,
+    );
+    const otherToken = await login(otherUser.email, password, otherTenant.slug);
+    const report = (messageId, body, token = firstToken) =>
+      request(`/messages/${messageId}/report`, { method: "POST", token, body });
+
+    assert.equal((await report(target.id, { reason: "spam" }, null)).status, 401);
+    assert.equal((await report("not-a-uuid", { reason: "spam" })).status, 400);
+    for (const body of [
+      {},
+      { reason: "unknown" },
+      { reason: "spam", details: "x".repeat(1001) },
+      { reason: "spam", clientNonce: "short" },
+      { reason: "spam", clientNonce: "contains spaces" },
+      { reason: "spam", unexpected: true },
+    ]) {
+      const response = await report(target.id, body);
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+    }
+    assert.equal(await prisma.messageReport.count(), 0);
+    for (const messageId of [randomUUID(), otherMessage.id]) {
+      const response = await report(messageId, { reason: "spam" });
+      assert.equal(response.status, 404, JSON.stringify(response.body));
+      assert.equal(response.body.code, "MESSAGE_NOT_FOUND");
+    }
+    assert.equal(
+      (await report(nonMemberMessage.id, { reason: "spam" })).status,
+      403,
+    );
+    assert.equal(
+      (await report(target.id, { reason: "spam" }, otherToken)).status,
+      404,
+    );
+    const selfReport = await report(
+      target.id,
+      { reason: "spam" },
+      session.tokens.accessToken,
+    );
+    assert.equal(selfReport.status, 400);
+    assert.equal(selfReport.body.code, "SELF_REPORT_FORBIDDEN");
+
+    const outboxBefore = await prisma.outboxEvent.count({
+      where: { tenantId: tenant.id },
+    });
+    const nonce = `report-${randomUUID()}`;
+    const created = await report(target.id, {
+      reason: " spam ",
+      details: `  Report evidence ${randomUUID()}  `,
+      clientNonce: nonce,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.equal(created.body.deduplicated, false);
+    assert.match(created.body.report.id, /^report_[0-9a-f-]{36}$/);
+    assert.equal(created.body.report.conversationId, reportChat.id);
+    assert.equal(created.body.report.messageId, target.id);
+    assert.equal(created.body.report.reporterId, first.account.id);
+    assert.equal(created.body.report.reason, "spam");
+    assert.match(created.body.report.details, /^Report evidence /);
+    assert.equal(created.body.report.status, "open");
+    assert.equal(created.body.report.resolution, null);
+    assert.equal(created.body.report.reviewedBy, null);
+    assert.equal(created.body.report.resolvedAt, null);
+    assert.equal(created.body.report.clientNonce, nonce);
+    assert.equal(created.body.report.tenantId, undefined);
+    assert.ok(created.body.report.createdAt);
+    assert.equal(created.body.report.updatedAt, created.body.report.createdAt);
+    assert.equal(
+      await prisma.outboxEvent.count({ where: { tenantId: tenant.id } }),
+      outboxBefore,
+    );
+    const reportAudit = {
+      tenantId: tenant.id,
+      action: "message.report",
+      resourceType: "message_report",
+      resourceId: created.body.report.id,
+    };
+    assert.equal(await prisma.auditLog.count({ where: reportAudit }), 1);
+
+    const replay = await report(target.id, {
+      reason: "spam",
+      details: created.body.report.details,
+      clientNonce: `different-${randomUUID()}`,
+    });
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.deduplicated, true);
+    assert.deepEqual(replay.body.report, created.body.report);
+    assert.equal(await prisma.auditLog.count({ where: reportAudit }), 1);
+    for (const body of [
+      { reason: "harassment", details: created.body.report.details },
+      { reason: "spam", details: "Changed evidence" },
+    ]) {
+      const conflict = await report(target.id, body);
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.body.code, "REPORT_ALREADY_EXISTS");
+    }
+
+    const secondReport = await report(
+      target.id,
+      { reason: "other" },
+      secondToken,
+    );
+    assert.equal(secondReport.status, 201, JSON.stringify(secondReport.body));
+    assert.equal(secondReport.body.report.details, null);
+    assert.equal(
+      await prisma.messageReport.count({
+        where: { tenantId: tenant.id, messageId: target.id },
+      }),
+      2,
+    );
+
+    const deletedReport = await report(deletedMessage.id, { reason: "sensitive" });
+    assert.equal(deletedReport.status, 201, JSON.stringify(deletedReport.body));
+
+    const concurrentMessage = await createMessage(
+      reportChat.id,
+      `Concurrent report target ${randomUUID()}`,
+    );
+    const concurrentNonce = `parallel-${randomUUID()}`;
+    const concurrent = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        report(
+          concurrentMessage.id,
+          { reason: "data_leak", clientNonce: concurrentNonce },
+          secondToken,
+        ),
+      ),
+    );
+    assert.equal(concurrent.filter((item) => item.status === 201).length, 1);
+    assert.equal(concurrent.filter((item) => item.status === 200).length, 3);
+    assert.equal(new Set(concurrent.map((item) => item.body.report.id)).size, 1);
+    assert.equal(
+      await prisma.messageReport.count({
+        where: { tenantId: tenant.id, messageId: concurrentMessage.id },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          action: "message.report",
+          resourceType: "message_report",
+          resourceId: concurrent[0].body.report.id,
+        },
+      }),
+      1,
+    );
+    await assert.rejects(
+      prisma.user.delete({ where: { id: second.account.id } }),
+      { code: "P2003" },
+    );
+
+    const disposableChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Report cascade ${randomUUID()}`,
+        members: {
+          create: [
+            { userId: user.id, role: "OWNER" },
+            { userId: first.account.id, role: "MEMBER" },
+          ],
+        },
+      },
+    });
+    const disposableMessage = await createMessage(
+      disposableChat.id,
+      `Report cascade message ${randomUUID()}`,
+    );
+    assert.equal(
+      (await report(disposableMessage.id, { reason: "spam" })).status,
+      201,
+    );
+    const deletedChat = await request(`/chats/${disposableChat.id}`, {
+      method: "DELETE",
+      token: session.tokens.accessToken,
+    });
+    assert.equal(deletedChat.status, 200, JSON.stringify(deletedChat.body));
+    assert.equal(
+      await prisma.messageReport.count({
+        where: { tenantId: tenant.id, conversationId: disposableChat.id },
+      }),
+      0,
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });
@@ -4605,6 +4879,18 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
           messageId: otherMessage.id,
           userId: user.id,
           emoji: "👍",
+        },
+      }),
+    );
+    await expectForeignKeyViolation(
+      prisma.messageReport.create({
+        data: {
+          id: `report_${randomUUID()}`,
+          tenantId: tenant.id,
+          conversationId: otherChat.id,
+          messageId: otherMessage.id,
+          reporterId: user.id,
+          reason: "spam",
         },
       }),
     );

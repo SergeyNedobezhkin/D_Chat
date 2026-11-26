@@ -98,6 +98,7 @@ model Tenant {
   messages                Message[]
   messageReads            MessageRead[]
   messageReactions        MessageReaction[]
+  messageReports          MessageReport[]
   operationRequests       OperationRequest[]
   refreshTokens           RefreshToken[]
   authRequests            AuthRequest[]
@@ -130,6 +131,8 @@ model User {
   sentMessages            Message[]                            @relation("SentMessages")
   messageReads            MessageRead[]
   messageReactions        MessageReaction[]
+  reportedMessages        MessageReport[]                      @relation("MessageReportReporter")
+  reviewedReports         MessageReport[]                      @relation("MessageReportReviewer")
   operationRequests       OperationRequest[]
   refreshTokens           RefreshToken[]
   authRequests            AuthRequest[]
@@ -194,6 +197,7 @@ model Chat {
   notificationPreferences ConversationNotificationPreference[]
   messages                Message[]
   messageReads            MessageRead[]
+  messageReports          MessageReport[]
   invitations             Invitation[]
 
   @@unique([tenantId, id])
@@ -294,6 +298,7 @@ model Message {
   pinnedIn               ConversationPin[] @relation("ConversationPinnedMessage")
   reads                  MessageRead[]
   reactions              MessageReaction[]
+  reports                MessageReport[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, chatId, clientMessageId])
@@ -330,6 +335,33 @@ model MessageReaction {
   @@id([tenantId, messageId, userId, emoji])
   @@index([tenantId, messageId])
   @@index([tenantId, userId])
+}
+
+model MessageReport {
+  id             String    @id
+  tenantId       String    @db.Uuid
+  conversationId String    @db.Uuid
+  messageId      String    @db.Uuid
+  reporterId     String    @db.Uuid
+  reason         String    @db.VarChar(30)
+  details        String?   @db.VarChar(1000)
+  status         String    @default("open") @db.VarChar(20)
+  resolution     String?
+  reviewedBy     String?   @db.Uuid
+  clientNonce    String?   @db.VarChar(100)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  resolvedAt     DateTime?
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation   Chat      @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)
+  message        Message   @relation(fields: [tenantId, messageId], references: [tenantId, id], onDelete: Cascade)
+  reporter       User      @relation("MessageReportReporter", fields: [tenantId, reporterId], references: [tenantId, id], onDelete: Restrict)
+  reviewer       User?     @relation("MessageReportReviewer", fields: [tenantId, reviewedBy], references: [tenantId, id], onDelete: SetNull)
+
+  @@unique([tenantId, reporterId, messageId])
+  @@unique([tenantId, reporterId, clientNonce])
+  @@index([tenantId, status, createdAt])
+  @@index([conversationId])
 }
 
 model OperationRequest {

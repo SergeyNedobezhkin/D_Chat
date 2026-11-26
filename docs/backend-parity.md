@@ -19,7 +19,7 @@
 | Сообщения | GET/POST, ответы и пересылка | GET/POST, ответы и пересылка через `forwardedFromMessageId` в том же POST: наследование текста/типа, tenant/member isolation, исключение удалённых источников, tenant-aware FK с отвязкой при удалении и учёт источника в payload hash | Сообщения |
 | Read receipts | Есть | Есть; монотонный `lastReadAt` | Перенос сообщений |
 | Реакции | Есть | `POST /conversations/:conversationId/messages/:messageId/reactions`: разрешённые emoji, count/mine в сообщениях и summary, nonce с payload hash, атомарные audit/outbox и tenant/member isolation | Завершено |
-| Жалобы | Есть | Нет | После реакций |
+| Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; admin review не перенесён | Создание завершено |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
 | Вложения и media | Upload/download/delete, avatar | Только типы сообщений; нет media API | Отдельный этап после сообщений |

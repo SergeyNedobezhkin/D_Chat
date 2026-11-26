@@ -80,6 +80,25 @@ export class ToggleMessageReactionDto {
   clientNonce?: string;
 }
 
+export class ReportMessageDto {
+  @Transform(trim)
+  @IsIn(["spam", "harassment", "sensitive", "data_leak", "other"])
+  reason!: "spam" | "harassment" | "sensitive" | "data_leak" | "other";
+
+  @ValidateIf((_object, value) => value !== undefined && value !== null && value !== "")
+  @Transform(trim)
+  @IsString()
+  @Length(1, 1000)
+  details?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined && value !== null && value !== "")
+  @Transform(trim)
+  @IsString()
+  @Length(8, 100)
+  @Matches(/^[A-Za-z0-9._:-]+$/)
+  clientNonce?: string | null;
+}
+
 export class UpdateConversationNotificationPreferencesDto {
   @ValidateIf((_object, value) => value !== undefined)
   @IsIn(["all", "mentions", "muted"])

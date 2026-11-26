@@ -47,6 +47,50 @@ export interface ToggleMessageReactionResponse {
   outboxEventId: string | null;
 }
 
+export const MESSAGE_REPORT_REASONS = [
+  "spam",
+  "harassment",
+  "sensitive",
+  "data_leak",
+  "other",
+] as const;
+export type MessageReportReason = (typeof MESSAGE_REPORT_REASONS)[number];
+
+export const MESSAGE_REPORT_STATUSES = [
+  "open",
+  "reviewing",
+  "resolved",
+  "dismissed",
+] as const;
+export type MessageReportStatus = (typeof MESSAGE_REPORT_STATUSES)[number];
+
+export interface ReportMessageRequest {
+  reason: MessageReportReason;
+  details?: string | null;
+  clientNonce?: string | null;
+}
+
+export interface MessageReportView {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  reporterId: string;
+  reason: MessageReportReason;
+  details: string | null;
+  status: MessageReportStatus;
+  resolution: string | null;
+  reviewedBy: string | null;
+  clientNonce: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ReportMessageResponse {
+  report: MessageReportView;
+  deduplicated: boolean;
+}
+
 export interface ChatParticipant {
   userId: string;
   displayName: string;
