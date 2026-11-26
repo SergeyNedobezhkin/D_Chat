@@ -3542,8 +3542,9 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal((await request("/auth/me", { token: session.tokens.accessToken })).status, 200);
   });
 
-  await t.test("directory search preserves exact-first ordering and tenant isolation", async () => {
-    const searchMarker = randomUUID().slice(0, 8);
+  await t.test("directory search preserves Unicode exact-first ordering and tenant isolation", async () => {
+    const searchMarker = `Поиск-${randomUUID().slice(0, 8)}`;
+    const wildcardToken = `%_${randomUUID().slice(0, 8)}`;
     const passwordHash = await argon2.hash(`Directory-${randomUUID()}-password`);
     const createAccount = (label, displayName, tenantId = tenant.id, status = "ACTIVE") =>
       prisma.user.create({
@@ -3557,7 +3558,8 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
         },
       });
     const exact = await createAccount("directory-exact", searchMarker);
-    const partial = await createAccount("directory-partial", `AAA ${searchMarker}`);
+    const partial = await createAccount("directory-partial", `ААА ${searchMarker}`);
+    const wildcard = await createAccount("directory-wildcard", `Literal ${wildcardToken}`);
     const suspended = await createAccount(
       "directory-suspended",
       `Suspended ${searchMarker}`,
@@ -3578,7 +3580,14 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     }
     assert.equal((await search(`?q=${"x".repeat(101)}`)).status, 400);
 
-    const result = await search(`?q=${searchMarker.toUpperCase()}`);
+    const literalWildcard = await search(`?q=${encodeURIComponent(wildcardToken)}`);
+    assert.equal(literalWildcard.status, 200, JSON.stringify(literalWildcard.body));
+    assert.deepEqual(
+      literalWildcard.body.users.map((directoryUser) => directoryUser.id),
+      [wildcard.id],
+    );
+
+    const result = await search(`?q=${encodeURIComponent(searchMarker.toUpperCase())}`);
     assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.equal(result.body.cursor, null);
     assert.deepEqual(
