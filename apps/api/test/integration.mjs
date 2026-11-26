@@ -5132,6 +5132,265 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  await t.test("admin user update preserves RBAC, owner safety, audit and session revocation", async () => {
+    const accountPassword = `Admin-update-${randomUUID()}-password`;
+    const passwordHash = await argon2.hash(accountPassword);
+    const createAccount = (data, tenantId = tenant.id) =>
+      prisma.user.create({
+        data: { tenantId, passwordHash, ...data },
+      });
+    const target = await createAccount({
+      email: `admin-update-target-${randomUUID()}@example.test`,
+      displayName: "Admin update target",
+      roles: ["EMPLOYEE"],
+      status: "ACTIVE",
+    });
+    const administrator = await createAccount({
+      email: `admin-update-admin-${randomUUID()}@example.test`,
+      displayName: "Admin update administrator",
+      roles: ["ADMIN"],
+      status: "ACTIVE",
+    });
+    const secondEmployee = await createAccount({
+      email: `admin-update-employee-${randomUUID()}@example.test`,
+      displayName: "Admin update second employee",
+      roles: ["EMPLOYEE"],
+      status: "ACTIVE",
+    });
+    const privilegedTarget = await createAccount({
+      email: `admin-update-privileged-${randomUUID()}@example.test`,
+      displayName: "Admin update privileged target",
+      roles: ["ADMIN"],
+      status: "ACTIVE",
+    });
+    const login = async (
+      account,
+      organizationSlug = tenant.slug,
+      passwordOverride = accountPassword,
+    ) => {
+      const response = await request("/auth/login", {
+        method: "POST",
+        ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+        body: {
+          organizationSlug,
+          email: account.email,
+          password: passwordOverride,
+        },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body;
+    };
+    const targetSession = await login(target);
+    const adminToken = (await login(administrator)).tokens.accessToken;
+    const update = (userId, body, token = session.tokens.accessToken) =>
+      request(`/admin/users/${userId}`, { method: "PATCH", token, body });
+
+    assert.equal((await update(target.id, { status: "SUSPENDED" }, null)).status, 401);
+    assert.equal(
+      (await update(target.id, { status: "SUSPENDED" }, targetSession.tokens.accessToken)).status,
+      403,
+    );
+    assert.equal((await update(user.id, { status: "SUSPENDED" })).status, 409);
+    assert.equal((await update(user.id, { status: "SUSPENDED" })).body.code, "SELF_ADMIN_CHANGE_FORBIDDEN");
+    assert.equal((await update("not-a-uuid", { status: "SUSPENDED" })).status, 400);
+    assert.equal((await update(randomUUID(), { status: "SUSPENDED" })).status, 404);
+    assert.equal((await update(otherUser.id, { status: "SUSPENDED" })).status, 404);
+    for (const body of [
+      {},
+      { roles: [] },
+      { roles: ["EMPLOYEE", "EMPLOYEE"] },
+      { roles: ["member"] },
+      { status: "INVITED" },
+      { status: "active" },
+      { status: "ACTIVE", unexpected: true },
+    ]) {
+      const response = await update(target.id, body);
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+    }
+
+    const initialVersion = (await prisma.user.findUniqueOrThrow({
+      where: { id: target.id },
+      select: { tokenVersion: true },
+    })).tokenVersion;
+    const suspended = await update(target.id, { status: "SUSPENDED" }, adminToken);
+    assert.equal(suspended.status, 200, JSON.stringify(suspended.body));
+    assert.equal(suspended.body.user.status, "SUSPENDED");
+    assert.deepEqual(suspended.body.user.roles, ["EMPLOYEE"]);
+    assert.equal(suspended.body.user.passwordHash, undefined);
+    assert.equal(suspended.body.user.tokenVersion, undefined);
+    assert.equal(
+      (await prisma.user.findUniqueOrThrow({
+        where: { id: target.id },
+        select: { tokenVersion: true },
+      })).tokenVersion,
+      initialVersion + 1,
+    );
+    assert.equal(
+      await prisma.refreshToken.count({
+        where: { userId: target.id, revokedAt: null },
+      }),
+      0,
+    );
+    assert.equal(
+      (await request("/auth/me", { token: targetSession.tokens.accessToken })).status,
+      401,
+    );
+    const suspendedLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: tenant.slug,
+        email: target.email,
+        password: accountPassword,
+      },
+    });
+    assert.equal(suspendedLogin.status, 401);
+
+    const restored = await update(target.id, {
+      roles: ["SUPPORT"],
+      status: "ACTIVE",
+    });
+    assert.equal(restored.status, 200, JSON.stringify(restored.body));
+    assert.equal(restored.body.user.status, "ACTIVE");
+    assert.deepEqual(restored.body.user.roles, ["SUPPORT"]);
+    assert.equal(
+      (await prisma.user.findUniqueOrThrow({
+        where: { id: target.id },
+        select: { tokenVersion: true },
+      })).tokenVersion,
+      initialVersion + 2,
+    );
+    const restoredSession = await login(target);
+    assert.deepEqual(restoredSession.user.roles, ["SUPPORT"]);
+
+    const versionBeforeNoop = (await prisma.user.findUniqueOrThrow({
+      where: { id: target.id },
+      select: { tokenVersion: true },
+    })).tokenVersion;
+    const noop = await update(target.id, {
+      roles: ["SUPPORT"],
+      status: "ACTIVE",
+    });
+    assert.equal(noop.status, 200, JSON.stringify(noop.body));
+    assert.equal(
+      (await prisma.user.findUniqueOrThrow({
+        where: { id: target.id },
+        select: { tokenVersion: true },
+      })).tokenVersion,
+      versionBeforeNoop,
+    );
+    assert.equal(
+      (await request("/auth/me", { token: restoredSession.tokens.accessToken })).status,
+      200,
+    );
+
+    const adminRoleChange = await update(
+      secondEmployee.id,
+      { roles: ["SUPPORT"] },
+      adminToken,
+    );
+    assert.equal(adminRoleChange.status, 403);
+    assert.equal(adminRoleChange.body.code, "OWNER_REQUIRED");
+    const adminPrivilegedChange = await update(
+      privilegedTarget.id,
+      { status: "SUSPENDED" },
+      adminToken,
+    );
+    assert.equal(adminPrivilegedChange.status, 403);
+    assert.equal(adminPrivilegedChange.body.code, "OWNER_REQUIRED");
+
+    const promoted = await update(target.id, { roles: ["ADMIN", "EMPLOYEE"] });
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
+    assert.deepEqual(promoted.body.user.roles, ["ADMIN", "EMPLOYEE"]);
+    const promotedSession = await login(target);
+    assert.equal(
+      (await request("/admin/users", { token: promotedSession.tokens.accessToken })).status,
+      200,
+    );
+    const revoked = await update(target.id, { status: "REVOKED" });
+    assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+    assert.equal(revoked.body.user.status, "REVOKED");
+    assert.equal(
+      (await request("/auth/me", { token: promotedSession.tokens.accessToken })).status,
+      401,
+    );
+    assert.equal(
+      await prisma.refreshToken.count({
+        where: { userId: target.id, revokedAt: null },
+      }),
+      0,
+    );
+
+    const suspensionAudit = await prisma.auditLog.findFirstOrThrow({
+      where: {
+        tenantId: tenant.id,
+        actorId: administrator.id,
+        action: "admin.user.update",
+        resourceId: target.id,
+      },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+    });
+    assert.deepEqual(suspensionAudit.metadata.before, {
+      roles: ["EMPLOYEE"],
+      status: "ACTIVE",
+    });
+    assert.deepEqual(suspensionAudit.metadata.after, {
+      roles: ["EMPLOYEE"],
+      status: "SUSPENDED",
+    });
+    assert.ok(suspensionAudit.metadata.requestId);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: tenant.id,
+          action: "admin.user.update",
+          resourceId: secondEmployee.id,
+        },
+      }),
+      0,
+    );
+
+    const ownerA = await createAccount({
+      email: `admin-update-owner-a-${randomUUID()}@example.test`,
+      displayName: "Admin update owner A",
+      roles: ["OWNER"],
+      status: "ACTIVE",
+    }, otherTenant.id);
+    const ownerB = await createAccount({
+      email: `admin-update-owner-b-${randomUUID()}@example.test`,
+      displayName: "Admin update owner B",
+      roles: ["OWNER"],
+      status: "ACTIVE",
+    }, otherTenant.id);
+    const ownerAToken = (await login(ownerA, otherTenant.slug)).tokens.accessToken;
+    const ownerBToken = (await login(ownerB, otherTenant.slug)).tokens.accessToken;
+    const race = await Promise.all([
+      update(ownerB.id, { roles: ["EMPLOYEE"] }, ownerAToken),
+      update(ownerA.id, { roles: ["EMPLOYEE"] }, ownerBToken),
+    ]);
+    assert.deepEqual(race.map((response) => response.status).sort(), [200, 403].sort());
+    const remainingOwners = await prisma.user.findMany({
+      where: {
+        tenantId: otherTenant.id,
+        id: { in: [ownerA.id, ownerB.id] },
+        status: "ACTIVE",
+        roles: { has: "OWNER" },
+      },
+      select: { id: true },
+    });
+    assert.equal(remainingOwners.length, 1);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          tenantId: otherTenant.id,
+          action: "admin.user.update",
+          resourceId: { in: [ownerA.id, ownerB.id] },
+        },
+      }),
+      1,
+    );
+  });
+
   await t.test("chat invitations create atomic membership without crossing tenants", async () => {
     const issue = (body, token = session.tokens.accessToken) =>
       request("/invitations", { method: "POST", token, body });

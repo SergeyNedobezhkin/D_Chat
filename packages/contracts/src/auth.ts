@@ -84,6 +84,24 @@ export interface ListAdminUsersResponse {
   cursor: string | null;
 }
 
+export const ADMIN_USER_UPDATE_STATUSES = [
+  "ACTIVE",
+  "SUSPENDED",
+  "REVOKED",
+] as const;
+
+export type AdminUserUpdateStatus =
+  (typeof ADMIN_USER_UPDATE_STATUSES)[number];
+
+export interface UpdateAdminUserRequest {
+  roles?: UserRole[];
+  status?: AdminUserUpdateStatus;
+}
+
+export interface UpdateAdminUserResponse {
+  user: AdminUserView;
+}
+
 export interface UpdateProfileRequest {
   displayName: string;
 }

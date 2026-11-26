@@ -1,8 +1,17 @@
 import type {
+  AdminUserStatus,
   AdminUserView,
   ListAdminUsersResponse,
+  UpdateAdminUserResponse,
+  UserRole,
 } from "@d-chat/contracts";
-import { Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 
 import type { AuthPrincipal } from "../common/auth-principal";
@@ -12,6 +21,7 @@ import {
   encodeCursor,
 } from "../modules/chat/chat-cursor";
 import type { ListAdminUsersQueryDto } from "./dto/list-admin-users.dto";
+import type { UpdateAdminUserDto } from "./dto/update-admin-user.dto";
 
 const adminUserSelect = {
   id: true,
@@ -77,6 +87,139 @@ export class AdminUsersService {
           ? encodeCursor("user", last.createdAt, last.id)
           : null,
     };
+  }
+
+  async update(
+    principal: AuthPrincipal,
+    userId: string,
+    input: UpdateAdminUserDto,
+    correlationId: string,
+  ): Promise<UpdateAdminUserResponse> {
+    if (input.roles === undefined && input.status === undefined) {
+      throw new BadRequestException({
+        code: "INVALID_BODY",
+        message: "At least one of roles or status is required.",
+      });
+    }
+
+    return this.prisma.$transaction(async (transaction) => {
+      const lockedUsers = await transaction.$queryRaw<
+        Array<{
+          id: string;
+          roles: UserRole[];
+          status: AdminUserStatus;
+        }>
+      >`
+        SELECT id, roles, status FROM "User"
+        WHERE "tenantId" = ${principal.tenantId}::uuid
+          AND (
+            id = ${userId}::uuid
+            OR id = ${principal.userId}::uuid
+            OR (status = 'ACTIVE' AND 'OWNER' = ANY(roles))
+          )
+        ORDER BY id
+        FOR UPDATE
+      `;
+      const actor = lockedUsers.find((row) => row.id === principal.userId);
+      if (
+        !actor ||
+        actor.status !== "ACTIVE" ||
+        !actor.roles.some((role) => role === "OWNER" || role === "ADMIN")
+      ) {
+        throw new ForbiddenException({
+          code: "ADMIN_FORBIDDEN",
+          message: "The administration console requires an active administrator.",
+        });
+      }
+      const target = lockedUsers.find((row) => row.id === userId);
+      if (!target) {
+        throw new NotFoundException({
+          code: "USER_NOT_FOUND",
+          message: "User not found.",
+        });
+      }
+      if (target.id === actor.id) {
+        throw new ConflictException({
+          code: "SELF_ADMIN_CHANGE_FORBIDDEN",
+          message: "Use a second owner account to change your own administrative access.",
+        });
+      }
+
+      const isOwner = actor.roles.includes("OWNER");
+      const targetIsPrivileged = target.roles.some(
+        (role) => role === "OWNER" || role === "ADMIN",
+      );
+      if (!isOwner && (input.roles !== undefined || targetIsPrivileged)) {
+        throw new ForbiddenException({
+          code: "OWNER_REQUIRED",
+          message: "Only a workspace owner can change roles or manage administrators.",
+        });
+      }
+
+      const roles = input.roles ?? target.roles;
+      const status = input.status ?? target.status;
+      const targetIsActiveOwner =
+        target.status === "ACTIVE" && target.roles.includes("OWNER");
+      const losesActiveOwner =
+        targetIsActiveOwner &&
+        (status !== "ACTIVE" || !roles.includes("OWNER"));
+      if (losesActiveOwner) {
+        const anotherActiveOwner = lockedUsers.some(
+          (row) =>
+            row.id !== target.id &&
+            row.status === "ACTIVE" &&
+            row.roles.includes("OWNER"),
+        );
+        if (!anotherActiveOwner) {
+          throw new ConflictException({
+            code: "LAST_OWNER_PROTECTED",
+            message: "The last active workspace owner cannot be disabled or demoted.",
+          });
+        }
+      }
+
+      const rolesChanged =
+        roles.length !== target.roles.length ||
+        roles.some((role) => !target.roles.includes(role));
+      const changed = rolesChanged || status !== target.status;
+      const now = new Date();
+      const updated = await transaction.user.update({
+        where: {
+          tenantId_id: { tenantId: principal.tenantId, id: target.id },
+        },
+        data: {
+          roles,
+          status,
+          ...(changed ? { tokenVersion: { increment: 1 } } : {}),
+        },
+        select: adminUserSelect,
+      });
+      if (changed) {
+        await transaction.refreshToken.updateMany({
+          where: {
+            tenantId: principal.tenantId,
+            userId: target.id,
+            revokedAt: null,
+          },
+          data: { revokedAt: now },
+        });
+      }
+      await transaction.auditLog.create({
+        data: {
+          tenantId: principal.tenantId,
+          actorId: principal.userId,
+          action: "admin.user.update",
+          resourceType: "user",
+          resourceId: target.id,
+          metadata: {
+            requestId: correlationId,
+            before: { roles: target.roles, status: target.status },
+            after: { roles, status },
+          },
+        },
+      });
+      return { user: toAdminUser(updated) };
+    });
   }
 }
 

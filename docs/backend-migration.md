@@ -50,7 +50,7 @@ backend. Миграция backend является текущим направл
 | 1 | Зафиксировать NestJS как единственный целевой backend | Завершено | Архитектурное правило записано; Docker-запуск подтверждён |
 | 2 | Создать parity-матрицу и integration-проверки на PostgreSQL/Redis | Завершено | 7 integration-сценариев проходят на реальных сервисах |
 | 3 | Исправить tenant-aware связи, монотонный read marker и payload hash | Завершено | 10 integration-сценариев и оба Docker-запуска проходят |
-| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, удаление чатов, личные pins, notification preferences, пересылка, pinned topics, реакции, создание жалоб, admin review, admin audit и admin users list перенесены; CLIENT ждёт решения о customer/meeting | 44 integration-сценария, 45 TAP-тестов проходят; далее остальные подтверждённые функции |
+| 4 | Переносить идентичность → чаты → сообщения → остальные функции | В работе: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, удаление чатов, личные pins, notification preferences, пересылка, pinned topics, реакции, создание жалоб, admin review, admin audit и admin users list/update перенесены; CLIENT ждёт решения о customer/meeting | 45 integration-сценариев, 46 TAP-тестов проходят; далее остальные подтверждённые функции |
 | 5 | Подключить UI через адаптер и feature flag | Не начат | Edge сохраняется как резервный путь |
 | 6 | Проверить перенос данных на копии, сравнение и rollback | Не начат | Production-данные не изменяются |
 | 7 | Превратить старые routes в proxy/BFF либо удалить | Не начат | Только после успешного переключения и отдельного подтверждения |
@@ -128,6 +128,7 @@ backend. Миграция backend является текущим направл
 - Проверены права, чужой tenant, вторая страница, все статусы, resolution по умолчанию и повторные/параллельные PATCH; новая миграция не потребовалась.
 - Добавлен `GET /admin/audit` для OWNER/ADMIN с фильтрами action/actorId, keyset-пагинацией, данными актора, безопасным metadata и tenant isolation; `conversationId` пока всегда null, новая миграция не потребовалась.
 - Добавлен read-only `GET /admin/users` для OWNER/ADMIN с поиском, фильтрами нативных roles/status и keyset-пагинацией; секреты не возвращаются, legacy accountType не имитируется, новая миграция не потребовалась.
+- Добавлен `PATCH /admin/users/:userId`: owner-only управление ролями и администраторами, запрет self-change, защита последнего активного OWNER под row locks, атомарный audit и отзыв access/refresh после реального изменения; гонка двух OWNER проверена.
 - Создание CLIENT не переносилось: сначала нужно решение о customer/accountType и legacy `roomType`/`securityLevel`; approval, customer/external и ADMIN chat-приглашения также не переносились.
 - OAuth, owner recovery, расширенные поля профиля и avatar upload не переносились.
 
@@ -141,7 +142,7 @@ backend. Миграция backend является текущим направл
 ## Последние подтверждённые проверки
 
 - Полный регресс этапов 3–4: unit 162/162; сборка, lint и typecheck — успешно.
-- Integration: 44 сценария, 45 TAP-тестов на реальных PostgreSQL/Redis; два прогона с новыми случайными данными успешны, без пропусков.
+- Integration: 45 сценариев, 46 TAP-тестов на реальных PostgreSQL/Redis; два прогона с новыми случайными данными успешны, без пропусков.
 - Все 15 Prisma-миграций применены; схема базы актуальна.
 - Обычный Docker восстановлен после integration; Web, NestJS, PostgreSQL и Redis healthy, все 5 HTTP/readiness-проверок возвращают 200 на портах 3000/3001.
 - В браузере проверены основной интерфейс и страница приглашения; временная вкладка закрыта, временных Node/cmd-процессов нет.
