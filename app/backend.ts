@@ -59,6 +59,14 @@ export interface BackendAdapter {
     messageId: string,
     input: { emoji: string; clientNonce: string },
   ): Promise<Response>;
+  reportMessage?(
+    messageId: string,
+    input: {
+      reason: "spam" | "harassment" | "sensitive" | "data_leak" | "other";
+      details?: string;
+      clientNonce: string;
+    },
+  ): Promise<Response>;
 }
 
 type EdgeSessionResponse = {
@@ -671,6 +679,13 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
           body: () => JSON.stringify(input),
         },
       );
+    },
+    reportMessage(messageId, input) {
+      return request(`/messages/${encodeURIComponent(messageId)}/report`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: () => JSON.stringify(input),
+      });
     },
   };
 }

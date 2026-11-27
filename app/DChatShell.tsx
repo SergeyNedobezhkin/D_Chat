@@ -2885,22 +2885,29 @@ export function DChatShell({
         selected.source === "api" &&
         !reportingMessage.id.startsWith("local-")
       ) {
-        const response = await fetch(
-          `/api/messages/${encodeURIComponent(reportingMessage.id)}/report`,
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              accept: "application/json",
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({
+        const clientNonce = crypto.randomUUID();
+        const response = backendAdapter.reportMessage
+          ? await backendAdapter.reportMessage(reportingMessage.id, {
               reason: reportReason,
               details: reportDetails.trim() || undefined,
-              clientNonce: crypto.randomUUID(),
-            }),
-          },
-        );
+              clientNonce,
+            })
+          : await fetch(
+              `/api/messages/${encodeURIComponent(reportingMessage.id)}/report`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({
+                  reason: reportReason,
+                  details: reportDetails.trim() || undefined,
+                  clientNonce,
+                }),
+              },
+            );
         if (!response.ok) {
           throw new Error(`Report API returned ${response.status}`);
         }
@@ -8963,20 +8970,21 @@ export function DChatShell({
               Переслать
             </button>
           )}
-          {!readOnly && !activeMenuMessage.own && (
-            <>
-              <span className="menu-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="is-danger"
-                onClick={() => beginReport(activeMenuMessage)}
-              >
-                <Flag size={17} />
-                Пожаловаться
-              </button>
-            </>
-          )}
+          {(!readOnly || Boolean(backendAdapter.reportMessage)) &&
+            !activeMenuMessage.own && (
+              <>
+                <span className="menu-divider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="is-danger"
+                  onClick={() => beginReport(activeMenuMessage)}
+                >
+                  <Flag size={17} />
+                  Пожаловаться
+                </button>
+              </>
+            )}
         </div>
       )}
 

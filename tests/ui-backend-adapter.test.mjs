@@ -793,3 +793,74 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
   assert.match(shell, /forwardedFromId: sourceMessage\.id,\s*clientNonce/u);
   assert.match(shell, /readOnly && \(message\.sticker \|\| message\.media \|\| message\.attachment\)/u);
 });
+
+test("NestJS message reports use bearer nonce and retain the guarded Edge fallback", async (t) => {
+  const messageId = "47d6b46c-2f6b-4bd0-9f53-d2df51b0c18d";
+  const clientNonce = "09c8285f-25ed-4ff0-9a4d-cf8d039f201f";
+  const input = {
+    reason: "data_leak",
+    details: "Проверка жалобы NestJS — ⚠️",
+    clientNonce,
+  };
+  const calls = [];
+  let reportCalls = 0;
+  mockBrowser(t, async (url, init = {}) => {
+    calls.push({ url, init });
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith(`/messages/${messageId}/report`)) {
+      reportCalls += 1;
+      const deduplicated = reportCalls > 1;
+      return Response.json({
+        report: {
+          id: `report_${messageId}`,
+          conversationId: "chat-1",
+          messageId,
+          reporterId: user.id,
+          reason: input.reason,
+          details: input.details,
+          status: "open",
+          resolution: null,
+          reviewedBy: null,
+          resolvedAt: null,
+          clientNonce,
+          createdAt: "2026-11-27T17:00:00.000Z",
+          updatedAt: "2026-11-27T17:00:00.000Z",
+        },
+        deduplicated,
+      }, { status: deduplicated ? 200 : 201 });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  assert.ok(adapter.reportMessage);
+  const created = await adapter.reportMessage(messageId, input);
+  const replay = await adapter.reportMessage(messageId, input);
+  const reportRequests = calls.filter((call) => call.url.endsWith("/report"));
+
+  assert.equal(created.status, 201);
+  assert.equal(replay.status, 200);
+  assert.equal((await created.json()).deduplicated, false);
+  assert.equal((await replay.json()).deduplicated, true);
+  assert.deepEqual(reportRequests.map((call) => JSON.parse(call.init.body)), [input, input]);
+  for (const call of reportRequests) {
+    assert.equal(call.url, `http://localhost:3001/api/v1/messages/${messageId}/report`);
+    assert.equal(call.init.method, "POST");
+    assert.equal(call.init.credentials, "omit");
+    assert.equal(call.init.headers.authorization, "Bearer access-1");
+    assert.equal(call.init.headers["content-type"], "application/json");
+  }
+  assert.equal(createBackendAdapter("edge").reportMessage, undefined);
+
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /backendAdapter\.reportMessage\(reportingMessage\.id, \{\s*reason: reportReason,\s*details: reportDetails\.trim\(\) \|\| undefined,\s*clientNonce,\s*\}\)/u);
+  assert.match(shell, /body: JSON\.stringify\(\{\s*reason: reportReason,\s*details: reportDetails\.trim\(\) \|\| undefined,\s*clientNonce,\s*\}\)/u);
+  assert.match(shell, /\{\(!readOnly \|\| Boolean\(backendAdapter\.reportMessage\)\)\s*&&\s*!activeMenuMessage\.own/u);
+});

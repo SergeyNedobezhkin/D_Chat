@@ -51,7 +51,7 @@ backend. Миграция backend является текущим направл
 | 2 | Создать parity-матрицу и integration-проверки на PostgreSQL/Redis | Завершено | 7 integration-сценариев проходят на реальных сервисах |
 | 3 | Исправить tenant-aware связи, монотонный read marker и payload hash | Завершено | 10 integration-сценариев и оба Docker-запуска проходят |
 | 4 | Переносить идентичность → чаты → сообщения → остальные функции | Завершено в подтверждённом объёме: идентичность, приглашения, INTERNAL GROUP/DIRECT/CHANNEL, участники, контакты и directory search, удаление чатов, личные pins, глобальные и chat notification preferences, пересылка, pinned topics, реакции, создание жалоб, admin review, admin audit и admin users list/update перенесены; CLIENT ждёт отдельного решения о customer/meeting | 48 integration-сценариев, 49 TAP-тестов проходят; неблокированные малые backend-срезы исчерпаны |
-| 5 | Подключить UI через адаптер и feature flag | В работе | Edge по умолчанию; NestJS preview за флагом: login/logout, refresh/me, чаты, история, отправка текста, read receipts, ответы с цитатой, пересылка текста и реакции; остальные mutations отключены |
+| 5 | Подключить UI через адаптер и feature flag | В работе | Edge по умолчанию; NestJS preview за флагом: login/logout, refresh/me, чаты, история, отправка текста, read receipts, ответы с цитатой, пересылка текста, реакции и создание жалоб; остальные mutations отключены |
 | 6 | Проверить перенос данных на копии, сравнение и rollback | Не начат | Production-данные не изменяются |
 | 7 | Превратить старые routes в proxy/BFF либо удалить | Не начат | Только после успешного переключения и отдельного подтверждения |
 
@@ -151,6 +151,7 @@ backend. Миграция backend является текущим направл
 - Ответы подключены через `replyToMessageId`: краткая цитата сохраняется в ответе API, истории и после перезагрузки UI; недоступные и удалённые источники отклоняются.
 - Текстовая пересылка подключена через `forwardedFromId` → `forwardedFromMessageId`; optimistic UI, rollback и Edge fallback сохранены. В NestJS preview пересылаются только текстовые сообщения; стикеры, медиа и вложения отклоняются.
 - Реакции подключены через NestJS-адаптер с `emoji` и `clientNonce`; optimistic update, защита от повторного клика, rollback и синхронизация count/mine сохранены. Edge fallback не изменён.
+- Создание жалоб подключено к `POST /messages/:messageId/report` с `reason`/`details`/`clientNonce`; HTTP 201 и дедуплицированный 200 обрабатываются, повторный клик блокируется, Edge fallback сохранён. Admin review в UI остаётся отдельным срезом.
 - Поиск, выбор чата, история, копирование и выход сохранены. Регистрация и OAuth остаются на Edge.
 - CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только в NestJS-режиме; production по умолчанию остаётся на Edge.
 
@@ -193,7 +194,9 @@ backend. Миграция backend является текущим направл
 - Пересылка текста: полный регресс 176/176, сборки, lint и typecheck успешны; integration — 50 сценариев, 51 TAP-проверка, 50 passed и 1 ожидаемый skip первичного owner bootstrap. Источник, идемпотентность и tenant/member isolation подтверждены на реальных PostgreSQL/Redis.
 - В браузере Unicode-источник и его пересланная копия созданы через NestJS с HTTP 201; после перезагрузки сессия, оба сообщения и метка «Переслано» сохранились, в PostgreSQL подтверждена связь `forwardedFromMessageId`. 4 контейнера healthy, 5 HTTP-проверок возвращают 200, свежих P2028 нет, mail capture удалён.
 - Повторный регресс всех срезов: unit 176/176, сборки, lint и typecheck успешны; integration — 50 passed и 1 ожидаемый skip. После перезагрузки сессия, цитата и пересланное сообщение сохранились; refresh/me/chats/messages и read receipt прошли через NestJS без обращений к Edge API. 4 контейнера healthy, 5 HTTP-проверок возвращают 200, свежих ошибок в логах нет.
+- Создание жалоб: полный регресс 177/177, сборки, lint и typecheck успешны; integration — 50 сценариев, 51 TAP-проверка, 50 passed и 1 ожидаемый skip первичного owner bootstrap. Валидация, дедупликация, audit и tenant/member isolation подтверждены на реальных PostgreSQL/Redis.
+- В браузере жалоба `data_leak` с Unicode-комментарием создана через NestJS с HTTP 201; повтор вернул 200 и закрыл форму. В PostgreSQL осталась одна жалоба `open` и один audit. 4 контейнера healthy, 5 HTTP-проверок возвращают 200, свежих ошибок в логах нет, mail capture удалён.
 
 ## Следующее действие
 
-Подключить жалобы на сообщения через NestJS-адаптер. Полное переключение production оставить отдельным этапом; старые routes не удалять.
+Подключить личные закреплённые чаты через NestJS-адаптер. Полное переключение production оставить отдельным этапом; старые routes не удалять.
