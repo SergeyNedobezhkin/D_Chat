@@ -2748,6 +2748,11 @@ export function DChatShell({
       showToast("Пересылка отключена администратором пространства");
       return;
     }
+    if (readOnly && (message.sticker || message.media || message.attachment)) {
+      setMessageMenu(null);
+      showToast("В NestJS preview можно пересылать только текстовые сообщения");
+      return;
+    }
     if (
       message.id.startsWith("local-") ||
       message.status === "pending" ||
@@ -2815,22 +2820,28 @@ export function DChatShell({
         conversation.source === "api" &&
         !sourceMessage.id.startsWith("local-")
       ) {
-        const response = await fetch(
-          `/api/conversations/${encodeURIComponent(conversation.id)}/messages`,
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              accept: "application/json",
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({
+        const response = backendAdapter.sendMessage
+          ? await backendAdapter.sendMessage(conversation.id, {
               text: sourceMessage.text,
-              forwardedFromId: sourceMessage.id,
               clientNonce,
-            }),
-          },
-        );
+              forwardedFromId: sourceMessage.id,
+            })
+          : await fetch(
+              `/api/conversations/${encodeURIComponent(conversation.id)}/messages`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({
+                  text: sourceMessage.text,
+                  forwardedFromId: sourceMessage.id,
+                  clientNonce,
+                }),
+              },
+            );
         if (!response.ok) {
           throw new Error(`Forward API returned ${response.status}`);
         }
@@ -8930,7 +8941,7 @@ export function DChatShell({
               <kbd>R</kbd>
             </button>
           )}
-          {!readOnly && (
+          {(!readOnly || Boolean(backendAdapter.sendMessage)) && (
             <button
               type="button"
               role="menuitem"
@@ -8938,7 +8949,13 @@ export function DChatShell({
                 !canForwardFromSelectedConversation ||
                 activeMenuMessage.id.startsWith("local-") ||
                 activeMenuMessage.status === "pending" ||
-                activeMenuMessage.status === "failed"
+                activeMenuMessage.status === "failed" ||
+                (readOnly &&
+                  Boolean(
+                    activeMenuMessage.sticker ||
+                      activeMenuMessage.media ||
+                      activeMenuMessage.attachment,
+                  ))
               }
               onClick={() => beginForward(activeMenuMessage)}
             >

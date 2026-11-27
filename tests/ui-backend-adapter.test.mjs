@@ -659,7 +659,7 @@ test("NestJS replies preserve their quote after sending and reloading history", 
   const shell = await source("app/DChatShell.tsx");
   assert.match(shell, /if \(readOnly && !backendAdapter\.sendMessage\) return;/u);
   assert.match(shell, /\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\)/u);
-  assert.match(shell, /\{!readOnly && \(\s*<button[\s\S]*?<Forward size=\{17\} \/>/u);
+  assert.match(shell, /\{\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\) && \(\s*<button[\s\S]*?<Forward size=\{17\} \/>/u);
 });
 
 test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", async (t) => {
@@ -720,4 +720,76 @@ test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", a
   assert.match(shell, /backendAdapter\.toggleReaction\(conversationId, messageId, \{ emoji, clientNonce \}\)/u);
   assert.match(shell, /body: JSON\.stringify\(\{ emoji, clientNonce \}\)/u);
   assert.match(shell, /disabled=\{readOnly && !backendAdapter\.toggleReaction\}/u);
+});
+
+
+test("NestJS text forwarding preserves the source and guarded Edge fallback", async (t) => {
+  const sourceId = "a1ac7066-91d2-4bb3-b9e9-549568840f62";
+  const forwardedId = "0a682f37-bbc4-4a1f-a274-e29ed22b25f6";
+  const clientNonce = "a69a62f4-e80b-48f7-8f08-184ca45651e4";
+  const sourceText = "Исходный текст для пересылки — ✅ 🚀";
+  const forwardPayload = () => ({
+    id: forwardedId,
+    chatId: "chat-1",
+    senderId: user.id,
+    kind: "TEXT",
+    text: sourceText,
+    replyToMessageId: null,
+    forwardedFromMessageId: sourceId,
+    reactions: [],
+    createdAt: "2026-11-27T15:00:00.000Z",
+    editedAt: null,
+    deletedAt: null,
+  });
+  const calls = [];
+  const bodies = [];
+  mockBrowser(t, async (url, init = {}) => {
+    calls.push({ url, init });
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/chats/chat-1/messages") && init.method === "POST") {
+      bodies.push(JSON.parse(init.body));
+      return Response.json(forwardPayload(), { status: 201 });
+    }
+    if (url.endsWith("/chats/chat-1/messages?limit=30")) {
+      return Response.json({ items: [forwardPayload()], nextCursor: null });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  const input = { text: sourceText, clientNonce, forwardedFromId: sourceId };
+  const sent = await (await adapter.sendMessage("chat-1", input)).json();
+  const replay = await (await adapter.sendMessage("chat-1", input)).json();
+  const history = await (await adapter.getMessages("chat-1", null, 30)).json();
+
+  assert.deepEqual(bodies, [
+    { text: sourceText, clientMessageId: clientNonce, forwardedFromMessageId: sourceId },
+    { text: sourceText, clientMessageId: clientNonce, forwardedFromMessageId: sourceId },
+  ]);
+  for (const call of calls.filter((item) => item.init.method === "POST" && item.url.endsWith("/messages"))) {
+    assert.equal(call.url, "http://localhost:3001/api/v1/chats/chat-1/messages");
+    assert.equal(call.init.credentials, "omit");
+    assert.equal(call.init.headers.authorization, "Bearer access-1");
+    assert.equal(call.init.headers["content-type"], "application/json");
+  }
+  assert.equal(sent.message.id, forwardedId);
+  assert.equal(replay.message.id, forwardedId);
+  assert.equal(sent.message.forwardedFromId, sourceId);
+  assert.equal(history.messages[0].forwardedFromId, sourceId);
+  assert.equal(history.messages[0].body, sourceText);
+  assert.equal(createBackendAdapter("edge").sendMessage, undefined);
+
+  const backend = await source("app/backend.ts");
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(backend, /message_forwarding: true/u);
+  assert.match(shell, /backendAdapter\.sendMessage\(conversation\.id, \{\s*text: sourceMessage\.text,\s*clientNonce,\s*forwardedFromId: sourceMessage\.id,\s*\}\)/u);
+  assert.match(shell, /forwardedFromId: sourceMessage\.id,\s*clientNonce/u);
+  assert.match(shell, /readOnly && \(message\.sticker \|\| message\.media \|\| message\.attachment\)/u);
 });

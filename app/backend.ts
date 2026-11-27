@@ -46,7 +46,12 @@ export interface BackendAdapter {
   ): Promise<Response>;
   sendMessage?(
     conversationId: string,
-    input: { text: string; clientNonce: string; replyToId?: string },
+    input: {
+      text: string;
+      clientNonce: string;
+      replyToId?: string;
+      forwardedFromId?: string;
+    },
   ): Promise<Response>;
   markMessageRead?(conversationId: string, messageId: string): Promise<Response>;
   toggleReaction?(
@@ -599,7 +604,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
           calls: false,
           voice_messages: false,
           video_messages: false,
-          message_forwarding: false,
+          message_forwarding: true,
           external_guests: false,
         },
         pinnedConversationIds: pins.pinnedConversationIds,
@@ -642,6 +647,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
               text: input.text,
               clientMessageId: input.clientNonce,
               replyToMessageId: input.replyToId,
+              forwardedFromMessageId: input.forwardedFromId,
             }),
         },
       );
