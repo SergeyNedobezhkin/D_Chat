@@ -5529,7 +5529,12 @@ export function DChatShell({
 
   const sendMessage = (event?: FormEvent, overrideText?: string) => {
     event?.preventDefault();
-    if (readOnly) return;
+    if (
+      readOnly &&
+      (!backendAdapter.sendMessage || overrideText !== undefined || pendingAttachment)
+    ) {
+      return;
+    }
     if (pendingAttachment && overrideText === undefined) {
       void uploadPendingAttachment();
       return;
@@ -5617,23 +5622,22 @@ export function DChatShell({
       return;
     }
 
-    void fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        text,
-        clientNonce,
-        replyToId:
-          replyToMessage && !replyToMessage.id.startsWith("local-")
-            ? replyToMessage.id
-            : undefined,
-      }),
-    })
-      .then(async (response) => {
+    const replyToId =
+      replyToMessage && !replyToMessage.id.startsWith("local-")
+        ? replyToMessage.id
+        : undefined;
+    const request = backendAdapter.sendMessage
+      ? backendAdapter.sendMessage(conversationId, { text, clientNonce, replyToId })
+      : fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ text, clientNonce, replyToId }),
+        });
+    void request.then(async (response) => {
         if (!response.ok) {
           throw new Error(`Message API returned ${response.status}`);
         }
@@ -6671,7 +6675,7 @@ export function DChatShell({
             )}
           </div>
 
-          {!readOnly && (
+          {(!readOnly || Boolean(backendAdapter.sendMessage)) && (
           <form
             ref={composerPickerRef}
             className="composer-wrap"
@@ -6681,6 +6685,7 @@ export function DChatShell({
               ref={fileInputRef}
               className="visually-hidden"
               type="file"
+              disabled={readOnly}
               accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.gif,.webp,.mp3,.mp4,.webm"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -7148,7 +7153,7 @@ export function DChatShell({
               <IconButton
                 label="Прикрепить файл"
                 disabled={
-                  attachmentUploading || attachmentProcessing || selected.canPost === false
+                  readOnly || attachmentUploading || attachmentProcessing || selected.canPost === false
                 }
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -7173,6 +7178,7 @@ export function DChatShell({
               <IconButton
                 label="Открыть эмодзи и стикеры (Alt+S)"
                 active={composerPickerOpen}
+                disabled={readOnly}
                 onClick={() => setComposerPickerOpen((value) => !value)}
                 ariaControls="composer-sticker-picker"
                 ariaExpanded={composerPickerOpen}
@@ -7187,6 +7193,7 @@ export function DChatShell({
                     recordingRequestKind === "video"
                   }
                   disabled={
+                    readOnly ||
                     featureFlags.video_messages === false ||
                     selected.canPost === false ||
                     mediaUploading ||
@@ -7220,7 +7227,8 @@ export function DChatShell({
                   }
                   active={recordingKind === "voice"}
                   disabled={Boolean(
-                    featureFlags.voice_messages === false ||
+                    readOnly ||
+                      featureFlags.voice_messages === false ||
                       selected.canPost === false ||
                       mediaUploading ||
                       recordingRequestKind ||

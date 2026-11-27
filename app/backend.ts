@@ -44,6 +44,10 @@ export interface BackendAdapter {
     cursor: string | null,
     limit: number,
   ): Promise<Response>;
+  sendMessage?(
+    conversationId: string,
+    input: { text: string; clientNonce: string; replyToId?: string },
+  ): Promise<Response>;
 }
 
 type EdgeSessionResponse = {
@@ -596,6 +600,24 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     getMessages(conversationId, cursor, limit) {
       return messagePage(conversationId, cursor, limit);
+    },
+    async sendMessage(conversationId, input) {
+      const response = await request(
+        `/chats/${encodeURIComponent(conversationId)}/messages`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: () =>
+            JSON.stringify({
+              text: input.text,
+              clientMessageId: input.clientNonce,
+              replyToMessageId: input.replyToId,
+            }),
+        },
+      );
+      if (!response.ok) return response;
+      const message = (await response.json()) as NestMessage;
+      return Response.json({ message: normalizeMessage(message), outboxEventId: null });
     },
   };
 }

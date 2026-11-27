@@ -478,3 +478,73 @@ test("NestJS conversation pages preserve cursors and UI deduplicates loaded chat
   assert.match(shell, /className="conversation-load-more"/u);
   assert.match(shell, /"Не удалось загрузить ещё чаты"/u);
 });
+
+test("NestJS text messages reuse clientMessageId and keep unsupported mutations disabled", async (t) => {
+  const bodies = [];
+  mockBrowser(t, async (url, init = {}) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/chats/chat-1/messages") && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      return Response.json({
+        id: "message-1",
+        chatId: "chat-1",
+        senderId: user.id,
+        kind: "TEXT",
+        text: body.text,
+        replyToMessageId: body.replyToMessageId ?? null,
+        forwardedFromMessageId: null,
+        reactions: [],
+        createdAt: "2026-11-27T10:00:00.000Z",
+        editedAt: null,
+        deletedAt: null,
+      }, { status: bodies.length === 1 ? 201 : 200 });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  assert.ok(adapter.sendMessage);
+  const input = {
+    text: "Проверка отправки — ✅ 🚀",
+    clientNonce: "7e53d110-e2f4-4e4f-b495-f21fb6f53640",
+    replyToId: "17b2e3ad-91c2-4b7e-b47c-df559f8a4e12",
+  };
+  const first = await (await adapter.sendMessage("chat-1", input)).json();
+  const replay = await (await adapter.sendMessage("chat-1", input)).json();
+
+  assert.deepEqual(bodies, [
+    {
+      text: input.text,
+      clientMessageId: input.clientNonce,
+      replyToMessageId: input.replyToId,
+    },
+    {
+      text: input.text,
+      clientMessageId: input.clientNonce,
+      replyToMessageId: input.replyToId,
+    },
+  ]);
+  assert.equal(first.message.id, "message-1");
+  assert.equal(replay.message.id, first.message.id);
+  assert.equal(first.message.body, input.text);
+  assert.equal(first.message.sender.displayName, user.displayName);
+  assert.equal(first.message.deliveryStatus, "sent");
+  assert.equal(first.outboxEventId, null);
+  assert.equal(createBackendAdapter("edge").sendMessage, undefined);
+
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /backendAdapter\.sendMessage\(conversationId, \{ text, clientNonce, replyToId \}\)/u);
+  assert.match(shell, /\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\)/u);
+  assert.match(shell, /readOnly \|\| attachmentUploading/u);
+  assert.match(shell, /type="file"\s+disabled=\{readOnly\}/u);
+  assert.match(shell, /overrideText !== undefined \|\| pendingAttachment/u);
+  assert.match(shell, /if \(readOnly\) return;/u);
+});
