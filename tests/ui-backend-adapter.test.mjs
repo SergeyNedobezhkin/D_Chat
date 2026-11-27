@@ -92,7 +92,7 @@ test("session and workspace loading use the adapter with Edge and read-only guar
   assert.match(experience, /backendAdapter\.getProviders\(\)/u);
   assert.match(experience, /backendAdapter\.logout\(\)/u);
   assert.doesNotMatch(experience, /fetch\("\/api\/auth\/me"/u);
-  assert.match(shell, /backendAdapter\.getWorkspace\(controller\.signal\)/u);
+  assert.match(shell, /backendAdapter\.getWorkspace\(\s*controller\.signal,\s*notificationConversationId \?\? undefined,/u);
   assert.match(shell, /backendAdapter\.getMessages\(/u);
   assert.match(shell, /const readOnly = backendAdapter\.kind === "nestjs"/u);
   assert.match(shell, /if \(readOnly\) return;/u);
@@ -358,4 +358,67 @@ test("NestJS message pages preserve cursor encoding and chronological order", as
   assert.deepEqual(older.messages.map((item) => item.id), ["message-1"]);
   assert.equal(older.cursor, null);
   assert.deepEqual(messageCalls, [null, olderCursor]);
+});
+
+test("NestJS workspace hydrates missing pins and notification targets without stale chats", async (t) => {
+  const detailRequests = [];
+  const chat = (id, title) => ({
+    id,
+    type: "GROUP",
+    title,
+    avatarUrl: null,
+    unreadCount: 0,
+    lastMessage: null,
+    participants: [
+      { userId: user.id, displayName: user.displayName, avatarUrl: null, role: "OWNER", canPost: true },
+    ],
+    crmLink: null,
+    updatedAt: "2026-11-27T08:00:00.000Z",
+  });
+  mockBrowser(t, async (url) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/chats/page?limit=50")) {
+      return Response.json({ items: [chat("chat-1", "Первая страница")], nextCursor: "page-2" });
+    }
+    if (url.endsWith("/pinned-conversations")) {
+      return Response.json({ pinnedConversationIds: ["chat-pinned", "chat-stale"] });
+    }
+    if (url.endsWith("/chats/chat-pinned")) {
+      detailRequests.push("chat-pinned");
+      return Response.json(chat("chat-pinned", "Закреплённый за пределами страницы"));
+    }
+    if (url.endsWith("/chats/chat-stale")) {
+      detailRequests.push("chat-stale");
+      return Response.json({ code: "FORBIDDEN" }, { status: 403 });
+    }
+    if (url.endsWith("/chats/chat-deep-link")) {
+      detailRequests.push("chat-deep-link");
+      return Response.json(chat("chat-deep-link", "Цель уведомления — 🚀"));
+    }
+    if (/\/chats\/(chat-1|chat-pinned|chat-deep-link)\/messages\?limit=30$/u.test(url)) {
+      return Response.json({ items: [], nextCursor: null });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  const response = await adapter.getWorkspace(undefined, "chat-deep-link");
+  const workspace = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(detailRequests.sort(), ["chat-deep-link", "chat-pinned", "chat-stale"]);
+  assert.deepEqual(workspace.conversations.map((item) => item.id), ["chat-1", "chat-pinned", "chat-deep-link"]);
+  assert.equal(workspace.conversations[2].title, "Цель уведомления — 🚀");
+  assert.deepEqual(workspace.messagesByConversation["chat-pinned"], []);
+  assert.deepEqual(workspace.messagesByConversation["chat-deep-link"], []);
+  assert.equal(workspace.messagesByConversation["chat-stale"], undefined);
+  assert.deepEqual(workspace.conversationPage.previewedConversationIds, ["chat-1", "chat-pinned", "chat-deep-link"]);
+  assert.equal(workspace.cursor, "page-2");
 });

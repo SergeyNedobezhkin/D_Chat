@@ -549,6 +549,14 @@ export class ChatService {
     return page.items;
   }
 
+  async getChat(
+    principal: AuthPrincipal,
+    chatId: string,
+  ): Promise<ChatSummary> {
+    await this.assertMember(principal, chatId);
+    return this.loadChatSummary(principal, chatId);
+  }
+
   async listChatsPage(
     principal: AuthPrincipal,
     query: Pick<ListChatsQueryDto, "cursor" | "limit">,

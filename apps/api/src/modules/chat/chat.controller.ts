@@ -96,6 +96,14 @@ export class ChatController {
     return this.chats.listChatsPage(user, query);
   }
 
+  @Get(":chatId")
+  getChat(
+    @CurrentUser() user: AuthPrincipal,
+    @Param("chatId", ParseUUIDPipe) chatId: string,
+  ): Promise<ChatSummary> {
+    return this.chats.getChat(user, chatId);
+  }
+
   @Get(":chatId/messages")
   listMessages(
     @CurrentUser() user: AuthPrincipal,

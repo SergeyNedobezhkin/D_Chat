@@ -37,7 +37,7 @@ export interface BackendAdapter {
   }): Promise<Response>;
   logout(): Promise<Response>;
   getProviders(): Promise<Response>;
-  getWorkspace(signal?: AbortSignal): Promise<Response>;
+  getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
   getMessages(
     conversationId: string,
     cursor: string | null,
@@ -482,7 +482,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         providers: { ...nestProviders.providers, local: Boolean(organizationSlug) },
       });
     },
-    async getWorkspace(signal) {
+    async getWorkspace(signal, requestedConversationId) {
       if (!viewer) {
         const session = await this.getSession();
         if (!session) return normalizedError({ code: "UNAUTHORIZED" }, 401);
@@ -503,8 +503,34 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         { items: NestChat[]; nextCursor: string | null },
         { pinnedConversationIds: string[] },
       ];
-      const conversations = chatPage.items.map(normalizeChat);
-      const previewedChats = chatPage.items.slice(0, 6);
+      const initialChatIds = new Set(chatPage.items.map((chat) => chat.id));
+      const additionalChatIds = [...new Set([
+        ...pins.pinnedConversationIds.filter((id) => !initialChatIds.has(id)),
+        ...(requestedConversationId && !initialChatIds.has(requestedConversationId)
+          ? [requestedConversationId]
+          : []),
+      ])];
+      const additionalResponses = await Promise.all(
+        additionalChatIds.map((id) =>
+          request(`/chats/${encodeURIComponent(id)}`, { signal }),
+        ),
+      );
+      const failedAdditional = additionalResponses.find(
+        (response) =>
+          !response.ok && ![400, 403, 404].includes(response.status),
+      );
+      if (failedAdditional) return failedAdditional;
+      const additionalChats = (await Promise.all(
+        additionalResponses.map((response) =>
+          response.ok ? response.json() : null,
+        ),
+      )) as Array<NestChat | null>;
+      const workspaceChats = [
+        ...chatPage.items,
+        ...additionalChats.filter((chat): chat is NestChat => chat !== null),
+      ];
+      const conversations = workspaceChats.map(normalizeChat);
+      const previewedChats = workspaceChats.slice(0, 6);
       const messageResponses = await Promise.all(
         previewedChats.map((chat) =>
           messagePage(chat.id, null, previewMessageLimit, signal),
@@ -516,7 +542,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         messageResponses.map((response) => response.json()),
       )) as Array<{ messages: unknown[] }>;
       const messagesByConversation: Record<string, unknown[]> = Object.fromEntries(
-        chatPage.items.map((chat) => [chat.id, []]),
+        workspaceChats.map((chat) => [chat.id, []]),
       );
       previewedChats.forEach((chat, index) => {
         messagesByConversation[chat.id] = messagePayloads[index]!.messages;

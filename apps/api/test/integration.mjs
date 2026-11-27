@@ -1651,6 +1651,41 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(found.participantCount, 1);
   });
 
+  await t.test("chat detail preserves member and tenant access", async () => {
+    const own = await request(`/chats/${chat.id}`, {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(own.status, 200, JSON.stringify(own.body));
+    assert.equal(own.body.id, chat.id);
+    assert.equal(own.body.tenantId, tenant.id);
+    assert.equal(own.body.participantCount, 1);
+
+    const otherLogin = await request("/auth/login", {
+      method: "POST",
+      ip: `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`,
+      body: {
+        organizationSlug: otherTenant.slug,
+        email: otherUser.email,
+        password,
+      },
+    });
+    assert.equal(otherLogin.status, 200);
+    const foreign = await request(`/chats/${chat.id}`, {
+      token: otherLogin.body.tokens.accessToken,
+    });
+    assert.equal(foreign.status, 403);
+    const reverseForeign = await request(`/chats/${otherChat.id}`, {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(reverseForeign.status, 403);
+    const anonymous = await request(`/chats/${chat.id}`);
+    assert.equal(anonymous.status, 401);
+    const malformed = await request("/chats/not-a-uuid", {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(malformed.status, 400);
+  });
+
   await t.test("group chat creation is atomic, tenant scoped and idempotent", async () => {
     const create = (body, token = session.tokens.accessToken) =>
       request("/chats", { method: "POST", token, body });

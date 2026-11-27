@@ -2172,7 +2172,15 @@ export function DChatShell({
       failedReadReceiptsRef.current.clear();
       setPinnedMessagesByChat({});
       try {
-        const response = await backendAdapter.getWorkspace(controller.signal);
+        const currentUrl = new URL(window.location.href);
+        const notificationConversationId =
+          currentUrl.searchParams.get("source") === "notification"
+            ? currentUrl.searchParams.get("conversation")
+            : null;
+        const response = await backendAdapter.getWorkspace(
+          controller.signal,
+          notificationConversationId ?? undefined,
+        );
         const payload = (await response.json().catch(() => ({}))) as
           | ApiWorkspace
           | { error?: { code?: string; message?: string } };
@@ -2265,11 +2273,6 @@ export function DChatShell({
         }
         setLoadedMessageChatIds([]);
         setMessageCursorsByChat({});
-        const currentUrl = new URL(window.location.href);
-        const notificationConversationId =
-          currentUrl.searchParams.get("source") === "notification"
-            ? currentUrl.searchParams.get("conversation")
-            : null;
         const notificationConversation = notificationConversationId
           ? apiConversations.find(
               (conversation) => conversation.id === notificationConversationId,

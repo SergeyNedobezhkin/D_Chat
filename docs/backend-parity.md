@@ -12,7 +12,7 @@
 | Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET/PATCH /profile` для `displayName`/`avatarUrl`; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Создание, список с фильтрами/пагинацией, отзыв и однократное принятие новым либо аутентифицированным существующим internal-участником без смены его учётных данных; приглашения в INTERNAL GROUP/CHANNEL с атомарной MEMBER membership; hash tokens, RBAC, tenant isolation и идемпотентность; approval, customer/external и ADMIN chat-приглашений нет | Идентичность |
-| Список чатов | Выдаётся через bootstrap/conversations | `GET /chats`, keyset `GET /chats/page` | Чаты |
+| Список чатов | Выдаётся через bootstrap/conversations | `GET /chats`, keyset `GET /chats/page`, tenant/member-scoped `GET /chats/:chatId` | Чаты |
 | Создание и удаление чата | Есть | Создание INTERNAL GROUP, DIRECT и CHANNEL с memberships, audit/outbox и идемпотентностью; DIRECT дедуплицирует пару, CHANNEL доступен OWNER/ADMIN и имеет read-only MEMBER с `canPost`; удаление чата владельцем или tenant OWNER/ADMIN атомарно с audit и cascade связанных приглашений, проверено на GROUP; создание CLIENT требует отдельного решения о customer/accountType и legacy meeting-полях | Чаты |
 | Участники и контакты | Есть | Чтение в summary; добавление/удаление ACTIVE-пользователей того же tenant для INTERNAL GROUP/CHANNEL, RBAC, идемпотентное добавление и атомарный audit; DIRECT имеет неизменный состав, CHANNEL MEMBER остаётся read-only; `GET/POST/DELETE /contacts` и `GET /users/search` с поиском, лимитами, exact-first ordering, ACTIVE/tenant isolation, нативными roles/status без имитации расширенного профиля; contact mutations имеют атомарный audit; передачи владения в Edge нет | Чаты |
 | Закреплённые чаты и настройки чата | Есть | Личные `GET/PUT /pinned-conversations`: до 8 чатов, ordered replacement, tenant/member isolation, stale-pin filtering, атомарный audit и сериализация параллельных замен; `GET/PATCH/DELETE /conversations/:conversationId/notification-preferences`: all/mentions/muted, call notifications, ограниченный или бессрочный mute, нормализация истёкшего mute, атомарный audit и сериализация partial updates; `GET/PUT/DELETE /conversations/:conversationId/pin`: один общий pin, RBAC/canPost, замена, идемпотентное снятие, безопасный Unicode-summary и атомарный audit | Сообщения |
@@ -46,6 +46,8 @@
 - Workspace NestJS передаёт `conversationPage` с limit 50, hasMore, шестью preview
   по 30 сообщений и cursor следующей страницы. Для чатов вне preview возвращается
   пустая начальная история; сообщения загружаются страницами по cursor в хронологическом порядке.
+  Отсутствующие на первой странице pins и notification target точечно догружаются через
+  `GET /chats/:chatId`; недоступные stale-чаты не добавляются в workspace.
 - CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только при
   `DCHAT_UI_BACKEND=nestjs`; при откате на Edge остаётся `connect-src 'self'`.
 - Модели чатов и сообщений различаются. Общие контракты `@d-chat/contracts`
