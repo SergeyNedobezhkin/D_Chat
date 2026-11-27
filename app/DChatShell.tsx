@@ -4382,7 +4382,7 @@ export function DChatShell({
 
   const markVisibleConversationRead = useCallback(
     async (conversationId: string, messageId: string) => {
-      if (readOnly) return;
+      if (readOnly && !backendAdapter.markMessageRead) return;
       const failedReceipt = failedReadReceiptsRef.current.get(conversationId);
       if (
         selectedConversationIdRef.current !== conversationId ||
@@ -4397,18 +4397,20 @@ export function DChatShell({
 
       pendingReadReceiptsRef.current.set(conversationId, messageId);
       try {
-        const response = await fetch(
-          `/api/conversations/${encodeURIComponent(conversationId)}/read`,
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              accept: "application/json",
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({ messageId }),
-          },
-        );
+        const response = backendAdapter.markMessageRead
+          ? await backendAdapter.markMessageRead(conversationId, messageId)
+          : await fetch(
+              `/api/conversations/${encodeURIComponent(conversationId)}/read`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ messageId }),
+              },
+            );
         if (!response.ok) {
           throw new Error(`Read API returned ${response.status}`);
         }
@@ -4435,7 +4437,7 @@ export function DChatShell({
         }
       }
     },
-    [readOnly],
+    [backendAdapter, readOnly],
   );
 
   const loadConversationMessagePage = useCallback(

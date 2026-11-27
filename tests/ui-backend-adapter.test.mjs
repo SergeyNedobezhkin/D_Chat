@@ -548,3 +548,44 @@ test("NestJS text messages reuse clientMessageId and keep unsupported mutations 
   assert.match(shell, /overrideText !== undefined \|\| pendingAttachment/u);
   assert.match(shell, /if \(readOnly\) return;/u);
 });
+
+test("NestJS read receipts use bearer JSON and retain the guarded Edge fallback", async (t) => {
+  const calls = [];
+  const conversationId = "a2a4867d-f211-4f6f-b95c-e308bdc7a52d";
+  const messageId = "1ca0e9b2-ef70-4e30-a27f-e69f54a1b537";
+  mockBrowser(t, async (url, init = {}) => {
+    calls.push({ url, init });
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith(`/chats/${conversationId}/read`)) {
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  assert.ok(adapter.markMessageRead);
+  const response = await adapter.markMessageRead(conversationId, messageId);
+  const readCall = calls.find((call) => call.url.endsWith("/read"));
+
+  assert.equal(response.status, 204);
+  assert.equal(readCall.url, `http://localhost:3001/api/v1/chats/${conversationId}/read`);
+  assert.equal(readCall.init.method, "POST");
+  assert.equal(readCall.init.credentials, "omit");
+  assert.equal(readCall.init.headers.authorization, "Bearer access-1");
+  assert.equal(readCall.init.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(readCall.init.body), { messageId });
+  assert.equal(createBackendAdapter("edge").markMessageRead, undefined);
+
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /if \(readOnly && !backendAdapter\.markMessageRead\) return;/u);
+  assert.match(shell, /backendAdapter\.markMessageRead\(conversationId, messageId\)/u);
+  assert.match(shell, /\/api\/conversations\/\$\{encodeURIComponent\(conversationId\)\}\/read/u);
+  assert.match(shell, /\[backendAdapter, readOnly\]/u);
+});
