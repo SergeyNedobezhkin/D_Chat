@@ -661,3 +661,63 @@ test("NestJS replies preserve their quote after sending and reloading history", 
   assert.match(shell, /\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\)/u);
   assert.match(shell, /\{!readOnly && \(\s*<button[\s\S]*?<Forward size=\{17\} \/>/u);
 });
+
+test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", async (t) => {
+  const conversationId = "a2a4867d-f211-4f6f-b95c-e308bdc7a52d";
+  const messageId = "1ca0e9b2-ef70-4e30-a27f-e69f54a1b537";
+  const calls = [];
+  let reactionCalls = 0;
+  mockBrowser(t, async (url, init = {}) => {
+    calls.push({ url, init });
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith(`/conversations/${conversationId}/messages/${messageId}/reactions`)) {
+      reactionCalls += 1;
+      const deduplicated = reactionCalls > 1;
+      return Response.json({
+        conversationId,
+        messageId,
+        reactions: [{ emoji: "🔥", count: 2, mine: true }],
+        changed: !deduplicated,
+        active: true,
+        deduplicated,
+        outboxEventId: "event-1",
+      }, { status: deduplicated ? 200 : 201 });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  assert.ok(adapter.toggleReaction);
+  const input = { emoji: "🔥", clientNonce: "0b3efbb2-83a1-4e5f-a1f3-88d5f47e9e5b" };
+  const first = await adapter.toggleReaction(conversationId, messageId, input);
+  const replay = await adapter.toggleReaction(conversationId, messageId, input);
+  const reactionRequests = calls.filter((call) => call.url.endsWith("/reactions"));
+
+  assert.equal(first.status, 201);
+  assert.equal(replay.status, 200);
+  assert.equal(reactionCalls, 2);
+  assert.deepEqual(reactionRequests.map((call) => JSON.parse(call.init.body)), [input, input]);
+  for (const call of reactionRequests) {
+    assert.equal(call.url, `http://localhost:3001/api/v1/conversations/${conversationId}/messages/${messageId}/reactions`);
+    assert.equal(call.init.method, "POST");
+    assert.equal(call.init.credentials, "omit");
+    assert.equal(call.init.headers.authorization, "Bearer access-1");
+    assert.equal(call.init.headers["content-type"], "application/json");
+  }
+  assert.deepEqual((await first.json()).reactions, [{ emoji: "🔥", count: 2, mine: true }]);
+  assert.equal((await replay.json()).deduplicated, true);
+  assert.equal(createBackendAdapter("edge").toggleReaction, undefined);
+
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /if \(readOnly && !backendAdapter\.toggleReaction\) return;/u);
+  assert.match(shell, /backendAdapter\.toggleReaction\(conversationId, messageId, \{ emoji, clientNonce \}\)/u);
+  assert.match(shell, /body: JSON\.stringify\(\{ emoji, clientNonce \}\)/u);
+  assert.match(shell, /disabled=\{readOnly && !backendAdapter\.toggleReaction\}/u);
+});

@@ -18,7 +18,7 @@
 | Закреплённые чаты и настройки чата | Есть | Личные `GET/PUT /pinned-conversations`: до 8 чатов, ordered replacement, tenant/member isolation, stale-pin filtering, атомарный audit и сериализация параллельных замен; `GET/PATCH/DELETE /conversations/:conversationId/notification-preferences`: all/mentions/muted, call notifications, ограниченный или бессрочный mute, нормализация истёкшего mute, атомарный audit и сериализация partial updates; `GET/PUT/DELETE /conversations/:conversationId/pin`: один общий pin, RBAC/canPost, замена, идемпотентное снятие, безопасный Unicode-summary и атомарный audit | Сообщения |
 | Сообщения | GET/POST, ответы и пересылка | GET/POST, ответы и пересылка через `forwardedFromMessageId` в том же POST: наследование текста/типа, tenant/member isolation, исключение удалённых источников, tenant-aware FK с отвязкой при удалении и учёт источника в payload hash | Сообщения |
 | Read receipts | Есть | Есть; монотонный `lastReadAt`; UI preview подключён через NestJS-адаптер | Перенос сообщений |
-| Реакции | Есть | `POST /conversations/:conversationId/messages/:messageId/reactions`: разрешённые emoji, count/mine в сообщениях и summary, nonce с payload hash, атомарные audit/outbox и tenant/member isolation | Завершено |
+| Реакции | Есть | `POST /conversations/:conversationId/messages/:messageId/reactions`: разрешённые emoji, count/mine в сообщениях и summary, nonce с payload hash, атомарные audit/outbox и tenant/member isolation; UI preview подключён через NestJS-адаптер | Завершено |
 | Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; `GET /admin/reports` с фильтрами/keyset-пагинацией и `PATCH /admin/reports/:reportId` для OWNER/ADMIN с атомарным review/audit | Завершено |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
@@ -38,14 +38,14 @@
   префикс `/api/v1`. Подключение UI требует адаптера, а не только смены base URL.
 - Добавлены `app/backend.ts` и `DCHAT_UI_BACKEND=edge`; весь рабочий Edge UI
   использует адаптер. `nestjs` включает preview: login/logout, refresh/me,
-  список чатов, pins, историю, отправку текстовых сообщений, read receipts и ответы
-  с краткой цитатой; production по умолчанию не переключён.
+  список чатов, pins, историю, отправку текстовых сообщений, read receipts, ответы
+  с краткой цитатой и реакции; production по умолчанию не переключён.
 - NestJS access token хранится в памяти, refresh token — в `sessionStorage`;
   параллельные 401 используют общий refresh и один retry. При temporary 5xx/network
   ошибках refresh token сохраняется, при 401/403 или некорректной session payload
   удаляется. Текстовые сообщения используют `clientMessageId` для идемпотентности;
-  read receipts используют монотонный `lastReadAt`, ответы — `replyToMessageId`.
-  Остальные mutations и разделы отключены, регистрация/OAuth остаются на Edge.
+  read receipts используют монотонный `lastReadAt`, ответы — `replyToMessageId`,
+  реакции — `clientNonce`. Остальные mutations и разделы отключены, регистрация/OAuth остаются на Edge.
 - Workspace NestJS передаёт `conversationPage` с limit 50, hasMore, шестью preview
   по 30 сообщений и cursor следующей страницы. UI загружает следующие страницы списка чатов
   по cursor по требованию и дедуплицирует их. Для чатов вне preview возвращается пустая

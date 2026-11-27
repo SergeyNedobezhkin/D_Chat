@@ -49,6 +49,11 @@ export interface BackendAdapter {
     input: { text: string; clientNonce: string; replyToId?: string },
   ): Promise<Response>;
   markMessageRead?(conversationId: string, messageId: string): Promise<Response>;
+  toggleReaction?(
+    conversationId: string,
+    messageId: string,
+    input: { emoji: string; clientNonce: string },
+  ): Promise<Response>;
 }
 
 type EdgeSessionResponse = {
@@ -650,6 +655,16 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         headers: { "content-type": "application/json" },
         body: () => JSON.stringify({ messageId }),
       });
+    },
+    toggleReaction(conversationId, messageId, input) {
+      return request(
+        `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: () => JSON.stringify(input),
+        },
+      );
     },
   };
 }

@@ -4659,7 +4659,7 @@ export function DChatShell({
     messageId: string,
     emoji: string,
   ) => {
-    if (readOnly) return;
+    if (readOnly && !backendAdapter.toggleReaction) return;
     const reactionKey = `${conversationId}:${messageId}:${emoji}`;
     if (pendingReactionKeysRef.current.has(reactionKey)) return;
     pendingReactionKeysRef.current.add(reactionKey);
@@ -4702,20 +4702,24 @@ export function DChatShell({
       return;
     }
 
-    void fetch(
-      `/api/conversations/${encodeURIComponent(
-        conversationId,
-      )}/messages/${encodeURIComponent(messageId)}/reactions`,
-      {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ emoji, clientNonce: crypto.randomUUID() }),
-      },
-    )
+    const clientNonce = crypto.randomUUID();
+    const request = backendAdapter.toggleReaction
+      ? backendAdapter.toggleReaction(conversationId, messageId, { emoji, clientNonce })
+      : fetch(
+          `/api/conversations/${encodeURIComponent(
+            conversationId,
+          )}/messages/${encodeURIComponent(messageId)}/reactions`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ emoji, clientNonce }),
+          },
+        );
+    void request
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Reaction API returned ${response.status}`);
@@ -6559,7 +6563,7 @@ export function DChatShell({
                               type="button"
                               key={`${message.id}-${reaction.emoji}`}
                               className={reaction.mine ? "mine" : ""}
-                              disabled={readOnly}
+                              disabled={readOnly && !backendAdapter.toggleReaction}
                               onClick={() =>
                                 toggleReaction(
                                   selected.id,
@@ -6620,7 +6624,7 @@ export function DChatShell({
                           <button
                             type="button"
                             className="add-reaction"
-                            disabled={readOnly}
+                            disabled={readOnly && !backendAdapter.toggleReaction}
                             aria-label="Добавить реакцию"
                             onClick={() =>
                               setReactionPickerFor((current) =>
