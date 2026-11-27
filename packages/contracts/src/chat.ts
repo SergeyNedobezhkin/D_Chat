@@ -245,6 +245,14 @@ export interface CrmEntityLink {
   externalId: string;
 }
 
+export interface MessageReplyView {
+  id: string;
+  senderId: string | null;
+  kind: MessageKind;
+  text: string | null;
+  deletedAt: string | null;
+}
+
 export interface MessageView {
   id: string;
   tenantId: string;
@@ -254,6 +262,7 @@ export interface MessageView {
   kind: MessageKind;
   text: string | null;
   replyToMessageId: string | null;
+  replyTo?: MessageReplyView | null;
   forwardedFromMessageId: string | null;
   metadata: Record<string, unknown>;
   reactions: MessageReactionView[];

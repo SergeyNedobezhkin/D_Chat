@@ -734,6 +734,7 @@ export class ChatService {
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit + 1,
+      include: { replyTo: true },
     });
 
     const hasMore = records.length > limit;
@@ -837,10 +838,11 @@ export class ChatService {
           id: input.replyToMessageId,
           tenantId: principal.tenantId,
           chatId,
+          deletedAt: null,
         },
       });
       if (!replyExists) {
-        throw new BadRequestException("Reply target is outside this chat");
+        throw new BadRequestException("Reply target is unavailable");
       }
     }
 
@@ -852,6 +854,7 @@ export class ChatService {
           clientMessageId: input.clientMessageId,
         },
       },
+      include: { replyTo: true },
     });
     if (existing) {
       return await this.toIdempotentMessageView(
@@ -865,7 +868,7 @@ export class ChatService {
       limits.outboxMaxBacklog,
     );
 
-    let created: Message;
+    let created: Message & { replyTo: Message | null };
     try {
       created = await this.prisma.$transaction(async (transaction) => {
         const message = await transaction.message.create({
@@ -881,6 +884,7 @@ export class ChatService {
             forwardedFromMessageId: input.forwardedFromMessageId,
             metadata,
           },
+          include: { replyTo: true },
         });
         await transaction.chat.update({
           where: { id: chatId },
@@ -896,6 +900,9 @@ export class ChatService {
           : {
               ...view,
               text: null,
+              replyTo: view.replyTo
+                ? { ...view.replyTo, text: null }
+                : view.replyTo,
               metadata: { contentOmitted: true },
             };
         const event: TypedDomainEvent<"chat.message.created.v1"> = {
@@ -946,6 +953,7 @@ export class ChatService {
               clientMessageId: input.clientMessageId,
             },
           },
+          include: { replyTo: true },
         });
         if (duplicate) {
           return await this.toIdempotentMessageView(
@@ -966,7 +974,7 @@ export class ChatService {
 
   private async toIdempotentMessageView(
     principal: AuthPrincipal,
-    message: Message,
+    message: Message & { replyTo?: Message | null },
     clientMessageHash: string,
   ): Promise<MessageView> {
     if (
@@ -1259,7 +1267,7 @@ export class ChatService {
   }
 
   private toMessageView(
-    message: Message,
+    message: Message & { replyTo?: Message | null },
     reactions: MessageView["reactions"] = [],
   ): MessageView {
     return {
@@ -1271,6 +1279,19 @@ export class ChatService {
       kind: message.kind,
       text: message.text,
       replyToMessageId: message.replyToMessageId,
+      ...(message.replyTo !== undefined
+        ? {
+            replyTo: message.replyTo
+              ? {
+                  id: message.replyTo.id,
+                  senderId: message.replyTo.senderId,
+                  kind: message.replyTo.kind,
+                  text: message.replyTo.text,
+                  deletedAt: message.replyTo.deletedAt?.toISOString() ?? null,
+                }
+              : null,
+          }
+        : {}),
       forwardedFromMessageId: message.forwardedFromMessageId,
       metadata: this.toJsonObject(message.metadata),
       reactions,

@@ -88,6 +88,14 @@ type NestParticipant = {
   canPost: boolean;
 };
 
+type NestReply = {
+  id: string;
+  senderId: string | null;
+  kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE";
+  text: string | null;
+  deletedAt: string | null;
+};
+
 type NestMessage = {
   id: string;
   chatId: string;
@@ -95,6 +103,7 @@ type NestMessage = {
   kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE";
   text: string | null;
   replyToMessageId: string | null;
+  replyTo?: NestReply | null;
   forwardedFromMessageId: string | null;
   reactions: Array<{ emoji: string; count: number; mine: boolean }>;
   createdAt: string;
@@ -290,7 +299,9 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     return request(path, init, false);
   }
 
-  function senderFor(message: NestMessage): {
+  function senderFor(
+    message: Pick<NestMessage, "chatId" | "kind" | "senderId">,
+  ): {
     id: string;
     displayName: string;
     email?: string;
@@ -342,6 +353,19 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       deliveryStatus: "sent",
       reactions: message.reactions,
       replyToId: message.replyToMessageId,
+      replyTo: message.replyTo
+        ? {
+            id: message.replyTo.id,
+            body: message.replyTo.deletedAt
+              ? "Сообщение удалено"
+              : (message.replyTo.text ?? "Вложение"),
+            sender: senderFor({
+              chatId: message.chatId,
+              kind: message.replyTo.kind,
+              senderId: message.replyTo.senderId,
+            }),
+          }
+        : null,
       forwardedFromId: message.forwardedFromMessageId,
     };
   }

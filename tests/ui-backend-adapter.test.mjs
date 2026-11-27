@@ -589,3 +589,75 @@ test("NestJS read receipts use bearer JSON and retain the guarded Edge fallback"
   assert.match(shell, /\/api\/conversations\/\$\{encodeURIComponent\(conversationId\)\}\/read/u);
   assert.match(shell, /\[backendAdapter, readOnly\]/u);
 });
+
+test("NestJS replies preserve their quote after sending and reloading history", async (t) => {
+  const targetId = "0c4a2f0d-f541-4f9b-b59f-8ef7f92553ce";
+  const replyId = "b0e7e21d-1f6a-45cc-bff0-923d09e0b210";
+  const targetText = "Исходное сообщение — ✅";
+  const replyText = "Ответ через NestJS — 📨";
+  const replyPayload = () => ({
+    id: replyId,
+    chatId: "chat-1",
+    senderId: user.id,
+    kind: "TEXT",
+    text: replyText,
+    replyToMessageId: targetId,
+    replyTo: {
+      id: targetId,
+      senderId: user.id,
+      kind: "TEXT",
+      text: targetText,
+      deletedAt: null,
+    },
+    forwardedFromMessageId: null,
+    reactions: [],
+    createdAt: "2026-11-27T11:00:00.000Z",
+    editedAt: null,
+    deletedAt: null,
+  });
+  const bodies = [];
+  mockBrowser(t, async (url, init = {}) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    if (url.endsWith("/chats/chat-1/messages") && init.method === "POST") {
+      bodies.push(JSON.parse(init.body));
+      return Response.json(replyPayload(), { status: 201 });
+    }
+    if (url.endsWith("/chats/chat-1/messages?limit=30")) {
+      return Response.json({ items: [replyPayload()], nextCursor: null });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  const clientNonce = "b1a4dc88-96f2-4b0c-b59c-47c37984c838";
+  const sent = await (await adapter.sendMessage("chat-1", {
+    text: replyText,
+    clientNonce,
+    replyToId: targetId,
+  })).json();
+  const history = await (await adapter.getMessages("chat-1", null, 30)).json();
+
+  assert.deepEqual(bodies, [{
+    text: replyText,
+    clientMessageId: clientNonce,
+    replyToMessageId: targetId,
+  }]);
+  for (const message of [sent.message, history.messages[0]]) {
+    assert.equal(message.replyTo.id, targetId);
+    assert.equal(message.replyTo.body, targetText);
+    assert.equal(message.replyTo.sender.displayName, user.displayName);
+    assert.equal(message.body, replyText);
+  }
+
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /if \(readOnly && !backendAdapter\.sendMessage\) return;/u);
+  assert.match(shell, /\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\)/u);
+  assert.match(shell, /\{!readOnly && \(\s*<button[\s\S]*?<Forward size=\{17\} \/>/u);
+});

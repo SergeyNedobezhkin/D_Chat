@@ -2732,7 +2732,7 @@ export function DChatShell({
   };
 
   const chooseReply = (message: Message) => {
-    if (readOnly) return;
+    if (readOnly && !backendAdapter.sendMessage) return;
     setReplyingTo(message);
     setMessageMenu(null);
     setComposerPickerOpen(false);
@@ -8915,32 +8915,32 @@ export function DChatShell({
                 : "Закрепить тему"}
             </button>
           )}
+          {(!readOnly || Boolean(backendAdapter.sendMessage)) && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => chooseReply(activeMenuMessage)}
+            >
+              <Reply size={17} />
+              Ответить
+              <kbd>R</kbd>
+            </button>
+          )}
           {!readOnly && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => chooseReply(activeMenuMessage)}
-              >
-                <Reply size={17} />
-                Ответить
-                <kbd>R</kbd>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={
-                  !canForwardFromSelectedConversation ||
-                  activeMenuMessage.id.startsWith("local-") ||
-                  activeMenuMessage.status === "pending" ||
-                  activeMenuMessage.status === "failed"
-                }
-                onClick={() => beginForward(activeMenuMessage)}
-              >
-                <Forward size={17} />
-                Переслать
-              </button>
-            </>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={
+                !canForwardFromSelectedConversation ||
+                activeMenuMessage.id.startsWith("local-") ||
+                activeMenuMessage.status === "pending" ||
+                activeMenuMessage.status === "failed"
+              }
+              onClick={() => beginForward(activeMenuMessage)}
+            >
+              <Forward size={17} />
+              Переслать
+            </button>
           )}
           {!readOnly && !activeMenuMessage.own && (
             <>

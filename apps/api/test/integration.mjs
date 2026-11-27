@@ -6415,6 +6415,82 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(found.unreadCount, 0);
   });
 
+  await t.test("message replies preserve quotes, access and idempotency", async () => {
+    const send = (chatId, body) =>
+      request(`/chats/${chatId}/messages`, {
+        method: "POST",
+        token: session.tokens.accessToken,
+        body,
+      });
+    const targetText = `Reply target ${randomUUID()} — ✅`;
+    const target = await send(chat.id, {
+      clientMessageId: randomUUID(),
+      text: targetText,
+    });
+    assert.equal(target.status, 201, JSON.stringify(target.body));
+
+    const input = {
+      clientMessageId: randomUUID(),
+      text: `Reply ${randomUUID()} — 📨`,
+      replyToMessageId: target.body.id,
+    };
+    const reply = await send(chat.id, input);
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    assert.equal(reply.body.replyToMessageId, target.body.id);
+    assert.deepEqual(reply.body.replyTo, {
+      id: target.body.id,
+      senderId: user.id,
+      kind: "TEXT",
+      text: targetText,
+      deletedAt: null,
+    });
+
+    const replay = await send(chat.id, input);
+    assert.equal(replay.status, 201, JSON.stringify(replay.body));
+    assert.equal(replay.body.id, reply.body.id);
+    assert.deepEqual(replay.body.replyTo, reply.body.replyTo);
+
+    const page = await request(`/chats/${chat.id}/messages?limit=10`, {
+      token: session.tokens.accessToken,
+    });
+    assert.equal(page.status, 200);
+    assert.deepEqual(
+      page.body.items.find((item) => item.id === reply.body.id).replyTo,
+      reply.body.replyTo,
+    );
+
+    const otherChat = await prisma.chat.create({
+      data: {
+        tenantId: tenant.id,
+        createdById: user.id,
+        type: "GROUP",
+        title: `Reply isolation ${randomUUID()}`,
+        members: { create: { userId: user.id, role: "OWNER" } },
+      },
+    });
+    const outsideTarget = await send(otherChat.id, {
+      clientMessageId: randomUUID(),
+      text: "Outside reply target",
+    });
+    const outsideReply = await send(chat.id, {
+      clientMessageId: randomUUID(),
+      text: "Outside reply must fail",
+      replyToMessageId: outsideTarget.body.id,
+    });
+    assert.equal(outsideReply.status, 400);
+
+    await prisma.message.update({
+      where: { id: target.body.id },
+      data: { deletedAt: new Date() },
+    });
+    const deletedReply = await send(chat.id, {
+      clientMessageId: randomUUID(),
+      text: "Deleted reply must fail",
+      replyToMessageId: target.body.id,
+    });
+    assert.equal(deletedReply.status, 400);
+  });
+
   await t.test("message forwarding preserves source access and idempotency", async () => {
     const send = (chatId, body, token = session.tokens.accessToken) =>
       request(`/chats/${chatId}/messages`, { method: "POST", token, body });

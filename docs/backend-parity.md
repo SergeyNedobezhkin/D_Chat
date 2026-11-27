@@ -38,13 +38,14 @@
   префикс `/api/v1`. Подключение UI требует адаптера, а не только смены base URL.
 - Добавлены `app/backend.ts` и `DCHAT_UI_BACKEND=edge`; весь рабочий Edge UI
   использует адаптер. `nestjs` включает preview: login/logout, refresh/me,
-  список чатов, pins, историю, отправку текстовых сообщений и read receipts; production по умолчанию не переключён.
+  список чатов, pins, историю, отправку текстовых сообщений, read receipts и ответы
+  с краткой цитатой; production по умолчанию не переключён.
 - NestJS access token хранится в памяти, refresh token — в `sessionStorage`;
   параллельные 401 используют общий refresh и один retry. При temporary 5xx/network
   ошибках refresh token сохраняется, при 401/403 или некорректной session payload
   удаляется. Текстовые сообщения используют `clientMessageId` для идемпотентности;
-  read receipts используют монотонный `lastReadAt`. Остальные mutations и разделы
-  отключены, регистрация/OAuth остаются на Edge.
+  read receipts используют монотонный `lastReadAt`, ответы — `replyToMessageId`.
+  Остальные mutations и разделы отключены, регистрация/OAuth остаются на Edge.
 - Workspace NestJS передаёт `conversationPage` с limit 50, hasMore, шестью preview
   по 30 сообщений и cursor следующей страницы. UI загружает следующие страницы списка чатов
   по cursor по требованию и дедуплицирует их. Для чатов вне preview возвращается пустая
