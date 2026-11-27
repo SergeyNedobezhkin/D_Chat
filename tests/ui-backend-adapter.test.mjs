@@ -290,6 +290,7 @@ test("NestJS workspace exposes chat pagination and bounded initial history", asy
   assert.deepEqual(workspace.conversationPage, {
     limit: 50,
     hasMore: true,
+    cursor: "chat-page-2",
     previewMessageLimit: 30,
     memberPreviewLimit: 100,
     previewedConversationIds: ["chat-1", "chat-2", "chat-3", "chat-4", "chat-5", "chat-6"],
@@ -421,4 +422,59 @@ test("NestJS workspace hydrates missing pins and notification targets without st
   assert.equal(workspace.messagesByConversation["chat-stale"], undefined);
   assert.deepEqual(workspace.conversationPage.previewedConversationIds, ["chat-1", "chat-pinned", "chat-deep-link"]);
   assert.equal(workspace.cursor, "page-2");
+});
+
+test("NestJS conversation pages preserve cursors and UI deduplicates loaded chats", async (t) => {
+  mockBrowser(t, async (url) => {
+    if (url.endsWith("/auth/login")) {
+      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+    }
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/v1/chats/page") {
+      assert.equal(parsed.searchParams.get("limit"), "50");
+      assert.equal(parsed.searchParams.get("cursor"), "cursor / 🚀");
+      return Response.json({
+        items: [{
+          id: "chat-page-2",
+          type: "GROUP",
+          title: "Вторая страница — ✅",
+          avatarUrl: null,
+          unreadCount: 2,
+          lastMessage: null,
+          participants: [
+            { userId: user.id, displayName: user.displayName, avatarUrl: null, role: "OWNER", canPost: true },
+          ],
+          crmLink: null,
+          updatedAt: "2026-11-27T09:00:00.000Z",
+        }],
+        nextCursor: null,
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const { createBackendAdapter } = await loadBackend();
+  const adapter = createBackendAdapter("nestjs", {
+    apiOrigin: "http://localhost:3001",
+    organizationSlug: "preview-tenant",
+  });
+  await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
+  assert.ok(adapter.getConversationPage);
+  const response = await adapter.getConversationPage("cursor / 🚀", 50);
+  const page = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(page.cursor, null);
+  assert.equal(page.conversations.length, 1);
+  assert.equal(page.conversations[0].id, "chat-page-2");
+  assert.equal(page.conversations[0].title, "Вторая страница — ✅");
+  assert.equal(page.conversations[0].unreadCount, 2);
+  assert.equal(page.conversations[0].members[0].conversationRole, "owner");
+
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /getConversationPage\(conversationCursor, 50\)/u);
+  assert.match(shell, /if \(!byId\.has\(conversation\.id\)\) byId\.set\(conversation\.id, conversation\)/u);
+  assert.match(shell, /setConversationCursor\(payload\.cursor\)/u);
+  assert.match(shell, /className="conversation-load-more"/u);
+  assert.match(shell, /"Не удалось загрузить ещё чаты"/u);
 });

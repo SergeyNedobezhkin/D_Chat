@@ -44,6 +44,8 @@
 @media (hover: hover) and (pointer: fine) {
 .chat-filters button:hover { background:var(--ui-surface-hover); } }
 .conversation-list { overflow-x:hidden; padding:0 12px 12px; }
+.conversation-load-more { width:100%; min-height:44px; margin-top:6px; border:1px solid var(--ui-border); border-radius:14px; background:var(--ui-surface); color:var(--ui-accent-hover); font-size:13px; font-weight:650; }
+.conversation-load-more:disabled { opacity:.65; }
 .conversation-row { width:100%; margin:2px 0; min-height:82px; padding:14px 12px; border:0; border-radius:16px; color:var(--ui-ink); gap:12px; transition:background var(--ui-duration-fast) var(--ui-ease); }
 @media (hover: hover) and (pointer: fine) {
 .conversation-row:hover { background:var(--ui-surface-soft); } }

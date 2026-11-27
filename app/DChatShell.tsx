@@ -253,6 +253,7 @@ type ApiWorkspace = {
   conversationPage?: {
     limit: number;
     hasMore: boolean;
+    cursor?: string | null;
     previewMessageLimit: number;
     memberPreviewLimit: number;
     previewedConversationIds: string[];
@@ -1033,6 +1034,8 @@ export function DChatShell({
     useState<WorkspaceLoadError | null>(null);
   const [conversationItems, setConversationItems] =
     useState<Conversation[]>([]);
+  const [conversationCursor, setConversationCursor] = useState<string | null>(null);
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
   const [pinnedConversationIds, setPinnedConversationIds] = useState<string[]>(
     [],
   );
@@ -2245,6 +2248,11 @@ export function DChatShell({
         );
 
         setConversationItems(apiConversations);
+        setConversationCursor(
+          workspace.conversationPage?.hasMore === true
+            ? (workspace.conversationPage.cursor ?? null)
+            : null,
+        );
         setMessagesByChat(apiMessages);
         setPinnedConversationIds(
           Array.isArray(workspace.pinnedConversationIds)
@@ -4506,6 +4514,55 @@ export function DChatShell({
     [apiViewerId, backendAdapter, markVisibleConversationRead],
   );
 
+  const loadMoreConversations = useCallback(async () => {
+    const getConversationPage = backendAdapter.getConversationPage;
+    if (
+      !getConversationPage ||
+      !conversationCursor ||
+      !apiViewerId ||
+      loadingMoreConversations
+    ) {
+      return;
+    }
+    setLoadingMoreConversations(true);
+    try {
+      const response = await getConversationPage(conversationCursor, 50);
+      const payload = (await response.json().catch(() => ({}))) as {
+        conversations?: ApiConversation[];
+        cursor?: string | null;
+      };
+      if (
+        !response.ok ||
+        !Array.isArray(payload.conversations) ||
+        (payload.cursor !== null && typeof payload.cursor !== "string")
+      ) {
+        throw new Error("Conversation page returned an invalid response");
+      }
+      const page = payload.conversations.map((conversation) =>
+        mapApiConversation(conversation, apiViewerId),
+      );
+      setConversationItems((current) => {
+        const byId = new Map(current.map((conversation) => [conversation.id, conversation]));
+        for (const conversation of page) {
+          if (!byId.has(conversation.id)) byId.set(conversation.id, conversation);
+        }
+        return [...byId.values()];
+      });
+      setMessagesByChat((current) => {
+        const next = { ...current };
+        for (const conversation of page) {
+          if (!next[conversation.id]) next[conversation.id] = [];
+        }
+        return next;
+      });
+      setConversationCursor(payload.cursor);
+    } catch {
+      setToast("Не удалось загрузить ещё чаты");
+    } finally {
+      setLoadingMoreConversations(false);
+    }
+  }, [apiViewerId, backendAdapter, conversationCursor, loadingMoreConversations]);
+
   useEffect(() => {
     if (
       dataMode !== "api" ||
@@ -5830,6 +5887,16 @@ export function DChatShell({
                 <strong>Ничего не найдено</strong>
                 <span>Проверьте запрос или смените фильтр</span>
               </div>
+            )}
+            {!workspaceLoading && !workspaceError && conversationCursor && (
+              <button
+                type="button"
+                className="conversation-load-more"
+                onClick={() => void loadMoreConversations()}
+                disabled={loadingMoreConversations}
+              >
+                {loadingMoreConversations ? "Загружаем…" : "Показать ещё"}
+              </button>
             )}
           </div>
 

@@ -38,6 +38,7 @@ export interface BackendAdapter {
   logout(): Promise<Response>;
   getProviders(): Promise<Response>;
   getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
+  getConversationPage?(cursor: string, limit: number): Promise<Response>;
   getMessages(
     conversationId: string,
     cursor: string | null,
@@ -572,10 +573,25 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         conversationPage: {
           limit: conversationLimit,
           hasMore: chatPage.nextCursor !== null,
+          cursor: chatPage.nextCursor,
           previewMessageLimit,
           memberPreviewLimit,
           previewedConversationIds: previewedChats.map((chat) => chat.id),
         },
+      });
+    },
+    async getConversationPage(cursor, limit) {
+      const response = await request(
+        `/chats/page?limit=${limit}&cursor=${encodeURIComponent(cursor)}`,
+      );
+      if (!response.ok) return response;
+      const payload = (await response.json()) as {
+        items: NestChat[];
+        nextCursor: string | null;
+      };
+      return Response.json({
+        conversations: payload.items.map(normalizeChat),
+        cursor: payload.nextCursor,
       });
     },
     getMessages(conversationId, cursor, limit) {
