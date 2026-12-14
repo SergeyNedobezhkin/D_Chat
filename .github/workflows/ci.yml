@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - codex/timeweb-app-platform
+      - migration/backend-consolidation
 
 permissions:
   contents: read
@@ -33,3 +34,63 @@ jobs:
 
       - name: Verify all application contours
         run: npm run verify:ci
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dchat
+          POSTGRES_DB: dchat
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dchat -d dchat"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+      redis:
+        image: redis:7.4.9-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://dchat:ci-only@127.0.0.1:5432/dchat
+      REDIS_URL: redis://127.0.0.1:6379/0
+      DCHAT_AUTH_SECRET: integration-only-secret-for-disposable-services
+      DCHAT_MAIL_PROVIDER: resend
+      DCHAT_MAIL_API_KEY: integration-mail-key
+      DCHAT_MAIL_FROM: DChat Integration <integration@example.test>
+      DCHAT_MAIL_API_URL: http://127.0.0.1:3025/emails
+      DCHAT_TEST_MAIL_BASE_URL: http://127.0.0.1:3025
+      DCHAT_BOOTSTRAP_TENANT_NAME: Integration bootstrap workspace
+      DCHAT_BOOTSTRAP_OWNER_EMAIL: bootstrap-owner@example.test
+      DCHAT_BOOTSTRAP_OWNER_PASSWORD: Integration-bootstrap-owner-password
+      RATE_LIMIT_MAX: "1000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run contracts:build
+      - run: npm run api:prisma:generate
+      - run: npm run api:build
+      - run: npm run prisma:migrate:deploy -w @d-chat/api
+      - name: Run integration suite against the API
+        run: |
+          # The workspace test script loads ../../.env. CI supplies values via job env.
+          touch .env
+          node apps/api/test/mail-capture.mjs &
+          mail_pid=$!
+          node apps/api/dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" "$mail_pid" 2>/dev/null || true' EXIT
+          for url in "$DCHAT_TEST_MAIL_BASE_URL/health" http://127.0.0.1:3001/api/v1/health/ready; do
+            curl -fsS --retry 30 --retry-delay 1 --retry-connrefused --max-time 3 "$url"
+          done
+          npm run test:integration -w @d-chat/api
