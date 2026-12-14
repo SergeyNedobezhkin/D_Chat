@@ -65,3 +65,5 @@
 С 15 декабря 2026 года push в ветку migration/backend-consolidation запускает verify и integration. [Первый успешный прогон](https://github.com/SergeyNedobezhkin/D_Chat/actions/runs/49387297974) проверил сборку, статические проверки, unit и NestJS на PostgreSQL/Redis. Браузерную проверку обоих режимов выполняем отдельно.
 
 В NestJS preview личные закрепы читаются при загрузке workspace и сохраняются через PUT /pinned-conversations. CORS разрешает PUT для настроенных origins. Оба режима проверены в Chrome с перезагрузкой после закрепления и снятия.
+
+Настройки чата в UI подключены через GET/PATCH для обоих API. Доступны те же два действия, что в Edge — выключить звук бессрочно и включить обратно.

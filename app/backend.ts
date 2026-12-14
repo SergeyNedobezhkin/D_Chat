@@ -53,6 +53,8 @@ export interface BackendAdapter {
       forwardedFromId?: string;
     },
   ): Promise<Response>;
+  getChatNotifications(conversationId: string, signal: AbortSignal): Promise<Response>;
+  setChatMuted(conversationId: string, muted: boolean): Promise<Response>;
   replacePinnedConversations?(conversationIds: string[]): Promise<Response>;
   markMessageRead?(conversationId: string, messageId: string): Promise<Response>;
   toggleReaction?(
@@ -156,7 +158,25 @@ function edgeFetch(path: string, init?: RequestInit): Promise<Response> {
   });
 }
 
+function chatNotifications(conversationId: string) {
+  return `/conversations/${encodeURIComponent(conversationId)}/notification-preferences`;
+}
+
+function muteRequest(muted: boolean): RequestInit {
+  return {
+    method: "PATCH",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify({ mode: muted ? "muted" : "all", mutedUntil: null }),
+  };
+}
+
 const edgeAdapter: BackendAdapter = {
+  getChatNotifications(id, signal) {
+    return edgeFetch(`/api${chatNotifications(id)}`, { signal, headers: { accept: "application/json" } });
+  },
+  setChatMuted(id, muted) {
+    return edgeFetch(`/api${chatNotifications(id)}`, muteRequest(muted));
+  },
   kind: "edge",
   async getSession() {
     const response = await edgeFetch("/api/auth/me");
@@ -663,6 +683,12 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       if (!response.ok) return response;
       const message = (await response.json()) as NestMessage;
       return Response.json({ message: normalizeMessage(message), outboxEventId: null });
+    },
+    getChatNotifications(id, signal) {
+      return request(chatNotifications(id), { signal });
+    },
+    setChatMuted(id, muted) {
+      return request(chatNotifications(id), muteRequest(muted));
     },
     replacePinnedConversations(conversationIds) {
       return request("/pinned-conversations", {

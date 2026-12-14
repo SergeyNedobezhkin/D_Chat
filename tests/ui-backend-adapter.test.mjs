@@ -890,3 +890,34 @@ test("NestJS replaces ordered personal pins and clears them over authenticated P
   const shell = await source("app/DChatShell.tsx");
   assert.match(shell, /await backendAdapter\.replacePinnedConversations\(normalizedIds\)/u);
 });
+
+test("chat notification reads and mute patches use the selected backend", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const id = crypto.randomUUID();
+  const calls = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    calls.push({ url, init });
+    return Response.json({ preferences: { mode: "mentions", mutedUntil: null } });
+  });
+  for (const kind of ["edge", "nestjs"]) {
+    const api = createBackendAdapter(kind, { organizationSlug: "sample" });
+    if (kind === "nestjs") await api.login({ email: user.email, password: "example" });
+    const signal = new AbortController().signal;
+    await api.getChatNotifications(id, signal);
+    await api.setChatMuted(id, true);
+    await api.setChatMuted(id, false);
+    const prefix = kind === "edge" ? "/api" : "/api/v1";
+    for (const { url, init } of calls) {
+      assert.equal(url, `${prefix}/conversations/${id}/notification-preferences`);
+      assert.equal(init.credentials, kind === "edge" ? "same-origin" : "omit");
+      if (kind === "nestjs") assert.equal(init.headers.authorization, "Bearer access");
+    }
+    assert.equal(calls[0].init.signal, signal);
+    assert.deepEqual(calls.slice(1).map(({init}) => [init.method, JSON.parse(init.body)]), [
+      ["PATCH", { mode: "muted", mutedUntil: null }],
+      ["PATCH", { mode: "all", mutedUntil: null }],
+    ]);
+    calls.length = 0;
+  }
+});

@@ -2335,7 +2335,7 @@ export function DChatShell({
 
   useEffect(() => {
     if (
-      readOnly ||
+      mutingConversationIds.includes(selected.id) ||
       dataMode !== "api" ||
       selected.source !== "api" ||
       selected.id === emptyWorkspaceConversation.id
@@ -2343,17 +2343,7 @@ export function DChatShell({
       return;
     }
     const controller = new AbortController();
-    void fetch(
-      `/api/conversations/${encodeURIComponent(
-        selected.id,
-      )}/notification-preferences`,
-      {
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { accept: "application/json" },
-        signal: controller.signal,
-      },
-    )
+    void backendAdapter.getChatNotifications(selected.id, controller.signal)
       .then(async (response) => {
         if (!response.ok) return;
         const payload = (await response.json()) as {
@@ -2362,7 +2352,7 @@ export function DChatShell({
             mutedUntil?: string | null;
           };
         };
-        if (!payload.preferences) return;
+        if (controller.signal.aborted || !payload.preferences) return;
         const mutedUntil = payload.preferences.mutedUntil
           ? Date.parse(payload.preferences.mutedUntil)
           : null;
@@ -2383,7 +2373,7 @@ export function DChatShell({
         }
       });
     return () => controller.abort();
-  }, [dataMode, readOnly, selected.id, selected.source]);
+  }, [backendAdapter, dataMode, mutingConversationIds, selected.id, selected.source]);
 
   useEffect(() => {
     if (
@@ -5419,23 +5409,7 @@ export function DChatShell({
 
     setMutingConversationIds((current) => [...current, conversationId]);
     try {
-      const response = await fetch(
-        `/api/conversations/${encodeURIComponent(
-          conversationId,
-        )}/notification-preferences`,
-        {
-          method: "PATCH",
-          credentials: "same-origin",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            mode: nextMuted ? "muted" : "all",
-            mutedUntil: null,
-          }),
-        },
-      );
+      const response = await backendAdapter.setChatMuted(conversationId, nextMuted);
       if (!response.ok) {
         throw new Error(`Notification preferences returned ${response.status}`);
       }
@@ -7404,7 +7378,7 @@ export function DChatShell({
               <button
                 type="button"
                 className={selected.muted ? "is-active" : ""}
-                disabled={readOnly || mutingConversationIds.includes(selected.id)}
+                disabled={mutingConversationIds.includes(selected.id)}
                 onClick={() => void toggleSelectedMuted()}
               >
                 <Bell size={17} />
