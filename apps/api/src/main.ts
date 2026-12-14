@@ -46,7 +46,7 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     credentials: true,
     origin: origins,
-    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
   app.useGlobalPipes(
     new ValidationPipe({

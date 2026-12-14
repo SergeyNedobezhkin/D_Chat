@@ -64,4 +64,4 @@
 
 С 15 декабря 2026 года push в ветку migration/backend-consolidation запускает verify и integration. [Первый успешный прогон](https://github.com/SergeyNedobezhkin/D_Chat/actions/runs/49387297974) проверил сборку, статические проверки, unit и NestJS на PostgreSQL/Redis. Браузерную проверку обоих режимов выполняем отдельно.
 
-В NestJS preview личные закрепы читаются при загрузке workspace. Для записи через PUT /pinned-conversations требуется подключить адаптер и разрешить PUT в CORS API для настроенных origins.
+В NestJS preview личные закрепы читаются при загрузке workspace и сохраняются через PUT /pinned-conversations. CORS разрешает PUT для настроенных origins. Оба режима проверены в Chrome с перезагрузкой после закрепления и снятия.

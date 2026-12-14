@@ -53,6 +53,7 @@ export interface BackendAdapter {
       forwardedFromId?: string;
     },
   ): Promise<Response>;
+  replacePinnedConversations?(conversationIds: string[]): Promise<Response>;
   markMessageRead?(conversationId: string, messageId: string): Promise<Response>;
   toggleReaction?(
     conversationId: string,
@@ -662,6 +663,13 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       if (!response.ok) return response;
       const message = (await response.json()) as NestMessage;
       return Response.json({ message: normalizeMessage(message), outboxEventId: null });
+    },
+    replacePinnedConversations(conversationIds) {
+      return request("/pinned-conversations", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationIds }),
+      });
     },
     markMessageRead(conversationId, messageId) {
       return request(`/chats/${encodeURIComponent(conversationId)}/read`, {

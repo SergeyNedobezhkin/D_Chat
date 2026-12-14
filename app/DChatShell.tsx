@@ -1275,7 +1275,7 @@ export function DChatShell({
     selected.id,
   );
   const selectedConversationPinDisabled =
-    readOnly ||
+    (readOnly && !backendAdapter.replacePinnedConversations) ||
     pinnedConversationsSaving ||
     selected.source !== "api" ||
     (!selectedConversationIsPinned && pinnedConversationIds.length >= 8);
@@ -2492,7 +2492,7 @@ export function DChatShell({
   const showToast = (message: string) => setToast(message);
 
   const updatePinnedConversationIds = async (nextConversationIds: string[]) => {
-    if (readOnly) return;
+    if (readOnly && !backendAdapter.replacePinnedConversations) return;
     if (pinnedConversationsSaving) {
       throw new Error("Сохранение закреплённых чатов уже выполняется");
     }
@@ -2506,15 +2506,17 @@ export function DChatShell({
 
     setPinnedConversationsSaving(true);
     try {
-      const response = await fetch("/api/pinned-conversations", {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ conversationIds: normalizedIds }),
-      });
+      const response = backendAdapter.replacePinnedConversations
+        ? await backendAdapter.replacePinnedConversations(normalizedIds)
+        : await fetch("/api/pinned-conversations", {
+            method: "PUT",
+            credentials: "same-origin",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ conversationIds: normalizedIds }),
+          });
       const payload = (await response.json().catch(() => ({}))) as {
         pinnedConversationIds?: string[];
         error?: { message?: string };
@@ -5777,7 +5779,7 @@ export function DChatShell({
               callHistoryOpen ? undefined : selected.id
             }
             disabled={
-              readOnly ||
+              (readOnly && !backendAdapter.replacePinnedConversations) ||
               workspaceLoading ||
               Boolean(workspaceError) ||
               pinnedConversationsSaving

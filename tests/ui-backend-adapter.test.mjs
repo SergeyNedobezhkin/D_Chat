@@ -864,3 +864,29 @@ test("NestJS message reports use bearer nonce and retain the guarded Edge fallba
   assert.match(shell, /body: JSON\.stringify\(\{\s*reason: reportReason,\s*details: reportDetails\.trim\(\) \|\| undefined,\s*clientNonce,\s*\}\)/u);
   assert.match(shell, /\{\(!readOnly \|\| Boolean\(backendAdapter\.reportMessage\)\)\s*&&\s*!activeMenuMessage\.own/u);
 });
+
+test("NestJS replaces ordered personal pins and clears them over authenticated PUT", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const ids = Array.from({ length: 8 }, () => crypto.randomUUID());
+  const sent = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    assert.equal(url, "http://localhost:3001/api/v1/pinned-conversations");
+    assert.equal(init.method, "PUT");
+    assert.equal(init.headers.authorization, "Bearer access");
+    assert.equal(init.credentials, "omit");
+    const { conversationIds } = JSON.parse(init.body);
+    sent.push(conversationIds);
+    return Response.json({ pinnedConversationIds: conversationIds });
+  });
+  const api = createBackendAdapter("nestjs", { apiOrigin: "http://localhost:3001", organizationSlug: "team" });
+  await api.login({ email: user.email, password: "example", clientNonce: "test" });
+  const changes = [ids, ids.toReversed(), []];
+  for (const conversationIds of changes) {
+    const response = await api.replacePinnedConversations(conversationIds);
+    assert.deepEqual(await response.json(), { pinnedConversationIds: conversationIds });
+  }
+  assert.deepEqual(sent, changes);
+  const shell = await source("app/DChatShell.tsx");
+  assert.match(shell, /await backendAdapter\.replacePinnedConversations\(normalizedIds\)/u);
+});
