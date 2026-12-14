@@ -11,7 +11,7 @@ backend. Миграция backend является текущим направл
 проверок; для этапов миграции также после Docker-запуска. Непроверенные
 результаты явно отмечаются как незавершённые.
 
-Актуализировано: 2026-11-27.
+Актуализировано: 2026-12-15.
 
 ## Исходная подготовка
 
@@ -196,6 +196,16 @@ backend. Миграция backend является текущим направл
 - Повторный регресс всех срезов: unit 176/176, сборки, lint и typecheck успешны; integration — 50 passed и 1 ожидаемый skip. После перезагрузки сессия, цитата и пересланное сообщение сохранились; refresh/me/chats/messages и read receipt прошли через NestJS без обращений к Edge API. 4 контейнера healthy, 5 HTTP-проверок возвращают 200, свежих ошибок в логах нет.
 - Создание жалоб: полный регресс 177/177, сборки, lint и typecheck успешны; integration — 50 сценариев, 51 TAP-проверка, 50 passed и 1 ожидаемый skip первичного owner bootstrap. Валидация, дедупликация, audit и tenant/member isolation подтверждены на реальных PostgreSQL/Redis.
 - В браузере жалоба `data_leak` с Unicode-комментарием создана через NestJS с HTTP 201; повтор вернул 200 и закрыл форму. В PostgreSQL осталась одна жалоба `open` и один audit. 4 контейнера healthy, 5 HTTP-проверок возвращают 200, свежих ошибок в логах нет, mail capture удалён.
+
+## Этап 3 дорожной карты «Консолидировать ядро»
+
+Нумерация выше относится к прежнему плану миграции. Новые записи следуют разделу 11 дорожной карты.
+
+### 2026-12-15 · Веха 0 · Автоматическая проверка API (пункты 10.3 и 12.1)
+
+- [Коммит fc8a01a](https://github.com/SergeyNedobezhkin/D_Chat/commit/fc8a01a) добавил push для migration/backend-consolidation и отдельный integration job. [GitHub Actions №49387297974](https://github.com/SergeyNedobezhkin/D_Chat/actions/runs/49387297974) подтвердил success для verify и integration, включая Prisma migrate deploy и запуск test:integration с PostgreSQL 16, Redis 7.4.9 и тестовой почтой.
+- Локально на Node 22 из чистого архива прошли сборки, lint, typecheck и 177/177 unit. В изолированной БД применены 17 миграций. Два запуска с новыми UUID дали по 51/51 TAP (50 сценариев и родительский тест), включая создание владельца. После второго прогона 0 tenants, в логе API 0 P2028. Временные сервисы и данные удалены.
+- Обычный Docker после проверки — 4 healthy. Web /, /api/health, /api/auth/providers и API /health/live, /health/ready под /api/v1 вернули 200. Chrome в чистых контекстах проверил форму входа Edge и NestJS без авторизации.
 
 ## Следующее действие
 
