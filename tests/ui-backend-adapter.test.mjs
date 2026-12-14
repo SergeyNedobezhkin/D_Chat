@@ -921,3 +921,28 @@ test("chat notification reads and mute patches use the selected backend", async 
     calls.length = 0;
   }
 });
+
+test("global settings send only changed booleans to the selected API", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const requests = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    requests.push({ url, init });
+    return Response.json({ preferences: {} });
+  });
+  for (const kind of ["edge", "nestjs"]) {
+    const api = createBackendAdapter(kind, { organizationSlug: "sample" });
+    if (kind === "nestjs") await api.login({ email: user.email, password: "example" });
+    const signal = new AbortController().signal;
+    await api.getNotificationPreferences(signal);
+    assert.equal(requests[0].init.signal, signal);
+    const patch = { soundEnabled: false, showPreviews: true };
+    await api.updateNotificationPreferences(patch);
+    const path = kind === "edge" ? "/api" : "/api/v1";
+    assert.deepEqual(requests.map(({ url }) => url), Array(2).fill(path + "/notifications/preferences"));
+    assert.equal(requests[1].init.method, "PATCH");
+    assert.deepEqual(JSON.parse(requests[1].init.body), patch);
+    assert.equal(requests[1].init.credentials, kind === "edge" ? "same-origin" : "omit");
+    requests.length = 0;
+  }
+});

@@ -33,6 +33,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { BackendAdapter } from "./backend";
 import styles from "./ProfileSettingsDialog.module.css";
 import {
   getNotificationCapability,
@@ -147,6 +148,7 @@ const dialogFocusableSelector = [
 ].join(",");
 
 export function ProfileSettingsDialog({
+  backendAdapter,
   open,
   profile,
   authMethod,
@@ -154,6 +156,7 @@ export function ProfileSettingsDialog({
   onSaved,
   onSignOut,
 }: {
+  backendAdapter: BackendAdapter;
   open: boolean;
   profile: ProfileModel | null;
   authMethod: "sites" | "session";
@@ -161,7 +164,10 @@ export function ProfileSettingsDialog({
   onSaved: (profile: ProfileModel) => void;
   onSignOut?: () => void;
 }) {
-  const [tab, setTab] = useState<SettingsTab>("profile");
+  const preview = backendAdapter.kind === "nestjs";
+  const availableTabs = preview ? tabs.filter((item) => item.id === "notifications") : tabs;
+  const [tab, setTab] = useState<SettingsTab>(preview ? "notifications" : "profile");
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [draft, setDraft] = useState<ProfileModel | null>(profile);
   const [providers, setProviders] = useState<ProviderAvailability>({
     local: false,
@@ -203,6 +209,7 @@ export function ProfileSettingsDialog({
       setSaved(false);
       setError("");
       setLoading(true);
+      setPreferencesReady(false);
       try {
         const [
           profileResponse,
@@ -210,28 +217,24 @@ export function ProfileSettingsDialog({
           notificationResponse,
           subscriptionResponse,
         ] = await Promise.all([
-          fetch("/api/profile", {
+          preview ? null : fetch("/api/profile", {
             credentials: "same-origin",
             cache: "no-store",
             signal: controller.signal,
           }),
-          fetch("/api/auth/providers", {
+          preview ? null : fetch("/api/auth/providers", {
             credentials: "same-origin",
             cache: "no-store",
             signal: controller.signal,
           }),
-          fetch("/api/notifications/preferences", {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal: controller.signal,
-          }),
-          fetch("/api/notifications/subscriptions", {
+          backendAdapter.getNotificationPreferences(controller.signal),
+          preview ? null : fetch("/api/notifications/subscriptions", {
             credentials: "same-origin",
             cache: "no-store",
             signal: controller.signal,
           }),
         ]);
-        if (profileResponse.ok) {
+        if (profileResponse?.ok) {
           const payload = (await profileResponse.json()) as {
             profile?: ProfileModel;
           };
@@ -241,7 +244,7 @@ export function ProfileSettingsDialog({
             onSaved(payload.profile);
           }
         }
-        if (providerResponse.ok) {
+        if (providerResponse?.ok) {
           const payload = (await providerResponse.json()) as {
             providers?: ProviderAvailability;
           };
@@ -252,10 +255,18 @@ export function ProfileSettingsDialog({
             preferences?: NotificationPreferences;
           };
           if (payload.preferences) {
+            if (controller.signal.aborted) return;
             setNotificationPreferences(payload.preferences);
+            setPreferencesReady(true);
+          } else if (preview) {
+            throw new Error("Missing notification preferences");
           }
         }
-        if (subscriptionResponse.ok) {
+        if (preview) {
+          if (!notificationResponse.ok) throw new Error("Failed to load notification preferences");
+          return;
+        }
+        if (subscriptionResponse?.ok) {
           const payload = (await subscriptionResponse.json()) as {
             webPush?: WebPushConfiguration;
           };
@@ -282,12 +293,12 @@ export function ProfileSettingsDialog({
           setError("Не удалось загрузить настройки профиля.");
         }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     void load();
     return () => controller.abort();
-  }, [onSaved, open]);
+  }, [backendAdapter, onSaved, open, preview]);
 
   useEffect(() => {
     if (
@@ -449,15 +460,7 @@ export function ProfileSettingsDialog({
       >
     >,
   ): Promise<void> {
-    const response = await fetch("/api/notifications/preferences", {
-      method: "PATCH",
-      credentials: "same-origin",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(patch),
-    });
+    const response = await backendAdapter.updateNotificationPreferences(patch);
     const payload = (await response.json().catch(() => ({}))) as {
       preferences?: NotificationPreferences;
       error?: { message?: string };
@@ -663,11 +666,11 @@ export function ProfileSettingsDialog({
           <label className={styles.mobileSection}>
             <span>Раздел настроек</span>
             <select value={tab} onChange={(event) => setTab(event.target.value as SettingsTab)}>
-              {tabs.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              {availableTabs.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </label>
           <nav aria-label="Разделы настроек">
-            {tabs.map((item) => {
+            {availableTabs.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -705,14 +708,14 @@ export function ProfileSettingsDialog({
             </button>
           </header>
 
-          {loading || !draft ? (
+          {loading || (!preview && !draft) ? (
             <div className="settings-loading" role="status">
               <LoaderCircle size={22} />
               Загружаем настройки…
             </div>
           ) : (
             <div className="settings-scroll">
-              {tab === "profile" && (
+              {draft && tab === "profile" && (
                 <>
                   <section className="profile-editor-hero">
                     <div
@@ -944,7 +947,7 @@ export function ProfileSettingsDialog({
                 </>
               )}
 
-              {tab === "appearance" && (
+              {draft && tab === "appearance" && (
                 <>
                   <section className="settings-section">
                     <div className="settings-section-title">
@@ -1084,7 +1087,7 @@ export function ProfileSettingsDialog({
 
               {tab === "notifications" && (
                 <>
-                  <section className="notification-settings-hero">
+                  {!preview && <section className="notification-settings-hero">
                     <span className="notification-settings-icon">
                       <Bell size={24} />
                     </span>
@@ -1118,7 +1121,7 @@ export function ProfileSettingsDialog({
                         {notificationBusy ? "Подключаем…" : "Включить"}
                       </button>
                     )}
-                  </section>
+                  </section>}
 
                   <section className="settings-section">
                     <div className="settings-section-title">
@@ -1134,7 +1137,7 @@ export function ProfileSettingsDialog({
                       title="Push-уведомления"
                       description="Главный выключатель уведомлений для вашего аккаунта"
                       checked={notificationPreferences.pushEnabled}
-                      disabled={notificationBusy}
+                      disabled={notificationBusy || (preview && !preferencesReady)}
                       onChange={(value) =>
                         updateNotificationPreference({ pushEnabled: value })
                       }
@@ -1144,7 +1147,7 @@ export function ProfileSettingsDialog({
                       title="Новые сообщения"
                       description="Сообщать о новых репликах в активных чатах"
                       checked={notificationPreferences.messageNotifications}
-                      disabled={notificationBusy}
+                      disabled={notificationBusy || (preview && !preferencesReady)}
                       onChange={(value) =>
                         updateNotificationPreference({
                           messageNotifications: value,
@@ -1156,7 +1159,7 @@ export function ProfileSettingsDialog({
                       title="Входящие звонки"
                       description="Показывать звонок, когда DChat находится в фоне"
                       checked={notificationPreferences.callNotifications}
-                      disabled={notificationBusy}
+                      disabled={notificationBusy || (preview && !preferencesReady)}
                       onChange={(value) =>
                         updateNotificationPreference({
                           callNotifications: value,
@@ -1179,7 +1182,7 @@ export function ProfileSettingsDialog({
                       title="Показывать текст сообщения"
                       description="Добавлять отправителя и короткое превью в push"
                       checked={notificationPreferences.showPreviews}
-                      disabled={notificationBusy}
+                      disabled={notificationBusy || (preview && !preferencesReady)}
                       onChange={(value) =>
                         updateNotificationPreference({ showPreviews: value })
                       }
@@ -1189,7 +1192,7 @@ export function ProfileSettingsDialog({
                       title="Звук уведомления"
                       description="Разрешить системный звук для push-уведомлений"
                       checked={notificationPreferences.soundEnabled}
-                      disabled={notificationBusy}
+                      disabled={notificationBusy || (preview && !preferencesReady)}
                       onChange={(value) =>
                         updateNotificationPreference({ soundEnabled: value })
                       }
@@ -1205,7 +1208,7 @@ export function ProfileSettingsDialog({
                 </>
               )}
 
-              {tab === "calls" && (
+              {draft && tab === "calls" && (
                 <>
                   <div className="call-settings-hero">
                     <span>
@@ -1260,7 +1263,7 @@ export function ProfileSettingsDialog({
                 </>
               )}
 
-              {tab === "access" && (
+              {draft && tab === "access" && (
                 <>
                   <section className="access-account-card">
                     <span className={`accent-${draft.accentColor}`}>

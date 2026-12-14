@@ -27,7 +27,14 @@ export type BackendAdapterOptions = {
   organizationSlug?: string;
 };
 
+type NotificationPatch = Partial<Record<
+  "pushEnabled" | "messageNotifications" | "callNotifications" | "showPreviews" | "soundEnabled",
+  boolean
+>>;
+
 export interface BackendAdapter {
+  getNotificationPreferences(signal: AbortSignal): Promise<Response>;
+  updateNotificationPreferences(patch: NotificationPatch): Promise<Response>;
   readonly kind: UiBackend;
   getSession(): Promise<BackendSession | null>;
   login(input: {
@@ -170,7 +177,21 @@ function muteRequest(muted: boolean): RequestInit {
   };
 }
 
+function notificationPatch(patch: NotificationPatch): RequestInit {
+  return {
+    method: "PATCH",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  };
+}
+
 const edgeAdapter: BackendAdapter = {
+  getNotificationPreferences(signal) {
+    return edgeFetch("/api/notifications/preferences", { signal });
+  },
+  updateNotificationPreferences(patch) {
+    return edgeFetch("/api/notifications/preferences", notificationPatch(patch));
+  },
   getChatNotifications(id, signal) {
     return edgeFetch(`/api${chatNotifications(id)}`, { signal, headers: { accept: "application/json" } });
   },
@@ -689,6 +710,12 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     setChatMuted(id, muted) {
       return request(chatNotifications(id), muteRequest(muted));
+    },
+    getNotificationPreferences(signal) {
+      return request("/notifications/preferences", { signal });
+    },
+    updateNotificationPreferences(patch) {
+      return request("/notifications/preferences", notificationPatch(patch));
     },
     replacePinnedConversations(conversationIds) {
       return request("/pinned-conversations", {

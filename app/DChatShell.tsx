@@ -5741,7 +5741,7 @@ export function DChatShell({
             <button type="button" disabled={readOnly} title="История звонков" className={callHistoryOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(true); setDirectoryOpen(false); setDetailsOpen(false); setMobileView("chat"); }}>
               <Phone size={20} /><span>Звонки</span>
             </button>
-            <button type="button" disabled={readOnly} className={settingsOpen ? "active" : ""} onClick={() => setSettingsOpen(true)}>
+            <button type="button" className={settingsOpen ? "active" : ""} onClick={() => setSettingsOpen(true)}>
               <CircleUserRound size={20} /><span>Профиль</span>
             </button>
           </nav>
@@ -5958,7 +5958,6 @@ export function DChatShell({
                   <button
                     type="button"
                     className="profile-settings"
-                    disabled={readOnly}
                     onClick={() => {
                       setProfileMenuOpen(false);
                       setSettingsOpen(true);
@@ -8433,6 +8432,7 @@ export function DChatShell({
       )}
 
       <ProfileSettingsDialog
+        backendAdapter={backendAdapter}
         open={settingsOpen}
         profile={viewerProfile}
         authMethod={authMethod}
