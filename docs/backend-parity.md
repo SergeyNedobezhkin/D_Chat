@@ -9,7 +9,7 @@
 | Вход и выход | Email/пароль, серверная cookie-сессия | Email/пароль, access JWT, refresh/logout | Идентичность |
 | Регистрация и подтверждение email | Есть | Обычная email/пароль регистрация, идемпотентность, Redis rate limits, одноразовый email-код и атомарный owner bootstrap; recovery не перенесён | Идентичность |
 | OAuth/OIDC | Google/GitHub, PKCE/state | Нет | Идентичность, затем корпоративный SSO |
-| Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET/PATCH /profile` для `displayName`/`avatarUrl`; расширенных полей и avatar upload нет | Идентичность |
+| Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET /profile` возвращает имя и avatarUrl, `PATCH /profile` меняет только displayName; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Создание, список с фильтрами/пагинацией, отзыв и однократное принятие новым либо аутентифицированным существующим internal-участником без смены его учётных данных; приглашения в INTERNAL GROUP/CHANNEL с атомарной MEMBER membership; hash tokens, RBAC, tenant isolation и идемпотентность; approval, customer/external и ADMIN chat-приглашений нет | Идентичность |
 | Список чатов | Выдаётся через bootstrap/conversations | `GET /chats`, keyset `GET /chats/page`, tenant/member-scoped `GET /chats/:chatId` | Чаты |
@@ -71,3 +71,5 @@
 В глобальных настройках оба режима используют GET/PATCH /notifications/preferences. В NestJS доступны только предпочтения аккаунта. Регистрация Web Push остаётся на Edge.
 
 Закреплённая тема доступна в preview через GET/PUT/DELETE /conversations/:id/pin. Нормализация типа сообщения сохраняет имя автора и текст. Доступ учитывает роль и canPost.
+
+В профиле NestJS доступны чтение имени и почты, изменение имени. Значения расширенного профиля и загрузка аватара доступны только в Edge.

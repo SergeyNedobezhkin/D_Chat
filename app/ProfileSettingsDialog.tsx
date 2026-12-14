@@ -33,7 +33,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { BackendAdapter } from "./backend";
+import type { BackendAdapter, BasicProfile } from "./backend";
 import styles from "./ProfileSettingsDialog.module.css";
 import {
   getNotificationCapability,
@@ -149,6 +149,7 @@ const dialogFocusableSelector = [
 
 export function ProfileSettingsDialog({
   backendAdapter,
+  onNameSaved,
   open,
   profile,
   authMethod,
@@ -157,6 +158,7 @@ export function ProfileSettingsDialog({
   onSignOut,
 }: {
   backendAdapter: BackendAdapter;
+  onNameSaved: (name: string) => void;
   open: boolean;
   profile: ProfileModel | null;
   authMethod: "sites" | "session";
@@ -165,8 +167,9 @@ export function ProfileSettingsDialog({
   onSignOut?: () => void;
 }) {
   const preview = backendAdapter.kind === "nestjs";
-  const availableTabs = preview ? tabs.filter((item) => item.id === "notifications") : tabs;
-  const [tab, setTab] = useState<SettingsTab>(preview ? "notifications" : "profile");
+  const availableTabs = preview ? tabs.filter((item) => item.id === "profile" || item.id === "notifications") : tabs;
+  const [tab, setTab] = useState<SettingsTab>("profile");
+  const [basic, setBasic] = useState<BasicProfile | null>(null);
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [draft, setDraft] = useState<ProfileModel | null>(profile);
   const [providers, setProviders] = useState<ProviderAvailability>({
@@ -210,13 +213,16 @@ export function ProfileSettingsDialog({
       setError("");
       setLoading(true);
       setPreferencesReady(false);
+      setBasic(null);
       try {
         const [
+          basicProfile,
           profileResponse,
           providerResponse,
           notificationResponse,
           subscriptionResponse,
         ] = await Promise.all([
+          backendAdapter.getBasicProfile?.(controller.signal),
           preview ? null : fetch("/api/profile", {
             credentials: "same-origin",
             cache: "no-store",
@@ -234,6 +240,11 @@ export function ProfileSettingsDialog({
             signal: controller.signal,
           }),
         ]);
+        if (controller.signal.aborted) return;
+        if (basicProfile) {
+          setBasic(basicProfile);
+          onNameSaved(basicProfile.displayName);
+        }
         if (profileResponse?.ok) {
           const payload = (await profileResponse.json()) as {
             profile?: ProfileModel;
@@ -298,7 +309,7 @@ export function ProfileSettingsDialog({
     };
     void load();
     return () => controller.abort();
-  }, [backendAdapter, onSaved, open, preview]);
+  }, [backendAdapter, onNameSaved, onSaved, open, preview]);
 
   useEffect(() => {
     if (
@@ -401,7 +412,24 @@ export function ProfileSettingsDialog({
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
-    if (!draft || saving) return;
+    if (saving || tab === "notifications") return;
+    if (preview && basic && backendAdapter.updateDisplayName) {
+      setSaving(true);
+      setSaved(false);
+      setError("");
+      try {
+        const updated = await backendAdapter.updateDisplayName(basic.displayName.trim());
+        setBasic(updated);
+        onNameSaved(updated.displayName);
+        setSaved(true);
+      } catch {
+        setError("Не удалось сохранить имя.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    if (!draft || preview) return;
     setSaving(true);
     setSaved(false);
     setError("");
@@ -715,6 +743,28 @@ export function ProfileSettingsDialog({
             </div>
           ) : (
             <div className="settings-scroll">
+              {basic && tab === "profile" && (
+                <div className="settings-fields profile-primary-fields">
+                  <label>
+                    <span>Имя и фамилия</span>
+                    <input
+                      value={basic.displayName}
+                      onChange={(event) => {
+                        setSaved(false);
+                        setBasic({ ...basic, displayName: event.target.value });
+                      }}
+                      minLength={2}
+                      maxLength={80}
+                      disabled={saving}
+                      required
+                    />
+                  </label>
+                  <label>
+                    <span>Электронная почта</span>
+                    <input value={basic.email} readOnly />
+                  </label>
+                </div>
+              )}
               {draft && tab === "profile" && (
                 <>
                   <section className="profile-editor-hero">
@@ -1378,7 +1428,7 @@ export function ProfileSettingsDialog({
                 <button
                   type="submit"
                   className="settings-save"
-                  disabled={saving || loading || !draft}
+                  disabled={saving || loading || (preview ? !basic || basic.displayName.trim().length < 2 : !draft)}
                 >
                   {saving ? <LoaderCircle size={16} /> : <Check size={16} />}
                   {saving ? "Сохраняем…" : "Сохранить"}

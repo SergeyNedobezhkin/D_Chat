@@ -972,3 +972,22 @@ test("NestJS topic preserves sender and Unicode, maps kind and removes without a
   assert.equal((await (await api.setTopic(id, null)).json()).pin, null);
   assert.deepEqual(methods, ["PUT", "GET", "DELETE"]);
 });
+
+test("NestJS profile updates only displayName and propagates save errors", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const next = "Саша 李 " + crypto.randomUUID().slice(0, 6);
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    assert.equal(url, "/api/v1/profile");
+    assert.equal(init.headers.authorization, "Bearer access");
+    if (init.method !== "PATCH") return Response.json({ ...user, avatarUrl: null });
+    if (JSON.parse(init.body).displayName === "x") return new Response(null, { status: 400 });
+    assert.deepEqual(JSON.parse(init.body), { displayName: next });
+    return Response.json({ ...user, displayName: next, avatarUrl: null });
+  });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "sample" });
+  await api.login({ email: user.email, password: "example" });
+  assert.equal((await api.getBasicProfile(new AbortController().signal)).email, user.email);
+  assert.equal((await api.updateDisplayName(next)).displayName, next);
+  await assert.rejects(api.updateDisplayName("x"), /сохранить имя/u);
+});

@@ -1399,7 +1399,8 @@ export function DChatShell({
 
   const authMethodLabel =
     authMethod === "sites" ? "Sites / ChatGPT" : "Учётная запись DChat";
-  const displayUserName = viewerProfile?.displayName ?? currentUser.name;
+  const [profileName, setProfileName] = useState<string>();
+  const displayUserName = viewerProfile?.displayName ?? profileName ?? currentUser.name;
   const displayUserEmail = viewerProfile?.email ?? currentUser.email;
   const handleProfileSaved = useCallback((profile: ProfileModel) => {
     setViewerProfile(profile);
@@ -8444,6 +8445,7 @@ export function DChatShell({
         authMethod={authMethod}
         onClose={closeSettings}
         onSaved={handleProfileSaved}
+        onNameSaved={setProfileName}
         onSignOut={onRequestSignOut}
       />
 

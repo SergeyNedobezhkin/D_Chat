@@ -32,7 +32,15 @@ type NotificationPatch = Partial<Record<
   boolean
 >>;
 
+export type BasicProfile = {
+  displayName: string;
+  email: string;
+  avatarUrl: string | null;
+};
+
 export interface BackendAdapter {
+  getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
+  updateDisplayName?(displayName: string): Promise<BasicProfile>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
   updateNotificationPreferences(patch: NotificationPatch): Promise<Response>;
   readonly kind: UiBackend;
@@ -732,6 +740,22 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     updateNotificationPreferences(patch) {
       return request("/notifications/preferences", notificationPatch(patch));
+    },
+    async getBasicProfile(signal) {
+      const response = await request("/profile", { signal });
+      if (!response.ok) throw new Error("Не удалось загрузить профиль.");
+      return (await response.json()) as BasicProfile;
+    },
+    async updateDisplayName(displayName) {
+      const response = await request("/profile", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      });
+      if (!response.ok) throw new Error("Не удалось сохранить имя.");
+      const profile = (await response.json()) as BasicProfile;
+      if (viewer) viewer = { ...viewer, displayName: profile.displayName };
+      return profile;
     },
     getTopic(id, signal) {
       return topic(id, { signal });
