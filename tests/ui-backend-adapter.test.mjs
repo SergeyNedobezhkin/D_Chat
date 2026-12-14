@@ -946,3 +946,29 @@ test("global settings send only changed booleans to the selected API", async (t)
     requests.length = 0;
   }
 });
+
+test("NestJS topic preserves sender and Unicode, maps kind and removes without a body", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const id = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  const pin = { id: messageId, kind: "TEXT", body: "Тема 🌎", sender: { displayName: "Ли" } };
+  const methods = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    assert.equal(url, `/api/v1/conversations/${id}/pin`);
+    assert.equal(init.headers.authorization, "Bearer access");
+    methods.push(init.method ?? "GET");
+    if (init.method === "PUT") assert.deepEqual(JSON.parse(init.body), { messageId });
+    else assert.equal(init.body, undefined);
+    return Response.json({ conversationId: id, pin: init.method === "DELETE" ? null : pin });
+  });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "sample" });
+  await api.login({ email: user.email, password: "example" });
+  const saved = await api.setTopic(id, messageId);
+  const loaded = await api.getTopic(id, new AbortController().signal);
+  for (const result of [saved, loaded]) {
+    assert.deepEqual((await result.json()).pin, { ...pin, kind: "text" });
+  }
+  assert.equal((await (await api.setTopic(id, null)).json()).pin, null);
+  assert.deepEqual(methods, ["PUT", "GET", "DELETE"]);
+});

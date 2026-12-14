@@ -62,6 +62,8 @@ export interface BackendAdapter {
   ): Promise<Response>;
   getChatNotifications(conversationId: string, signal: AbortSignal): Promise<Response>;
   setChatMuted(conversationId: string, muted: boolean): Promise<Response>;
+  getTopic?(id: string, signal: AbortSignal): Promise<Response>;
+  setTopic?(id: string, messageId: string | null): Promise<Response>;
   replacePinnedConversations?(conversationIds: string[]): Promise<Response>;
   markMessageRead?(conversationId: string, messageId: string): Promise<Response>;
   toggleReaction?(
@@ -476,6 +478,20 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     };
   }
 
+  async function topic(id: string, init: RequestInit) {
+    const response = await request(`/conversations/${encodeURIComponent(id)}/pin`, init);
+    if (!response.ok) return response;
+    const payload = (await response.json()) as {
+      conversationId: string;
+      pin: { kind: NestMessage["kind"] } | null;
+    };
+    const pin = payload.pin;
+    return Response.json({
+      ...payload,
+      pin: pin && { ...pin, kind: pin.kind === "IMAGE" ? "file" : pin.kind.toLowerCase() },
+    });
+  }
+
   async function messagePage(
     conversationId: string,
     cursor: string | null,
@@ -716,6 +732,18 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     updateNotificationPreferences(patch) {
       return request("/notifications/preferences", notificationPatch(patch));
+    },
+    getTopic(id, signal) {
+      return topic(id, { signal });
+    },
+    setTopic(id, messageId) {
+      return topic(id, messageId === null
+        ? { method: "DELETE" }
+        : {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ messageId }),
+          });
     },
     replacePinnedConversations(conversationIds) {
       return request("/pinned-conversations", {

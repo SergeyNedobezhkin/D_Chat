@@ -1259,12 +1259,11 @@ export function DChatShell({
     !readOnly &&
     (viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner");
   const regularMemberCanManageSelectedPin =
-    !readOnly &&
     (selected.apiKind === "direct" || selected.apiKind === "group") &&
     selected.memberRole === "member" &&
     selected.canPost === true;
   const canManageSelectedPin =
-    !readOnly &&
+    (!readOnly || Boolean(backendAdapter.setTopic)) &&
     currentUser.role !== "auditor" &&
     (viewerIsAdmin ||
       selected.memberRole === "owner" ||
@@ -2377,7 +2376,8 @@ export function DChatShell({
 
   useEffect(() => {
     if (
-      readOnly ||
+      (readOnly && !backendAdapter.getTopic) ||
+      pinBusyConversationIds.includes(selected.id) ||
       dataMode !== "api" ||
       selected.source !== "api" ||
       selected.id === emptyWorkspaceConversation.id
@@ -2386,15 +2386,18 @@ export function DChatShell({
     }
     const conversationId = selected.id;
     const controller = new AbortController();
-    void fetch(
-      `/api/conversations/${encodeURIComponent(conversationId)}/pin`,
-      {
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { accept: "application/json" },
-        signal: controller.signal,
-      },
-    )
+    const pending = backendAdapter.getTopic
+      ? backendAdapter.getTopic(conversationId, controller.signal)
+      : fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/pin`,
+          {
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { accept: "application/json" },
+            signal: controller.signal,
+          },
+        );
+    void pending
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Pin API returned ${response.status}`);
@@ -2402,6 +2405,7 @@ export function DChatShell({
         const payload = (await response.json()) as {
           pin?: ConversationPin | null;
         };
+        if (controller.signal.aborted) return;
         setPinnedMessagesByChat((current) => ({
           ...current,
           [conversationId]: payload.pin ?? null,
@@ -2417,7 +2421,7 @@ export function DChatShell({
         }
       });
     return () => controller.abort();
-  }, [dataMode, readOnly, selected.id, selected.source]);
+  }, [backendAdapter, dataMode, pinBusyConversationIds, readOnly, selected.id, selected.source]);
 
   const discardPendingMedia = useCallback(
     (media: PendingMedia | null = pendingMedia) => {
@@ -2680,18 +2684,20 @@ export function DChatShell({
     setPinBusyConversationIds((current) => [...current, conversationId]);
     setMessageMenu(null);
     try {
-      const response = await fetch(
-        `/api/conversations/${encodeURIComponent(conversationId)}/pin`,
-        {
-          method: message ? "PUT" : "DELETE",
-          credentials: "same-origin",
-          headers: {
-            accept: "application/json",
-            ...(message ? { "content-type": "application/json" } : {}),
-          },
-          body: message ? JSON.stringify({ messageId: message.id }) : undefined,
-        },
-      );
+      const response = backendAdapter.setTopic
+        ? await backendAdapter.setTopic(conversationId, message?.id ?? null)
+        : await fetch(
+            `/api/conversations/${encodeURIComponent(conversationId)}/pin`,
+            {
+              method: message ? "PUT" : "DELETE",
+              credentials: "same-origin",
+              headers: {
+                accept: "application/json",
+                ...(message ? { "content-type": "application/json" } : {}),
+              },
+              body: message ? JSON.stringify({ messageId: message.id }) : undefined,
+            },
+          );
       const payload = (await response.json().catch(() => ({}))) as {
         pin?: ConversationPin | null;
         error?: { message?: string };
