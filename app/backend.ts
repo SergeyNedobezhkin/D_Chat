@@ -23,6 +23,7 @@ export type BackendSession = {
 };
 
 export type BackendAdapterOptions = {
+  registrationAvailable?: boolean;
   apiOrigin?: string;
   organizationSlug?: string;
 };
@@ -46,6 +47,16 @@ export interface BackendAdapter {
   searchUsers?(query: string, limit: number, signal: AbortSignal): Promise<Response>;
   getContacts?(signal: AbortSignal): Promise<Response>;
   setContact?(userId: string, saved: boolean): Promise<Response>;
+  register?(input: { email: string; displayName: string; password: string; clientNonce: string }): Promise<Response>;
+  verifyEmail?(challenge: string, code: string): Promise<Response>;
+  issueInvitation?(email: string, chatId?: string): Promise<Response>;
+  acceptInvitation?(input: {
+    token: string;
+    mode: "existing" | "local";
+    displayName?: string;
+    password?: string;
+    clientNonce: string;
+  }): Promise<Response>;
   getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
   updateDisplayName?(displayName: string): Promise<BasicProfile>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
@@ -493,6 +504,33 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     };
   }
 
+  async function acceptSession(response: Response): Promise<Response> {
+    const payload = (await response.json().catch(() => ({}))) as Partial<NestSession> & {
+      verification?: unknown;
+    };
+    if (!response.ok) return normalizedError(payload, response.status);
+    if (payload.verification) return Response.json({ verification: payload.verification }, { status: 202 });
+    if (!payload.user?.id || !payload.tokens?.accessToken || !payload.tokens.refreshToken) {
+      return normalizedError({ message: "Некорректный ответ сервера" }, 502);
+    }
+    applySession({ user: payload.user, tokens: payload.tokens });
+    return Response.json({
+      viewer: { ...payload.user, role: payload.user.roles[0]?.toLowerCase() },
+      auth: { method: "session" },
+      ...nestProviders,
+    });
+  }
+
+  function postPublic(path: string, body: object) {
+    return fetch(baseUrl + path, {
+      method: "POST",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(acceptSession);
+  }
+
   async function chatMutation(path: string, body?: object) {
     const response = await request(path, body ? {
       method: "POST",
@@ -612,6 +650,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       return Response.json({
         ...nestProviders,
         providers: { ...nestProviders.providers, local: Boolean(organizationSlug) },
+        emailRegistrationAvailable: Boolean(options.registrationAvailable && organizationSlug),
       });
     },
     async getWorkspace(signal, requestedConversationId) {
@@ -787,6 +826,31 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
             body: JSON.stringify({ userId }),
           })
         : request(`/contacts?userId=${encodeURIComponent(userId)}`, { method: "DELETE" });
+    },
+    register(input) {
+      if (!organizationSlug || !options.registrationAvailable) {
+        return Promise.resolve(normalizedError({ message: "Регистрация недоступна" }, 503));
+      }
+      return postPublic("/auth/register", { ...input, organizationSlug });
+    },
+    verifyEmail(challenge, code) {
+      return postPublic("/auth/verify-email", { challenge, code });
+    },
+    issueInvitation(email, chatId) {
+      return request("/invitations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, chatId, expiresInHours: 72 }),
+      });
+    },
+    acceptInvitation(input) {
+      if (input.mode === "local") return postPublic("/invitations/accept", input);
+      return request("/invitations/accept", {
+        method: "POST",
+        referrerPolicy: "no-referrer",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      }).then(acceptSession);
     },
     async getBasicProfile(signal) {
       const response = await request("/profile", { signal });

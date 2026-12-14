@@ -180,20 +180,23 @@ export function DChatExperience({
   backend = "edge",
   apiOrigin,
   organizationSlug,
+  registrationAvailable,
 }: {
   platformUser: ViewerIdentity | null;
   platformSignOutPath: string;
   backend?: string;
   apiOrigin?: string;
   organizationSlug?: string;
+  registrationAvailable?: boolean;
 }) {
   const backendAdapter = useMemo(
     () =>
       createBackendAdapter(platformUser ? "edge" : backend, {
         apiOrigin,
         organizationSlug,
+        registrationAvailable,
       }),
-    [apiOrigin, backend, organizationSlug, platformUser],
+    [apiOrigin, backend, organizationSlug, platformUser, registrationAvailable],
   );
   const [auth, setAuth] = useState<AuthState>(() =>
     platformUser
@@ -343,7 +346,11 @@ export function DChatExperience({
             password,
             clientNonce: crypto.randomUUID(),
           })
-        : await fetch(endpoint, {
+        : verification && !resend && backendAdapter.verifyEmail
+          ? await backendAdapter.verifyEmail(verification.challenge, verificationCode)
+          : backendAdapter.register
+            ? await backendAdapter.register({ email, displayName, password, clientNonce: crypto.randomUUID() })
+            : await fetch(endpoint, {
             method: "POST",
             credentials: "same-origin",
             headers: {

@@ -5153,7 +5153,9 @@ export function DChatShell({
 
           const inviteResults = await Promise.allSettled(
             inviteEmails.map(async (email) => {
-              const response = await fetch("/api/invitations", {
+              const response = backendAdapter.issueInvitation
+                ? await backendAdapter.issueInvitation(email, memberTargetConversationId)
+                : await fetch("/api/invitations", {
                 method: "POST",
                 credentials: "same-origin",
                 headers: {
@@ -5312,7 +5314,9 @@ export function DChatShell({
 
         const inviteResults = await Promise.allSettled(
           inviteEmails.map(async (email) => {
-            const inviteResponse = await fetch("/api/invitations", {
+            const inviteResponse = backendAdapter.issueInvitation
+              ? await backendAdapter.issueInvitation(email, conversation?.id)
+              : await fetch("/api/invitations", {
                 method: "POST",
                 credentials: "same-origin",
                 headers: {
@@ -6331,7 +6335,7 @@ export function DChatShell({
                 <button
                   type="button"
                   className="primary-action"
-                  disabled={readOnly}
+                  disabled={readOnly && !backendAdapter.createChat}
                   onClick={openNewConversationDialog}
                 >
                   <CirclePlus size={18} />
@@ -7341,7 +7345,7 @@ export function DChatShell({
                         </button>
                       )}
                   </div>
-                ) : !readOnly && !workspaceLoading && conversationItems.length === 0 ? (
+                ) : (!readOnly || backendAdapter.createChat) && !workspaceLoading && conversationItems.length === 0 ? (
                   <button
                     type="button"
                     className="primary-action"
@@ -8147,10 +8151,10 @@ export function DChatShell({
                   userSearchResults.length === 0 &&
                   !newChatSearchError && (
                     <span className="directory-empty">
-                      Пользователь не найден.{!readOnly && " Отправьте приглашение по email."}
+                      Пользователь не найден.{(!readOnly || viewerIsAdmin) && " Отправьте приглашение по email."}
                     </span>
                   )}
-                {!readOnly && <div className="invite-field">
+                {(!readOnly || viewerIsAdmin) && <div className="invite-field">
                   <span className="new-chat-field-label" id="new-chat-invite-label">
                     Пригласить по email
                   </span>

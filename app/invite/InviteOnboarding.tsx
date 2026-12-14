@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createBackendAdapter, type BackendAdapterOptions } from "../backend";
 import styles from "./invite.module.css";
 
 type InviteScreen =
@@ -54,7 +55,8 @@ type InviteResponse = {
 
 const invitationTokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 
-export function InviteOnboarding() {
+export function InviteOnboarding({ backend, apiOrigin, organizationSlug }: BackendAdapterOptions & { backend?: string }) {
+  const [adapter] = useState(() => createBackendAdapter(backend, { apiOrigin, organizationSlug }));
   const [screen, setScreen] = useState<InviteScreen>("resolving");
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState("");
@@ -104,6 +106,17 @@ export function InviteOnboarding() {
       }
     });
 
+    if (adapter.kind === "nestjs") {
+      void adapter.getSession().then((session) => {
+        if (!disposed && session?.viewer.id) {
+          const { id, displayName, email } = session.viewer;
+          setSignedInViewer({ id, displayName, email });
+        }
+      }).catch(() => {
+        if (!disposed) setError("Не удалось проверить текущий аккаунт.");
+      });
+      return () => { disposed = true; };
+    }
     void fetch("/api/auth/providers", {
       cache: "no-store",
       credentials: "same-origin",
@@ -152,7 +165,7 @@ export function InviteOnboarding() {
       controller.abort();
       clientNonceRef.current = "";
     };
-  }, []);
+  }, [adapter]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -198,7 +211,9 @@ export function InviteOnboarding() {
 
     setScreen("submitting");
     try {
-      const response = await fetch("/api/invitations/accept", {
+      const response = adapter.acceptInvitation
+        ? await adapter.acceptInvitation({ token: invitationToken, mode, ...credentials, clientNonce: clientNonceRef.current })
+        : await fetch("/api/invitations/accept", {
         method: "POST",
         cache: "no-store",
         credentials: "same-origin",

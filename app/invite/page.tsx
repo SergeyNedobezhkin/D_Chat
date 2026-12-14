@@ -16,5 +16,11 @@ export const metadata: Metadata = {
 };
 
 export default function InvitePage() {
-  return <InviteOnboarding />;
+  return (
+    <InviteOnboarding
+      backend={process.env.DCHAT_UI_BACKEND}
+      apiOrigin={process.env.DCHAT_NEST_API_ORIGIN}
+      organizationSlug={process.env.DCHAT_NEST_ORGANIZATION_SLUG}
+    />
+  );
 }

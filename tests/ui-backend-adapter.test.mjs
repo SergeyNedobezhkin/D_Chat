@@ -1033,3 +1033,39 @@ test("NestJS directory, contacts and membership mutations keep native paths and 
     [`/chats/${id}`, "DELETE", undefined],
   ]);
 });
+
+test("NestJS registration waits for email verification and scopes invites to the selected chat", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const id = crypto.randomUUID();
+  const challenge = crypto.randomUUID();
+  const values = mockBrowser(t, async (url, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(init.credentials, "omit");
+    if (url.endsWith("/auth/register")) {
+      assert.equal(body.organizationSlug, "sample");
+      return Response.json({ verification: { challenge } }, { status: 202 });
+    }
+    if (url.endsWith("/auth/verify-email")) {
+      assert.deepEqual(body, { challenge, code: "01234567" });
+      return Response.json({ user, tokens: tokens("access", "refresh") });
+    }
+    assert.equal(init.headers.authorization, "Bearer access");
+    if (url.endsWith("/invitations/accept")) {
+      assert.equal(body.mode, "existing");
+      return Response.json({ user, tokens: tokens("next", "rotated") });
+    }
+    assert.equal(url, "/api/v1/invitations");
+    assert.deepEqual(body, { email: user.email, chatId: id, expiresInHours: 72 });
+    return Response.json({ invitation: { id } });
+  });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "sample", registrationAvailable: true });
+  assert.equal((await api.register({ email: user.email, clientNonce: id })).status, 202);
+  assert.equal(values.size, 0);
+  const verified = await api.verifyEmail(challenge, "01234567");
+  assert.equal((await verified.json()).viewer.id, user.id);
+  await api.issueInvitation(user.email, id);
+  const accepted = await api.acceptInvitation({ mode: "existing", clientNonce: id, token: "fixture" });
+  assert.equal((await accepted.json()).tokens, undefined);
+  assert.deepEqual([...values.values()], ["rotated"]);
+  assert.equal((await createBackendAdapter("nestjs").register({})).status, 503);
+});
