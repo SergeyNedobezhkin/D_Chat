@@ -39,6 +39,13 @@ export type BasicProfile = {
 };
 
 export interface BackendAdapter {
+  createChat?(title: string, type: "DIRECT" | "GROUP", memberIds: string[], clientNonce: string): Promise<Response>;
+  deleteChat?(id: string): Promise<Response>;
+  addMember?(chatId: string, userId: string): Promise<Response>;
+  removeMember?(chatId: string, userId: string): Promise<Response>;
+  searchUsers?(query: string, limit: number, signal: AbortSignal): Promise<Response>;
+  getContacts?(signal: AbortSignal): Promise<Response>;
+  setContact?(userId: string, saved: boolean): Promise<Response>;
   getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
   updateDisplayName?(displayName: string): Promise<BasicProfile>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
@@ -486,6 +493,17 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     };
   }
 
+  async function chatMutation(path: string, body?: object) {
+    const response = await request(path, body ? {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    } : { method: "DELETE" });
+    if (!response.ok) return response;
+    const { chat, deduplicated } = await response.json() as { chat: NestChat; deduplicated?: boolean };
+    return Response.json({ conversation: normalizeChat(chat), deduplicated }, { status: response.status });
+  }
+
   async function topic(id: string, init: RequestInit) {
     const response = await request(`/conversations/${encodeURIComponent(id)}/pin`, init);
     if (!response.ok) return response;
@@ -740,6 +758,35 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     updateNotificationPreferences(patch) {
       return request("/notifications/preferences", notificationPatch(patch));
+    },
+    createChat(title, type, memberIds, clientNonce) {
+      return chatMutation("/chats", { title, type, memberIds, clientNonce });
+    },
+    async deleteChat(id) {
+      const response = await request(`/chats/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (response.ok) participantsByChat.delete(id);
+      return response;
+    },
+    addMember(id, userId) {
+      return chatMutation(`/chats/${encodeURIComponent(id)}/members`, { userId });
+    },
+    removeMember(id, userId) {
+      return chatMutation(`/chats/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`);
+    },
+    searchUsers(query, limit, signal) {
+      return request(`/users/search?q=${encodeURIComponent(query)}&limit=${limit}`, { signal });
+    },
+    getContacts(signal) {
+      return request("/contacts?limit=100", { signal });
+    },
+    setContact(userId, saved) {
+      return saved
+        ? request("/contacts", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ userId }),
+          })
+        : request(`/contacts?userId=${encodeURIComponent(userId)}`, { method: "DELETE" });
     },
     async getBasicProfile(signal) {
       const response = await request("/profile", { signal });

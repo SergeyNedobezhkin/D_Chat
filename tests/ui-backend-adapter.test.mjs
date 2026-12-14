@@ -991,3 +991,45 @@ test("NestJS profile updates only displayName and propagates save errors", async
   assert.equal((await api.updateDisplayName(next)).displayName, next);
   await assert.rejects(api.updateDisplayName("x"), /сохранить имя/u);
 });
+
+test("NestJS directory, contacts and membership mutations keep native paths and chat ids", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const id = crypto.randomUUID();
+  const other = crypto.randomUUID();
+  const nonce = crypto.randomUUID();
+  const chat = { id, title: "Тест 😁", type: "GROUP", participants: [
+    { userId: user.id, role: "OWNER", canPost: true, displayName: user.displayName },
+  ] };
+  const requests = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    assert.equal(init.headers.authorization, "Bearer access");
+    assert.equal(init.credentials, "omit");
+    requests.push([url.slice("/api/v1".length), init.method ?? "GET", init.body && JSON.parse(init.body)]);
+    return Response.json({ chat });
+  });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "sample" });
+  await api.login({ email: user.email, password: "example" });
+  const signal = new AbortController().signal;
+  await api.searchUsers("李 & %", 20, signal);
+  await api.getContacts(signal);
+  await api.setContact(other, true);
+  await api.setContact(other, false);
+  const created = await api.createChat(chat.title, "GROUP", [], nonce);
+  assert.equal((await created.json()).conversation.memberRole, "owner");
+  const added = await api.addMember(id, other);
+  assert.equal((await added.json()).conversation.id, id);
+  const removed = await api.removeMember(id, other);
+  assert.equal((await removed.json()).conversation.kind, "group");
+  await api.deleteChat(id);
+  assert.deepEqual(requests, [
+    ["/users/search?q=%E6%9D%8E%20%26%20%25&limit=20", "GET", undefined],
+    ["/contacts?limit=100", "GET", undefined],
+    ["/contacts", "POST", { userId: other }],
+    [`/contacts?userId=${other}`, "DELETE", undefined],
+    ["/chats", "POST", { title: chat.title, type: "GROUP", memberIds: [], clientNonce: nonce }],
+    [`/chats/${id}/members`, "POST", { userId: other }],
+    [`/chats/${id}/members/${other}`, "DELETE", undefined],
+    [`/chats/${id}`, "DELETE", undefined],
+  ]);
+});

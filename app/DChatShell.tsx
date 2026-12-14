@@ -1251,12 +1251,13 @@ export function DChatShell({
     (member) => member.id === apiViewerId,
   );
   const canManageSelectedConversation =
-    !readOnly &&
+    (!readOnly || (Boolean(backendAdapter.addMember && backendAdapter.removeMember) &&
+      (selected.apiKind === "group" || selected.apiKind === "channel"))) &&
     (viewerIsAdmin ||
       selectedViewerMembership?.conversationRole === "owner" ||
       selectedViewerMembership?.conversationRole === "admin");
   const canDeleteSelectedConversation =
-    !readOnly &&
+    (!readOnly || (Boolean(backendAdapter.deleteChat) && selected.apiKind !== "customer")) &&
     (viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner");
   const regularMemberCanManageSelectedPin =
     (selected.apiKind === "direct" || selected.apiKind === "group") &&
@@ -1582,12 +1583,14 @@ export function DChatShell({
           );
           return;
         }
-        const contactsResponse = await fetch("/api/contacts?limit=100", {
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { accept: "application/json" },
-          signal: controller.signal,
-        });
+        const contactsResponse = backendAdapter.getContacts
+          ? await backendAdapter.getContacts(controller.signal)
+          : await fetch("/api/contacts?limit=100", {
+              credentials: "same-origin",
+              cache: "no-store",
+              headers: { accept: "application/json" },
+              signal: controller.signal,
+            });
         const contactsPayload = (await contactsResponse.json().catch(() => ({}))) as {
           contacts?: ApiUser[];
           error?: { message?: string };
@@ -1605,15 +1608,17 @@ export function DChatShell({
           return;
         }
 
-        const response = await fetch(
-          `/api/users/search?q=${encodeURIComponent(directoryQuery.trim())}&limit=50`,
-          {
-            credentials: "same-origin",
-            cache: "no-store",
-            headers: { accept: "application/json" },
-            signal: controller.signal,
-          },
-        );
+        const response = backendAdapter.searchUsers
+          ? await backendAdapter.searchUsers(directoryQuery.trim(), 50, controller.signal)
+          : await fetch(
+              `/api/users/search?q=${encodeURIComponent(directoryQuery.trim())}&limit=50`,
+              {
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { accept: "application/json" },
+                signal: controller.signal,
+              },
+            );
         const payload = (await response.json().catch(() => ({}))) as {
           users?: ApiUser[];
           error?: { message?: string };
@@ -1639,7 +1644,7 @@ export function DChatShell({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [apiViewerId, dataMode, directoryOpen, directoryQuery]);
+  }, [apiViewerId, backendAdapter, dataMode, directoryOpen, directoryQuery]);
 
   useEffect(() => {
     if (!newChatOpen) return;
@@ -1694,14 +1699,16 @@ export function DChatShell({
           return;
         }
 
-        const response = await fetch(
-          `/api/users/search?q=${encodeURIComponent(normalizedQuery)}&limit=20`,
-          {
-            credentials: "same-origin",
-            headers: { accept: "application/json" },
-            signal: controller.signal,
-          },
-        );
+        const response = backendAdapter.searchUsers
+          ? await backendAdapter.searchUsers(normalizedQuery, 20, controller.signal)
+          : await fetch(
+              `/api/users/search?q=${encodeURIComponent(normalizedQuery)}&limit=20`,
+              {
+                credentials: "same-origin",
+                headers: { accept: "application/json" },
+                signal: controller.signal,
+              },
+            );
         if (!response.ok) {
           throw new Error(`Directory API returned ${response.status}`);
         }
@@ -1718,7 +1725,7 @@ export function DChatShell({
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
           setNewChatSearchError(
-            "Каталог недоступен. Можно добавить участника по email.",
+            backendAdapter.kind === "nestjs" ? "Каталог недоступен." : "Каталог недоступен. Можно добавить участника по email.",
           );
         }
       } finally {
@@ -1732,6 +1739,7 @@ export function DChatShell({
     };
   }, [
     apiViewerId,
+    backendAdapter,
     dataMode,
     memberTargetConversationId,
     newChatOpen,
@@ -4788,14 +4796,14 @@ export function DChatShell({
   };
 
   const openNewConversationDialog = () => {
-    if (readOnly) return;
+    if (readOnly && !backendAdapter.createChat) return;
     resetConversationDialog();
     setMemberTargetConversationId(null);
     setNewChatOpen(true);
   };
 
   const openDirectory = () => {
-    if (readOnly) return;
+    if (readOnly && !backendAdapter.getContacts) return;
     setDirectoryQuery("");
     setDirectoryError("");
     setContactProfileUser(null);
@@ -4835,22 +4843,24 @@ export function DChatShell({
     setDirectoryActionUserId(user.id);
     try {
       if (dataMode === "api") {
-        const response = await fetch("/api/conversations", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            title: user.displayName,
-            kind: "direct",
-            roomType: "chat",
-            securityLevel: "standard",
-            memberIds: [user.id],
-            clientNonce: crypto.randomUUID(),
-          }),
-        });
+        const response = backendAdapter.createChat
+          ? await backendAdapter.createChat(user.displayName, "DIRECT", [user.id], crypto.randomUUID())
+          : await fetch("/api/conversations", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                title: user.displayName,
+                kind: "direct",
+                roomType: "chat",
+                securityLevel: "standard",
+                memberIds: [user.id],
+                clientNonce: crypto.randomUUID(),
+              }),
+            });
         const payload = (await response.json().catch(() => ({}))) as {
           conversation?: ApiConversation;
           error?: { message?: string };
@@ -4920,20 +4930,22 @@ export function DChatShell({
     setDirectoryActionUserId(user.id);
     try {
       if (dataMode === "api") {
-        const response = await fetch(
-          isContact
-            ? `/api/contacts?userId=${encodeURIComponent(user.id)}`
-            : "/api/contacts",
-          {
-            method: isContact ? "DELETE" : "POST",
-            credentials: "same-origin",
-            headers: {
-              accept: "application/json",
-              ...(isContact ? {} : { "content-type": "application/json" }),
-            },
-            ...(isContact ? {} : { body: JSON.stringify({ userId: user.id }) }),
-          },
-        );
+        const response = backendAdapter.setContact
+          ? await backendAdapter.setContact(user.id, !isContact)
+          : await fetch(
+              isContact
+                ? `/api/contacts?userId=${encodeURIComponent(user.id)}`
+                : "/api/contacts",
+              {
+                method: isContact ? "DELETE" : "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  ...(isContact ? {} : { "content-type": "application/json" }),
+                },
+                ...(isContact ? {} : { body: JSON.stringify({ userId: user.id }) }),
+              },
+            );
         const payload = (await response.json().catch(() => ({}))) as {
           error?: { message?: string };
         };
@@ -5099,20 +5111,22 @@ export function DChatShell({
           let failedMembers = 0;
           for (const user of selectedNewChatUsers) {
             try {
-              const response = await fetch(
-                `/api/conversations/${encodeURIComponent(
-                  memberTargetConversationId,
-                )}/members`,
-                {
-                  method: "POST",
-                  credentials: "same-origin",
-                  headers: {
-                    accept: "application/json",
-                    "content-type": "application/json",
-                  },
-                  body: JSON.stringify({ userId: user.id }),
-                },
-              );
+              const response = backendAdapter.addMember
+                ? await backendAdapter.addMember(memberTargetConversationId, user.id)
+                : await fetch(
+                    `/api/conversations/${encodeURIComponent(
+                      memberTargetConversationId,
+                    )}/members`,
+                    {
+                      method: "POST",
+                      credentials: "same-origin",
+                      headers: {
+                        accept: "application/json",
+                        "content-type": "application/json",
+                      },
+                      body: JSON.stringify({ userId: user.id }),
+                    },
+                  );
               if (!response.ok) {
                 throw new Error(`Members API returned ${response.status}`);
               }
@@ -5240,22 +5254,29 @@ export function DChatShell({
         let conversation: Conversation | null = null;
         {
           const kind = createsDirectConversation ? "direct" : "group";
-          const response = await fetch("/api/conversations", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              accept: "application/json",
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({
-              title,
-              kind,
-              securityLevel: "standard",
-              roomType: "chat",
-              memberIds: selectedNewChatUsers.map((user) => user.id),
-              clientNonce: crypto.randomUUID(),
-            }),
-          });
+          const response = backendAdapter.createChat
+            ? await backendAdapter.createChat(
+                title,
+                createsDirectConversation ? "DIRECT" : "GROUP",
+                selectedNewChatUsers.map((user) => user.id),
+                crypto.randomUUID(),
+              )
+            : await fetch("/api/conversations", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  accept: "application/json",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({
+                  title,
+                  kind,
+                  securityLevel: "standard",
+                  roomType: "chat",
+                  memberIds: selectedNewChatUsers.map((user) => user.id),
+                  clientNonce: crypto.randomUUID(),
+                }),
+              });
           if (!response.ok) {
             throw new Error(`Conversation API returned ${response.status}`);
           }
@@ -5275,11 +5296,13 @@ export function DChatShell({
             [conversation!.id]: current[conversation!.id] ?? [],
           }));
           setSelectedId(conversation.id);
-          setLoadedMessageChatIds((current) =>
-            current.includes(conversation!.id)
-              ? current
-              : [...current, conversation!.id],
-          );
+          if (!createsDirectConversation || !backendAdapter.createChat) {
+            setLoadedMessageChatIds((current) =>
+              current.includes(conversation!.id)
+                ? current
+                : [...current, conversation!.id],
+            );
+          }
           setMessageCursorsByChat((current) => ({
             ...current,
             [conversation!.id]: null,
@@ -5452,14 +5475,16 @@ export function DChatShell({
     }
     try {
       if (dataMode === "api" && selected.source === "api") {
-        const response = await fetch(
-          `/api/conversations/${encodeURIComponent(selected.id)}`,
-          {
-            method: "DELETE",
-            credentials: "same-origin",
-            headers: { accept: "application/json" },
-          },
-        );
+        const response = backendAdapter.deleteChat
+          ? await backendAdapter.deleteChat(selected.id)
+          : await fetch(
+              `/api/conversations/${encodeURIComponent(selected.id)}`,
+              {
+                method: "DELETE",
+                credentials: "same-origin",
+                headers: { accept: "application/json" },
+              },
+            );
         const payload = (await response.json().catch(() => ({}))) as {
           error?: { message?: string };
         };
@@ -5497,14 +5522,16 @@ export function DChatShell({
     if (!window.confirm(`Удалить ${member.displayName} из чата?`)) return;
     try {
       if (dataMode === "api" && selected.source === "api") {
-        const response = await fetch(
-          `/api/conversations/${encodeURIComponent(selected.id)}/members?userId=${encodeURIComponent(member.id)}`,
-          {
-            method: "DELETE",
-            credentials: "same-origin",
-            headers: { accept: "application/json" },
-          },
-        );
+        const response = backendAdapter.removeMember
+          ? await backendAdapter.removeMember(selected.id, member.id)
+          : await fetch(
+              `/api/conversations/${encodeURIComponent(selected.id)}/members?userId=${encodeURIComponent(member.id)}`,
+              {
+                method: "DELETE",
+                credentials: "same-origin",
+                headers: { accept: "application/json" },
+              },
+            );
         const payload = (await response.json().catch(() => ({}))) as {
           conversation?: ApiConversation;
           error?: { message?: string };
@@ -5731,7 +5758,7 @@ export function DChatShell({
               <IconButton
                 label="Новый чат"
                 onClick={openNewConversationDialog}
-                disabled={readOnly || workspaceLoading || Boolean(workspaceError)}
+                disabled={(readOnly && !backendAdapter.createChat) || workspaceLoading || Boolean(workspaceError)}
               >
                 <CirclePlus size={19} />
               </IconButton>
@@ -5742,7 +5769,7 @@ export function DChatShell({
             <button type="button" className={!callHistoryOpen && !directoryOpen && !settingsOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(false); setDirectoryOpen(false); setMobileView("list"); }}>
               <MessageCircleMore size={20} /><span>Чаты</span>
             </button>
-            <button type="button" disabled={readOnly} className={directoryOpen ? "active" : ""} onClick={openDirectory}>
+            <button type="button" disabled={readOnly && !backendAdapter.getContacts} className={directoryOpen ? "active" : ""} onClick={openDirectory}>
               <Users size={20} /><span>Контакты</span>
             </button>
             <button type="button" disabled={readOnly} title="История звонков" className={callHistoryOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(true); setDirectoryOpen(false); setDetailsOpen(false); setMobileView("chat"); }}>
@@ -8067,7 +8094,7 @@ export function DChatShell({
                       value={newChatUserQuery}
                       onChange={(event) => {
                         const value = event.target.value.slice(0, 120);
-                        setNewChatUserQuery(value);
+                        setNewChatUserQuery(value.slice(0, readOnly ? 100 : 120));
                         if (value.trim().length < 2) {
                           setUserSearchResults([]);
                           setUserSearchLoading(false);
@@ -8120,10 +8147,10 @@ export function DChatShell({
                   userSearchResults.length === 0 &&
                   !newChatSearchError && (
                     <span className="directory-empty">
-                      Пользователь не найден. Отправьте приглашение по email.
+                      Пользователь не найден.{!readOnly && " Отправьте приглашение по email."}
                     </span>
                   )}
-                <div className="invite-field">
+                {!readOnly && <div className="invite-field">
                   <span className="new-chat-field-label" id="new-chat-invite-label">
                     Пригласить по email
                   </span>
@@ -8155,7 +8182,7 @@ export function DChatShell({
                       Добавить
                     </button>
                   </div>
-                </div>
+                </div>}
                 {newChatSearchError && (
                   <span className="new-chat-error" role="alert">
                     {newChatSearchError}
@@ -8996,7 +9023,7 @@ export function DChatShell({
         </button>
         <button
           type="button"
-          disabled={readOnly}
+          disabled={readOnly && !backendAdapter.getContacts}
           className={directoryOpen ? "active" : ""}
           onClick={openDirectory}
         >
@@ -9020,7 +9047,6 @@ export function DChatShell({
         </button>
         <button
           type="button"
-          disabled={readOnly}
           className={settingsOpen ? "active" : ""}
           onClick={() => setSettingsOpen(true)}
         >
