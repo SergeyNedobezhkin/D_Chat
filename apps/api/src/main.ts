@@ -28,7 +28,7 @@ async function bootstrap(): Promise<void> {
 
   // Defer reading multipart until the access guard and posting checks have run.
   app.getHttpAdapter().getInstance().addContentTypeParser("multipart/form-data", (request, _payload, done) => {
-    if (request.method !== "POST" || !request.routeOptions.url?.endsWith("/conversations/:chatId/media")) {
+    if (request.method !== "POST" || (!request.routeOptions.url?.endsWith("/conversations/:chatId/media") && !request.routeOptions.url?.endsWith("/profile/avatar"))) {
       return done(Object.assign(new Error("Unsupported media type"), { statusCode: 415 }));
     }
     done(null, undefined);

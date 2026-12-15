@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 
 import { OutboxModule } from "../../outbox/outbox.module";
+import { AvatarController } from "../media/avatar.controller";
+import { AuthModule } from "../../auth/auth.module";
 import { DownloadController } from "../media/download.controller";
 import { MediaController } from "../media/media.controller";
 import { MediaStorage } from "../media/storage";
@@ -21,11 +23,12 @@ import { PinnedConversationsController } from "./pinned-conversations.controller
 import { PinnedConversationsService } from "./pinned-conversations.service";
 
 @Module({
-  imports: [OutboxModule],
+  imports: [OutboxModule, AuthModule],
   controllers: [
     ChatController,
     MediaController,
     DownloadController,
+    AvatarController,
     PinnedConversationsController,
     NotificationPreferencesController,
     ConversationPinController,

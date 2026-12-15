@@ -25,6 +25,7 @@ const tooLarge = () => new PayloadTooLargeException("UPLOAD_TOO_LARGE");
 
 export async function receiveUpload(
   raw: IncomingMessage, path: string, access: ReturnType<typeof recordingAccess>,
+  avatar = false,
 ) {
   if (!/^multipart\/form-data;/i.test(raw.headers["content-type"] ?? "")) {
     throw new UnsupportedMediaTypeException("UNSUPPORTED_MEDIA_TYPE");
@@ -43,7 +44,7 @@ export async function receiveUpload(
   let mimeType = "";
   let size = 0;
   let total = 0;
-  let max = 100 * MiB;
+  let max = (avatar ? 5 : 100) * MiB;
   const fields = new Set<string>();
   const hash = createHash("sha256");
   let writing: Promise<void> | undefined;
@@ -62,7 +63,7 @@ export async function receiveUpload(
       parser.on("error", bad);
       parser.on("filesLimit", bad).on("fieldsLimit", bad).on("partsLimit", bad);
       parser.on("field", (key, value, info) => {
-        if (fields.has(key) || info.valueTruncated || info.nameTruncated) return bad();
+        if (avatar || fields.has(key) || info.valueTruncated || info.nameTruncated) return bad();
         fields.add(key);
         if (key === "durationMs" && /^\d{1,9}$/.test(value) && +value > 0 && +value <= 21600000) {
           durationMs = +value;
@@ -99,7 +100,7 @@ export async function receiveUpload(
       const meter = new Transform({
         transform(chunk: Buffer, _, done) {
           total += chunk.length;
-          if (total > max + MiB) {
+          if (total > max + (avatar ? 256 * 1024 : MiB)) {
             reject(tooLarge());
             return done(tooLarge());
           }

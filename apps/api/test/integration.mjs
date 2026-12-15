@@ -1039,6 +1039,43 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     }
   });
 
+  await t.test("profile avatar rejects invalid uploads and retires only the replaced object", async () => {
+    const headers = {authorization: "Bearer " + session.tokens.accessToken};
+    const endpoint = apiBaseUrl + "/profile/avatar";
+    const send = (bytes, type = "image/png") => {
+      const form = new FormData();
+      form.append("file",new Blob([bytes],{type}),randomUUID()+".png");
+      return fetch(endpoint,{method:"POST",headers,body:form});
+    };
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64");
+    assert.equal((await send(randomUUID())).status,415);
+    assert.equal((await send(png,"text/plain")).status,415);
+    assert.equal((await send(Buffer.alloc(5242881))).status,413);
+    const route = apiBaseUrl + "/users/" + user.id + "/avatar";
+    const get = () => fetch(route,{headers});
+    assert.equal((await get()).status,404);
+    for (let i=0;i<2;i++) {
+      const response = await send(png);
+      assert.equal(response.status,201);
+      assert.equal((await response.json()).profile.avatarUrl,"/api/v1/users/" + user.id + "/avatar");
+      const image = await get();
+      assert.equal(image.headers.get("content-type"),"image/png");
+      assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
+      assert.equal(await prisma.mediaObject.count({where:{tenantId:tenant.id,uploaderId:user.id,purpose:"AVATAR",status:"AVAILABLE"}}),1);
+      const avatar = await prisma.mediaObject.findFirstOrThrow({where:{tenantId:tenant.id,purpose:"AVATAR",status:"AVAILABLE"}});
+      assert.equal((await mediaRequest(avatar.id)).status,404);
+      assert.equal((await mediaRequest(avatar.id,"DELETE")).status,404);
+    }
+    const foreign = await prisma.mediaObject.create({data:{tenantId:otherTenant.id,uploaderId:otherUser.id,objectKey:randomUUID(),
+      fileName:"a.png",mimeType:"image/png",size:png.length,purpose:"AVATAR"}});
+    assert.equal((await fetch(apiBaseUrl+"/users/"+otherUser.id+"/avatar",{headers})).status,404);
+    await prisma.mediaObject.delete({where:{id:foreign.id}});
+    const removed = await fetch(endpoint,{method:"DELETE",headers});
+    assert.equal((await removed.json()).profile.avatarUrl,null);
+    assert.equal((await get()).status,404);
+    assert.deepEqual((await mailRequest("/objects")).keys,[]);
+  });
+
   await t.test("current user matches the authenticated identity", async () => {
     const response = await request("/auth/me", {
       token: session.tokens.accessToken,
