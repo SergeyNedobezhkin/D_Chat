@@ -17,23 +17,25 @@ async function loadBackend() {
   return import(`data:text/javascript;base64,${Buffer.from(output).toString("base64")}`);
 }
 
-function mockBrowser(t, fetchMock) {
-  const originalFetch = globalThis.fetch;
-  const originalWindow = globalThis.window;
+function mockBrowser(t, fetchMock, locks) {
   const values = new Map();
-  globalThis.fetch = fetchMock;
-  globalThis.window = {
+  const browser = {
     sessionStorage: {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => values.set(key, value),
       removeItem: (key) => values.delete(key),
     },
+    navigator: locks ? { locks } : {},
   };
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-    if (originalWindow === undefined) delete globalThis.window;
-    else globalThis.window = originalWindow;
-  });
+  // Node's navigator may expose native Web Locks. Only opt in explicitly.
+  for (const [key, value] of Object.entries({ fetch: fetchMock, window: browser, navigator: browser.navigator })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  }
   return values;
 }
 
@@ -198,6 +200,97 @@ test("parallel 401 responses share one refresh and retry once", async (t) => {
   assert.equal(messageCalls, 4);
   assert.ok(authorization.every(header => header === undefined));
 });
+
+function refreshLock(events) {
+  return {
+    async request(name, callback) {
+      assert.equal(name, "dchat-nest-refresh");
+      events.push("lock");
+      try {
+        return await callback();
+      } finally {
+        events.push("release");
+      }
+    },
+  };
+}
+
+test("Web Locks: parallel 401s recheck once inside the lock and retry each request once", async t => {
+  const events = [];
+  const attempts = new Map();
+  const locks = refreshLock(events);
+  mockBrowser(t, async (url, init) => {
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.headers.authorization, undefined);
+    if (url === "/api/nest/auth/me") {
+      events.push("check");
+      return new Response(null, { status: 401 });
+    }
+    if (url === "/api/nest/auth/refresh") {
+      events.push("refresh");
+      assert.equal(init.method, "POST");
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers["x-dchat-bff"], "1");
+      return Response.json({ user });
+    }
+    const chat = url.match(/^\/api\/nest\/chats\/(chat-[12])\/messages\?/u)?.[1];
+    assert.ok(chat, url);
+    const count = (attempts.get(chat) ?? 0) + 1;
+    attempts.set(chat, count);
+    events.push(count === 1 ? "read" : "retry");
+    if (count === 1) return new Response(null, { status: 401 });
+    return Response.json({ items: [], nextCursor: null });
+  }, locks);
+  const { createBackendAdapter } = await loadBackend();
+  const api = createBackendAdapter("nestjs");
+  const results = await Promise.all(["chat-1", "chat-2"].map(id => api.getMessages(id, null, 30)));
+  assert.deepEqual(results.map(r => r.status), [200, 200]);
+  assert.deepEqual([...attempts], [["chat-1", 2], ["chat-2", 2]]);
+  assert.deepEqual(events, ["read", "read", "lock", "check", "refresh", "release", "retry", "retry"]);
+});
+
+test("Web Locks: another tab already renewed the session, retry only once", async t => {
+  const events = [];
+  mockBrowser(t, async url => {
+    assert.equal(url, "/api/nest/auth/me");
+    events.push("me");
+    return events.length === 3 ? Response.json(user) : new Response(null, { status: 401 });
+  }, refreshLock(events));
+  const { createBackendAdapter } = await loadBackend();
+  assert.equal(await createBackendAdapter("nestjs").getSession(), null);
+  assert.deepEqual(events, ["me", "lock", "me", "release", "me"]);
+});
+
+for (const stage of ["check", "refresh"]) {
+  for (const failure of ["offline", "503"]) {
+    test(`Web Locks: ${failure} during ${stage} preserves the viewer and releases the lock`, async t => {
+      const events = [];
+      let failing = false;
+      const storage = mockBrowser(t, async (url, init) => {
+        if (!failing) {
+          assert.equal(url, "/api/nest/auth/me");
+          if (events.length) assert.equal(init.headers["x-dchat-viewer"], user.tenantId + ":" + user.id);
+          return Response.json(user);
+        }
+        const action = url === "/api/nest/auth/refresh" ? "refresh" : events.length ? "check" : "read";
+        assert.equal(url, "/api/nest/auth/" + (action === "refresh" ? "refresh" : "me"));
+        events.push(action);
+        if (action !== stage) return new Response(null, { status: 401 });
+        if (failure === "offline") throw new TypeError("offline");
+        return new Response(null, { status: 503 });
+      }, refreshLock(events));
+      const { createBackendAdapter } = await loadBackend();
+      const api = createBackendAdapter("nestjs");
+      await api.getSession();
+      failing = true;
+      await assert.rejects(api.getSession(), failure === "offline" ? /offline/u : /temporarily unavailable/u);
+      assert.deepEqual(events, ["read", "lock", "check", ...(stage === "refresh" ? ["refresh"] : []), "release"]);
+      failing = false;
+      assert.equal((await api.getSession()).viewer.id, user.id);
+      assert.equal(storage.size, 0);
+    });
+  }
+}
 
 test("refresh distinguishes transient failures from rejected sessions without browser storage", async (t) => {
   let refreshStatus = 503;
