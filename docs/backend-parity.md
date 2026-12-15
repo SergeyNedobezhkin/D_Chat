@@ -22,8 +22,8 @@
 | Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; создание жалобы в UI preview подключено через NestJS-адаптер; `GET /admin/reports` с фильтрами/keyset-пагинацией и `PATCH /admin/reports/:reportId` для OWNER/ADMIN с атомарным review/audit; в preview подключены список, фильтр статуса и решения модератора | Завершено |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
-| Вложения и media | Upload/download/delete, avatar | Только типы сообщений; нет media API | Отдельный этап после сообщений |
-| Звонки | P2P signaling, история, TURN credentials | Нет | Отдельный этап |
+| Вложения и media | Upload/download/delete, avatar | Есть FILE, IMAGE и VOICE. API, VIDEO и метаданных пока нет | Веха 3, [модель на согласовании](media-model.md) |
+| Звонки | P2P signaling, история, TURN credentials | Нет | Флаг и явное состояние UI на 2–4 недели, перенос первым после переключения |
 | Уведомления | Preferences, subscriptions, Web Push | Глобальные `GET/PATCH /notifications/preferences`: пять boolean-настроек, defaults, tenant/user isolation, сериализация partial updates и атомарный audit; subscriptions и Web Push не перенесены | Push-доставка — отдельный этап |
 | Tenant/RBAC | Tenant-scoped session и membership | Tenant-scoped JWT, RBAC и membership | Сохранить и проверять во всех этапах |
 | Tenant limits | Нет эквивалентного NestJS policy API | Redis-backed limits для owner/admin | Уже есть в NestJS |
