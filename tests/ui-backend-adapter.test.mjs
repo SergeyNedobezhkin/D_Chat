@@ -45,13 +45,6 @@ const user = {
   roles: ["OWNER"],
 };
 
-const tokens = (accessToken, refreshToken) => ({
-  accessToken,
-  refreshToken,
-  accessTokenExpiresInSeconds: 900,
-  refreshTokenExpiresAt: "2026-12-26T00:00:00.000Z",
-});
-
 test("UI backend flag defaults to Edge and NestJS settings are forwarded", async () => {
   const [page, example, compose, cloudCompose, workerEnv, worker] = await Promise.all([
     source("app/page.tsx"),
@@ -63,7 +56,7 @@ test("UI backend flag defaults to Edge and NestJS settings are forwarded", async
   ]);
 
   assert.match(page, /backend=\{process\.env\.DCHAT_UI_BACKEND\}/u);
-  assert.match(page, /apiOrigin=\{process\.env\.DCHAT_NEST_API_ORIGIN\}/u);
+  assert.doesNotMatch(page, /DCHAT_NEST_API_ORIGIN/u);
   assert.match(page, /organizationSlug=\{process\.env\.DCHAT_NEST_ORGANIZATION_SLUG\}/u);
   assert.match(example, /DCHAT_UI_BACKEND=edge/u);
   assert.match(example, /DCHAT_NEST_API_ORIGIN=http:\/\/localhost:3001/u);
@@ -73,8 +66,8 @@ test("UI backend flag defaults to Edge and NestJS settings are forwarded", async
   assert.match(workerEnv, /"DCHAT_UI_BACKEND"/u);
   assert.match(workerEnv, /"DCHAT_NEST_API_ORIGIN"/u);
   assert.match(workerEnv, /"DCHAT_NEST_ORGANIZATION_SLUG"/u);
-  assert.match(worker, /DCHAT_UI_BACKEND !== "nestjs"/u);
-  assert.match(worker, /connect-src 'self'\$\{configuredNestApiOrigin\(env\)/u);
+  assert.match(worker, /DCHAT_UI_BACKEND === "nestjs"/u);
+  assert.match(worker, /"connect-src 'self'"/u);
 });
 
 test("session and workspace loading use the adapter with Edge and read-only guards", async () => {
@@ -104,7 +97,7 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
   mockBrowser(t, async (url, init = {}) => {
     calls.push({ url, init });
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/chats/page?limit=50")) {
       return Response.json({
@@ -142,7 +135,6 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   assert.equal(adapter.kind, "nestjs");
@@ -154,7 +146,7 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
     email: user.email,
     password: "password-1",
   });
-  assert.equal(loginCall.init.credentials, "omit");
+  assert.equal(loginCall.init.credentials, "same-origin");
 
   const workspaceResponse = await adapter.getWorkspace();
   const workspace = await workspaceResponse.json();
@@ -163,7 +155,7 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
   assert.deepEqual(workspace.messagesByConversation["chat-1"].map((message) => message.id), ["message-1", "message-2"]);
   assert.equal(workspace.messagesByConversation["chat-1"][0].sender.displayName, "Собеседник");
   assert.equal(workspace.featureFlags.calls, false);
-  assert.ok(calls.every((call) => !call.url.startsWith("/api/")));
+  assert.ok(calls.every((call) => call.url.startsWith("/api/nest/")));
 });
 
 test("parallel 401 responses share one refresh and retry once", async (t) => {
@@ -172,20 +164,21 @@ test("parallel 401 responses share one refresh and retry once", async (t) => {
   const authorization = [];
   mockBrowser(t, async (url, init = {}) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("expired-access", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/auth/refresh")) {
       refreshCalls += 1;
-      assert.deepEqual(JSON.parse(init.body), { refreshToken: "refresh-1" });
-      return Response.json({ user, tokens: tokens("fresh-access", "refresh-2") });
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers["x-dchat-bff"], "1");
+      return Response.json({ user });
     }
     if (url.includes("/chats/chat-1/messages")) {
       messageCalls += 1;
       authorization.push(init.headers.authorization);
-      if (init.headers.authorization === "Bearer expired-access") {
+      if (messageCalls <= 2) {
         return Response.json({ code: "UNAUTHORIZED" }, { status: 401 });
       }
-      assert.equal(init.headers.authorization, "Bearer fresh-access");
+      assert.equal(init.headers.authorization, undefined);
       return Response.json({ items: [], nextCursor: null });
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -193,7 +186,6 @@ test("parallel 401 responses share one refresh and retry once", async (t) => {
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -204,20 +196,16 @@ test("parallel 401 responses share one refresh and retry once", async (t) => {
   assert.deepEqual(responses.map((response) => response.status), [200, 200]);
   assert.equal(refreshCalls, 1);
   assert.equal(messageCalls, 4);
-  assert.deepEqual(authorization, [
-    "Bearer expired-access",
-    "Bearer expired-access",
-    "Bearer fresh-access",
-    "Bearer fresh-access",
-  ]);
+  assert.ok(authorization.every(header => header === undefined));
 });
 
-test("refresh preserves the token on transient failures and clears it on rejection", async (t) => {
+test("refresh distinguishes transient failures from rejected sessions without browser storage", async (t) => {
   let refreshStatus = 503;
   const storage = mockBrowser(t, async (url) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
+    if (url.endsWith("/auth/me")) return new Response(null, {status:401});
     if (url.endsWith("/auth/refresh")) {
       return Response.json({ code: "REFRESH_FAILED" }, { status: refreshStatus });
     }
@@ -226,20 +214,43 @@ test("refresh preserves the token on transient failures and clears it on rejecti
 
   const { createBackendAdapter } = await loadBackend();
   const options = {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   };
   const adapter = createBackendAdapter("nestjs", options);
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
 
   const afterReload = createBackendAdapter("nestjs", options);
-  await assert.rejects(afterReload.getSession(), /refresh was rejected/u);
-  assert.equal(storage.get("dchat:nestjs:refresh-token:v1"), "refresh-1");
+  await assert.rejects(afterReload.getSession(), /temporarily unavailable/u);
+  assert.equal(storage.size, 0);
 
   refreshStatus = 401;
   const afterRejectedRefresh = createBackendAdapter("nestjs", options);
-  await assert.rejects(afterRejectedRefresh.getSession(), /refresh was rejected/u);
+  assert.equal(await afterRejectedRefresh.getSession(), null);
   assert.equal(storage.has("dchat:nestjs:refresh-token:v1"), false);
+});
+
+test("NestJS stops after one retry and surfaces network errors without logging out", async t => {
+  let offline = true;
+  let rotations = 0;
+  let reads = 0;
+  mockBrowser(t, async (url, init) => {
+    assert.equal(init.credentials, "same-origin");
+    if (url.endsWith("/auth/refresh")) {
+      rotations++;
+      if (offline) throw new TypeError("offline");
+      return Response.json({ user });
+    }
+    assert.ok(url.endsWith("/auth/me"));
+    reads++;
+    return new Response(null, {status:401});
+  });
+  const { createBackendAdapter } = await loadBackend();
+  const api = createBackendAdapter("nestjs");
+  await assert.rejects(api.getSession(), /offline/);
+  assert.deepEqual([reads, rotations], [1, 1]);
+  offline = false;
+  assert.equal(await api.getSession(), null);
+  assert.deepEqual([reads, rotations], [3, 2]);
 });
 
 test("NestJS workspace exposes chat pagination and bounded initial history", async (t) => {
@@ -259,7 +270,7 @@ test("NestJS workspace exposes chat pagination and bounded initial history", asy
   }));
   mockBrowser(t, async (url) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/chats/page?limit=50")) {
       return Response.json({ items: chats, nextCursor: "chat-page-2" });
@@ -277,7 +288,6 @@ test("NestJS workspace exposes chat pagination and bounded initial history", asy
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -319,10 +329,10 @@ test("NestJS message pages preserve cursor encoding and chronological order", as
   });
   mockBrowser(t, async (url) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.includes("/chats/chat-1/messages")) {
-      const parsed = new URL(url);
+      const parsed = new URL(url, "https://preview.test");
       messageCalls.push(parsed.searchParams.get("cursor"));
       if (!parsed.searchParams.has("cursor")) {
         assert.equal(parsed.searchParams.get("limit"), "2");
@@ -346,7 +356,6 @@ test("NestJS message pages preserve cursor encoding and chronological order", as
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -378,7 +387,7 @@ test("NestJS workspace hydrates missing pins and notification targets without st
   });
   mockBrowser(t, async (url) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/chats/page?limit=50")) {
       return Response.json({ items: [chat("chat-1", "Первая страница")], nextCursor: "page-2" });
@@ -406,7 +415,6 @@ test("NestJS workspace hydrates missing pins and notification targets without st
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -427,10 +435,10 @@ test("NestJS workspace hydrates missing pins and notification targets without st
 test("NestJS conversation pages preserve cursors and UI deduplicates loaded chats", async (t) => {
   mockBrowser(t, async (url) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
-    const parsed = new URL(url);
-    if (parsed.pathname === "/api/v1/chats/page") {
+    const parsed = new URL(url, "https://preview.test");
+    if (parsed.pathname === "/api/nest/chats/page") {
       assert.equal(parsed.searchParams.get("limit"), "50");
       assert.equal(parsed.searchParams.get("cursor"), "cursor / 🚀");
       return Response.json({
@@ -455,7 +463,6 @@ test("NestJS conversation pages preserve cursors and UI deduplicates loaded chat
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -483,7 +490,7 @@ test("NestJS text messages reuse clientMessageId and keep unsupported mutations 
   const bodies = [];
   mockBrowser(t, async (url, init = {}) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/chats/chat-1/messages") && init.method === "POST") {
       const body = JSON.parse(init.body);
@@ -507,7 +514,6 @@ test("NestJS text messages reuse clientMessageId and keep unsupported mutations 
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -549,14 +555,14 @@ test("NestJS text messages reuse clientMessageId and keep unsupported mutations 
   assert.match(shell, /if \(mediaUnavailable\) return;/u);
 });
 
-test("NestJS read receipts use bearer JSON and retain the guarded Edge fallback", async (t) => {
+test("NestJS read receipts use BFF JSON and retain the guarded Edge fallback", async (t) => {
   const calls = [];
   const conversationId = "a2a4867d-f211-4f6f-b95c-e308bdc7a52d";
   const messageId = "1ca0e9b2-ef70-4e30-a27f-e69f54a1b537";
   mockBrowser(t, async (url, init = {}) => {
     calls.push({ url, init });
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith(`/chats/${conversationId}/read`)) {
       return new Response(null, { status: 204 });
@@ -566,7 +572,6 @@ test("NestJS read receipts use bearer JSON and retain the guarded Edge fallback"
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -575,10 +580,10 @@ test("NestJS read receipts use bearer JSON and retain the guarded Edge fallback"
   const readCall = calls.find((call) => call.url.endsWith("/read"));
 
   assert.equal(response.status, 204);
-  assert.equal(readCall.url, `http://localhost:3001/api/v1/chats/${conversationId}/read`);
+  assert.equal(readCall.url, `/api/nest/chats/${conversationId}/read`);
   assert.equal(readCall.init.method, "POST");
-  assert.equal(readCall.init.credentials, "omit");
-  assert.equal(readCall.init.headers.authorization, "Bearer access-1");
+  assert.equal(readCall.init.credentials, "same-origin");
+  assert.equal(readCall.init.headers.authorization, undefined);
   assert.equal(readCall.init.headers["content-type"], "application/json");
   assert.deepEqual(JSON.parse(readCall.init.body), { messageId });
   assert.equal(createBackendAdapter("edge").markMessageRead, undefined);
@@ -618,7 +623,7 @@ test("NestJS replies preserve their quote after sending and reloading history", 
   const bodies = [];
   mockBrowser(t, async (url, init = {}) => {
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/chats/chat-1/messages") && init.method === "POST") {
       bodies.push(JSON.parse(init.body));
@@ -632,7 +637,6 @@ test("NestJS replies preserve their quote after sending and reloading history", 
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -662,7 +666,7 @@ test("NestJS replies preserve their quote after sending and reloading history", 
   assert.match(shell, /\{\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\) && \(\s*<button[\s\S]*?<Forward size=\{17\} \/>/u);
 });
 
-test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", async (t) => {
+test("NestJS reactions use BFF nonce and retain the guarded Edge fallback", async (t) => {
   const conversationId = "a2a4867d-f211-4f6f-b95c-e308bdc7a52d";
   const messageId = "1ca0e9b2-ef70-4e30-a27f-e69f54a1b537";
   const calls = [];
@@ -670,7 +674,7 @@ test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", a
   mockBrowser(t, async (url, init = {}) => {
     calls.push({ url, init });
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith(`/conversations/${conversationId}/messages/${messageId}/reactions`)) {
       reactionCalls += 1;
@@ -690,7 +694,6 @@ test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", a
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -705,10 +708,10 @@ test("NestJS reactions use bearer nonce and retain the guarded Edge fallback", a
   assert.equal(reactionCalls, 2);
   assert.deepEqual(reactionRequests.map((call) => JSON.parse(call.init.body)), [input, input]);
   for (const call of reactionRequests) {
-    assert.equal(call.url, `http://localhost:3001/api/v1/conversations/${conversationId}/messages/${messageId}/reactions`);
+    assert.equal(call.url, `/api/nest/conversations/${conversationId}/messages/${messageId}/reactions`);
     assert.equal(call.init.method, "POST");
-    assert.equal(call.init.credentials, "omit");
-    assert.equal(call.init.headers.authorization, "Bearer access-1");
+    assert.equal(call.init.credentials, "same-origin");
+    assert.equal(call.init.headers.authorization, undefined);
     assert.equal(call.init.headers["content-type"], "application/json");
   }
   assert.deepEqual((await first.json()).reactions, [{ emoji: "🔥", count: 2, mine: true }]);
@@ -746,7 +749,7 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
   mockBrowser(t, async (url, init = {}) => {
     calls.push({ url, init });
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith("/chats/chat-1/messages") && init.method === "POST") {
       bodies.push(JSON.parse(init.body));
@@ -760,7 +763,6 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -774,9 +776,9 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
     { text: sourceText, clientMessageId: clientNonce, forwardedFromMessageId: sourceId },
   ]);
   for (const call of calls.filter((item) => item.init.method === "POST" && item.url.endsWith("/messages"))) {
-    assert.equal(call.url, "http://localhost:3001/api/v1/chats/chat-1/messages");
-    assert.equal(call.init.credentials, "omit");
-    assert.equal(call.init.headers.authorization, "Bearer access-1");
+    assert.equal(call.url, "/api/nest/chats/chat-1/messages");
+    assert.equal(call.init.credentials, "same-origin");
+    assert.equal(call.init.headers.authorization, undefined);
     assert.equal(call.init.headers["content-type"], "application/json");
   }
   assert.equal(sent.message.id, forwardedId);
@@ -794,7 +796,7 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
   assert.match(shell, /readOnly && \(message\.sticker \|\| \(!backendAdapter\.mediaRequest && \(message\.media \|\| message\.attachment\)\)\)/u);
 });
 
-test("NestJS message reports use bearer nonce and retain the guarded Edge fallback", async (t) => {
+test("NestJS message reports use BFF nonce and retain the guarded Edge fallback", async (t) => {
   const messageId = "47d6b46c-2f6b-4bd0-9f53-d2df51b0c18d";
   const clientNonce = "09c8285f-25ed-4ff0-9a4d-cf8d039f201f";
   const input = {
@@ -807,7 +809,7 @@ test("NestJS message reports use bearer nonce and retain the guarded Edge fallba
   mockBrowser(t, async (url, init = {}) => {
     calls.push({ url, init });
     if (url.endsWith("/auth/login")) {
-      return Response.json({ user, tokens: tokens("access-1", "refresh-1") });
+      return Response.json({ user });
     }
     if (url.endsWith(`/messages/${messageId}/report`)) {
       reportCalls += 1;
@@ -836,7 +838,6 @@ test("NestJS message reports use bearer nonce and retain the guarded Edge fallba
 
   const { createBackendAdapter } = await loadBackend();
   const adapter = createBackendAdapter("nestjs", {
-    apiOrigin: "http://localhost:3001",
     organizationSlug: "preview-tenant",
   });
   await adapter.login({ email: user.email, password: "password-1", clientNonce: "unused-by-nest" });
@@ -851,10 +852,10 @@ test("NestJS message reports use bearer nonce and retain the guarded Edge fallba
   assert.equal((await replay.json()).deduplicated, true);
   assert.deepEqual(reportRequests.map((call) => JSON.parse(call.init.body)), [input, input]);
   for (const call of reportRequests) {
-    assert.equal(call.url, `http://localhost:3001/api/v1/messages/${messageId}/report`);
+    assert.equal(call.url, `/api/nest/messages/${messageId}/report`);
     assert.equal(call.init.method, "POST");
-    assert.equal(call.init.credentials, "omit");
-    assert.equal(call.init.headers.authorization, "Bearer access-1");
+    assert.equal(call.init.credentials, "same-origin");
+    assert.equal(call.init.headers.authorization, undefined);
     assert.equal(call.init.headers["content-type"], "application/json");
   }
   assert.equal(createBackendAdapter("edge").reportMessage, undefined);
@@ -870,16 +871,16 @@ test("NestJS replaces ordered personal pins and clears them over authenticated P
   const ids = Array.from({ length: 8 }, () => crypto.randomUUID());
   const sent = [];
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
-    assert.equal(url, "http://localhost:3001/api/v1/pinned-conversations");
+    if (url.endsWith("/auth/login")) return Response.json({ user });
+    assert.equal(url, "/api/nest/pinned-conversations");
     assert.equal(init.method, "PUT");
-    assert.equal(init.headers.authorization, "Bearer access");
-    assert.equal(init.credentials, "omit");
+    assert.equal(init.headers.authorization, undefined);
+    assert.equal(init.credentials, "same-origin");
     const { conversationIds } = JSON.parse(init.body);
     sent.push(conversationIds);
     return Response.json({ pinnedConversationIds: conversationIds });
   });
-  const api = createBackendAdapter("nestjs", { apiOrigin: "http://localhost:3001", organizationSlug: "team" });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "team" });
   await api.login({ email: user.email, password: "example", clientNonce: "test" });
   const changes = [ids, ids.toReversed(), []];
   for (const conversationIds of changes) {
@@ -896,7 +897,7 @@ test("chat notification reads and mute patches use the selected backend", async 
   const id = crypto.randomUUID();
   const calls = [];
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    if (url.endsWith("/auth/login")) return Response.json({ user });
     calls.push({ url, init });
     return Response.json({ preferences: { mode: "mentions", mutedUntil: null } });
   });
@@ -907,11 +908,11 @@ test("chat notification reads and mute patches use the selected backend", async 
     await api.getChatNotifications(id, signal);
     await api.setChatMuted(id, true);
     await api.setChatMuted(id, false);
-    const prefix = kind === "edge" ? "/api" : "/api/v1";
+    const prefix = kind === "edge" ? "/api" : "/api/nest";
     for (const { url, init } of calls) {
       assert.equal(url, `${prefix}/conversations/${id}/notification-preferences`);
-      assert.equal(init.credentials, kind === "edge" ? "same-origin" : "omit");
-      if (kind === "nestjs") assert.equal(init.headers.authorization, "Bearer access");
+      assert.equal(init.credentials, "same-origin");
+      if (kind === "nestjs") assert.equal(init.headers.authorization, undefined);
     }
     assert.equal(calls[0].init.signal, signal);
     assert.deepEqual(calls.slice(1).map(({init}) => [init.method, JSON.parse(init.body)]), [
@@ -926,7 +927,7 @@ test("global settings send only changed booleans to the selected API", async (t)
   const { createBackendAdapter } = await loadBackend();
   const requests = [];
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    if (url.endsWith("/auth/login")) return Response.json({ user });
     requests.push({ url, init });
     return Response.json({ preferences: {} });
   });
@@ -938,11 +939,11 @@ test("global settings send only changed booleans to the selected API", async (t)
     assert.equal(requests[0].init.signal, signal);
     const patch = { soundEnabled: false, showPreviews: true };
     await api.updateNotificationPreferences(patch);
-    const path = kind === "edge" ? "/api" : "/api/v1";
+    const path = kind === "edge" ? "/api" : "/api/nest";
     assert.deepEqual(requests.map(({ url }) => url), Array(2).fill(path + "/notifications/preferences"));
     assert.equal(requests[1].init.method, "PATCH");
     assert.deepEqual(JSON.parse(requests[1].init.body), patch);
-    assert.equal(requests[1].init.credentials, kind === "edge" ? "same-origin" : "omit");
+    assert.equal(requests[1].init.credentials, "same-origin");
     requests.length = 0;
   }
 });
@@ -954,9 +955,9 @@ test("NestJS topic preserves sender and Unicode, maps kind and removes without a
   const pin = { id: messageId, kind: "TEXT", body: "Тема 🌎", sender: { displayName: "Ли" } };
   const methods = [];
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
-    assert.equal(url, `/api/v1/conversations/${id}/pin`);
-    assert.equal(init.headers.authorization, "Bearer access");
+    if (url.endsWith("/auth/login")) return Response.json({ user });
+    assert.equal(url, `/api/nest/conversations/${id}/pin`);
+    assert.equal(init.headers.authorization, undefined);
     methods.push(init.method ?? "GET");
     if (init.method === "PUT") assert.deepEqual(JSON.parse(init.body), { messageId });
     else assert.equal(init.body, undefined);
@@ -977,9 +978,9 @@ test("NestJS profile updates only displayName and propagates save errors", async
   const { createBackendAdapter } = await loadBackend();
   const next = "Саша 李 " + crypto.randomUUID().slice(0, 6);
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
-    assert.equal(url, "/api/v1/profile");
-    assert.equal(init.headers.authorization, "Bearer access");
+    if (url.endsWith("/auth/login")) return Response.json({ user });
+    assert.equal(url, "/api/nest/profile");
+    assert.equal(init.headers.authorization, undefined);
     if (init.method !== "PATCH") return Response.json({ ...user, avatarUrl: null });
     if (JSON.parse(init.body).displayName === "x") return new Response(null, { status: 400 });
     assert.deepEqual(JSON.parse(init.body), { displayName: next });
@@ -1002,10 +1003,10 @@ test("NestJS directory, contacts and membership mutations keep native paths and 
   ] };
   const requests = [];
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
-    assert.equal(init.headers.authorization, "Bearer access");
-    assert.equal(init.credentials, "omit");
-    requests.push([url.slice("/api/v1".length), init.method ?? "GET", init.body && JSON.parse(init.body)]);
+    if (url.endsWith("/auth/login")) return Response.json({ user });
+    assert.equal(init.headers.authorization, undefined);
+    assert.equal(init.credentials, "same-origin");
+    requests.push([url.slice("/api/nest".length), init.method ?? "GET", init.body && JSON.parse(init.body)]);
     return Response.json({ chat });
   });
   const api = createBackendAdapter("nestjs", { organizationSlug: "sample" });
@@ -1040,21 +1041,21 @@ test("NestJS registration waits for email verification and scopes invites to the
   const challenge = crypto.randomUUID();
   const values = mockBrowser(t, async (url, init) => {
     const body = JSON.parse(init.body);
-    assert.equal(init.credentials, "omit");
+    assert.equal(init.credentials, "same-origin");
     if (url.endsWith("/auth/register")) {
       assert.equal(body.organizationSlug, "sample");
       return Response.json({ verification: { challenge } }, { status: 202 });
     }
     if (url.endsWith("/auth/verify-email")) {
       assert.deepEqual(body, { challenge, code: "01234567" });
-      return Response.json({ user, tokens: tokens("access", "refresh") });
+      return Response.json({ user });
     }
-    assert.equal(init.headers.authorization, "Bearer access");
+    assert.equal(init.headers.authorization, undefined);
     if (url.endsWith("/invitations/accept")) {
       assert.equal(body.mode, "existing");
-      return Response.json({ user, tokens: tokens("next", "rotated") });
+      return Response.json({ user });
     }
-    assert.equal(url, "/api/v1/invitations");
+    assert.equal(url, "/api/nest/invitations");
     assert.deepEqual(body, { email: user.email, chatId: id, expiresInHours: 72 });
     return Response.json({ invitation: { id } });
   });
@@ -1066,7 +1067,7 @@ test("NestJS registration waits for email verification and scopes invites to the
   await api.issueInvitation(user.email, id);
   const accepted = await api.acceptInvitation({ mode: "existing", clientNonce: id, token: "fixture" });
   assert.equal((await accepted.json()).tokens, undefined);
-  assert.deepEqual([...values.values()], ["rotated"]);
+  assert.equal(values.size, 0);
   assert.equal((await createBackendAdapter("nestjs").register({})).status, 503);
 });
 
@@ -1075,9 +1076,9 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
   const id = crypto.randomUUID();
   const sent = [];
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
-    assert.equal(init.credentials, "omit");
-    assert.equal(init.headers.authorization, "Bearer access");
+    if (url.endsWith("/auth/login")) return Response.json({ user });
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.headers.authorization, undefined);
     sent.push(url);
     if (init.body) {
       assert.deepEqual(JSON.parse(init.body), { roles: ["EMPLOYEE", "SUPPORT"] });
@@ -1097,9 +1098,9 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
   assert.equal(response.status, 403);
   assert.throws(() => api.admin("/admin/overview"), /Unsupported/);
   assert.deepEqual(sent, [
-    "/api/v1/admin/audit?cursor=a%2Bb",
-    "/api/v1/admin/reports/report_" + id,
-    "/api/v1/admin/users/" + id,
+    "/api/nest/admin/audit?cursor=a%2Bb",
+    "/api/nest/admin/reports/report_" + id,
+    "/api/nest/admin/users/" + id,
   ]);
 });
 
@@ -1110,9 +1111,9 @@ test("preview media sends purpose before file and uses the private adapter for r
   const nonce = crypto.randomUUID();
   const media = {id:mediaId,url:"/api/v1/media/"+mediaId,purpose:"video-message"};
   mockBrowser(t, async (url, init) => {
-    if (url.endsWith("/auth/login")) return Response.json({user,tokens:tokens("access","refresh")});
-    assert.equal(init.headers.authorization,"Bearer access");
-    assert.equal(init.credentials,"omit");
+    if (url.endsWith("/auth/login")) return Response.json({user});
+    assert.equal(init.headers.authorization,undefined);
+    assert.equal(init.credentials,"same-origin");
     if (url.endsWith("/media")) {
       assert.deepEqual([...init.body.keys()],["purpose","durationMs","file"]);
       assert.equal(init.body.get("file").name,"ролик.webm");
@@ -1122,7 +1123,7 @@ test("preview media sends purpose before file and uses the private adapter for r
       assert.deepEqual(JSON.parse(init.body),{clientMessageId:nonce,kind:"VIDEO",mediaId,text:""});
       return Response.json({id:crypto.randomUUID(),chatId:id,senderId:user.id,kind:"VIDEO",media});
     }
-    assert.equal(url,media.url);
+    assert.equal(url,"/api/nest/media/"+mediaId);
     return new Response("video");
   });
   const api=createBackendAdapter("nestjs",{organizationSlug:"sample"});

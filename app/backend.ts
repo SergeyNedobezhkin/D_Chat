@@ -24,7 +24,6 @@ export type BackendSession = {
 
 export type BackendAdapterOptions = {
   registrationAvailable?: boolean;
-  apiOrigin?: string;
   organizationSlug?: string;
 };
 
@@ -71,6 +70,7 @@ export interface BackendAdapter {
     clientNonce: string;
   }): Promise<Response>;
   logout(): Promise<Response>;
+  revokeAll?(): Promise<Response>;
   getProviders(): Promise<Response>;
   getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
   getConversationPage?(cursor: string, limit: number): Promise<Response>;
@@ -131,15 +131,7 @@ type NestUser = {
   roles: string[];
 };
 
-type NestSession = {
-  user: NestUser;
-  tokens: {
-    accessToken: string;
-    refreshToken: string;
-    accessTokenExpiresInSeconds: number;
-    refreshTokenExpiresAt: string;
-  };
-};
+type NestSession = { user: NestUser };
 
 type NestParticipant = {
   userId: string;
@@ -277,23 +269,6 @@ const edgeAdapter: BackendAdapter = {
   },
 };
 
-function readStoredRefreshToken(): string | null {
-  try {
-    return window.sessionStorage.getItem(nestRefreshStorageKey);
-  } catch {
-    return null;
-  }
-}
-
-function storeRefreshToken(token: string | null): void {
-  try {
-    if (token) window.sessionStorage.setItem(nestRefreshStorageKey, token);
-    else window.sessionStorage.removeItem(nestRefreshStorageKey);
-  } catch {
-    // The in-memory session still works when browser storage is unavailable.
-  }
-}
-
 function normalizedError(payload: unknown, status: number): Response {
   const source = payload as {
     code?: string;
@@ -314,83 +289,74 @@ function normalizedError(payload: unknown, status: number): Response {
 }
 
 function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
-  const apiOrigin = options.apiOrigin?.trim().replace(/\/$/, "") ?? "";
   const organizationSlug = options.organizationSlug?.trim() ?? "";
-  const baseUrl = `${apiOrigin}/api/v1`;
-  let accessToken: string | null = null;
+  const baseUrl = "/api/nest";
   let viewer: NestUser | null = null;
-  let refreshPromise: Promise<void> | null = null;
+  let generation = 0;
+  let refreshPromise: Promise<Response> | null = null;
   const participantsByChat = new Map<string, NestParticipant[]>();
-
-  function applySession(session: NestSession): void {
-    accessToken = session.tokens.accessToken;
-    viewer = session.user;
-    storeRefreshToken(session.tokens.refreshToken);
+  try {
+    window.sessionStorage.removeItem(nestRefreshStorageKey);
+  } catch {
+    // Cleanup only. Storage may be disabled.
   }
 
-  function clearSession(): void {
-    accessToken = null;
-    viewer = null;
-    participantsByChat.clear();
-    storeRefreshToken(null);
+  function setViewer(user: NestUser | null) {
+    if (user?.id !== viewer?.id || user?.tenantId !== viewer?.tenantId) participantsByChat.clear();
+    viewer = user;
   }
 
-  async function refresh(signal?: AbortSignal): Promise<void> {
-    if (refreshPromise) return refreshPromise;
-    const refreshToken = readStoredRefreshToken();
-    if (!refreshToken) throw new Error("NestJS refresh token is unavailable");
-    refreshPromise = (async () => {
-      try {
-        const response = await fetch(`${baseUrl}/auth/refresh`, {
-          method: "POST",
-          credentials: "omit",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ refreshToken }),
-          signal,
-        });
-        const payload = (await response.json().catch(() => ({}))) as NestSession;
-        if (!response.ok) {
-          if (response.status === 401 || response.status === 403) clearSession();
-          throw new Error("NestJS session refresh was rejected");
-        }
-        if (!payload.tokens?.accessToken || !payload.user) {
-          clearSession();
-          throw new Error("NestJS session refresh returned an invalid session");
-        }
-        applySession(payload);
-      } finally {
-        refreshPromise = null;
-      }
-    })();
-    return refreshPromise;
+  function sessionHeaders() {
+    const headers: Record<string, string> = { "x-dchat-bff": "1" };
+    if (viewer) headers["x-dchat-viewer"] = viewer.tenantId + ":" + viewer.id;
+    return headers;
+  }
+
+  async function rotate() {
+    const init = { credentials: "same-origin", cache: "no-store", headers: sessionHeaders() } as const;
+    async function renew() {
+      const result = await fetch(baseUrl + "/auth/refresh", { ...init, method: "POST" });
+      if (result.ok) generation++;
+      else if (result.status === 401) setViewer(null);
+      return result;
+    }
+    // A different tab may already have rotated while we waited for the lock.
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      return navigator.locks.request("dchat-nest-refresh", async () => {
+        const check = await fetch(baseUrl + "/auth/me", init);
+        if (check.ok) generation++;
+        if (check.status !== 401 || check.headers.has("x-dchat-session")) return check;
+        return renew();
+      });
+    }
+    return renew();
   }
 
   async function request(
     path: string,
-    init: Omit<RequestInit, "body"> & {
-      body?: BodyInit | null | (() => BodyInit | null);
-    } = {},
+    init: Omit<RequestInit, "body"> & { body?: BodyInit | null | (() => BodyInit | null) } = {},
     retry = true,
   ): Promise<Response> {
-    if (!accessToken && readStoredRefreshToken()) await refresh(init.signal ?? undefined);
     const { body, ...rest } = init;
-    const response = await fetch(`${baseUrl}${path}`, {
-      ...rest,
-      credentials: "omit",
-      headers: {
-        accept: "application/json",
-        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
-        ...rest.headers,
-      },
+    const before = generation;
+    const response = await fetch(baseUrl + path, {
+      ...rest, credentials: "same-origin", cache: "no-store",
+      headers: { accept: "application/json", ...rest.headers, ...sessionHeaders() },
       body: typeof body === "function" ? body() : body,
     });
-    if (response.status !== 401 || !retry || !readStoredRefreshToken()) return response;
-    try {
-      await refresh(init.signal ?? undefined);
-    } catch {
-      return response;
+    if (response.status !== 401 || !retry || response.headers.has("x-dchat-session")) return response;
+    if (before === generation) {
+      refreshPromise ??= rotate().finally(() => { refreshPromise = null; });
+      const result = await refreshPromise;
+      if (!result.ok) return result.clone();
     }
     return request(path, init, false);
+  }
+
+  async function endSession(path: string) {
+    const result = await request(path, { method: "POST" });
+    if (result.ok || result.status === 401) setViewer(null);
+    return result;
   }
 
   function senderFor(
@@ -517,10 +483,10 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     };
     if (!response.ok) return normalizedError(payload, response.status);
     if (payload.verification) return Response.json({ verification: payload.verification }, { status: 202 });
-    if (!payload.user?.id || !payload.tokens?.accessToken || !payload.tokens.refreshToken) {
+    if (!payload.user?.id) {
       return normalizedError({ message: "Некорректный ответ сервера" }, 502);
     }
-    applySession({ user: payload.user, tokens: payload.tokens });
+    setViewer(payload.user);
     return Response.json({
       viewer: { ...payload.user, role: payload.user.roles[0]?.toLowerCase() },
       auth: { method: "session" },
@@ -531,9 +497,10 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
   function postPublic(path: string, body: object) {
     return fetch(baseUrl + path, {
       method: "POST",
-      credentials: "omit",
+      credentials: "same-origin",
       referrerPolicy: "no-referrer",
-      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      headers: { "content-type": "application/json", "x-dchat-bff": "1" },
       body: JSON.stringify(body),
     }).then(acceptSession);
   }
@@ -588,12 +555,14 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
   return {
     kind: "nestjs",
     async getSession() {
-      if (!accessToken && !readStoredRefreshToken()) return null;
-      if (!accessToken) await refresh();
       const response = await request("/auth/me");
       const payload = (await response.json().catch(() => ({}))) as NestUser;
-      if (!response.ok || !payload.id || !payload.email) return null;
-      viewer = payload;
+      if (response.status === 401) {
+        setViewer(null);
+        return null;
+      }
+      if (!response.ok || !payload.id || !payload.email) throw new Error("Session temporarily unavailable");
+      setViewer(payload);
       return {
         viewer: {
           id: payload.id,
@@ -614,45 +583,10 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
           503,
         );
       }
-      const response = await fetch(`${baseUrl}/auth/login`, {
-        method: "POST",
-        credentials: "omit",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ organizationSlug, email, password }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as NestSession & {
-        code?: string;
-        message?: string | string[];
-      };
-      if (!response.ok || !payload.tokens?.accessToken || !payload.user) {
-        clearSession();
-        return normalizedError(payload, response.status);
-      }
-      applySession(payload);
-      return Response.json({
-        viewer: {
-          id: payload.user.id,
-          displayName: payload.user.displayName,
-          email: payload.user.email,
-          role: payload.user.roles[0]?.toLowerCase(),
-        },
-        auth: { method: "session" },
-        ...nestProviders,
-      });
+      return postPublic("/auth/login", { organizationSlug, email, password });
     },
-    async logout() {
-      if (!accessToken && !readStoredRefreshToken()) return new Response(null, { status: 204 });
-      const response = await request("/auth/logout", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: () => JSON.stringify({ refreshToken: readStoredRefreshToken() }),
-      });
-      if (response.ok || response.status === 401) {
-        clearSession();
-        return new Response(null, { status: 204 });
-      }
-      return response;
-    },
+    logout: () => endSession("/auth/logout"),
+    revokeAll: () => endSession("/auth/sessions/revoke-all"),
     async getProviders() {
       return Response.json({
         ...nestProviders,

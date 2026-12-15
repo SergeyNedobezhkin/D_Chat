@@ -32,7 +32,7 @@ try {
       assert.equal(chat.status(), 201);
     } finally { await client.dispose(); }
     const page = await browser.newPage({ viewport: {width:1400,height:940} });
-    page.setDefaultTimeout(30000);
+    page.setDefaultTimeout(60000);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     const text = "Сообщение 🚀 " + randomUUID();
@@ -41,6 +41,21 @@ try {
     const row = page.locator(".conversation-row").filter({hasText:title});
     const message = page.locator(".message-stack").getByText(text,{exact:true});
     const attachment = page.locator(".attachment-card").filter({hasText:name});
+    const urls = [];
+    const logs = [];
+    const rotations = [];
+    if (nest) {
+      page.on("response", res => {
+        if (res.status() >= 400 && res.url().includes("/api/nest/")) {
+          console.info("BFF", res.request().method(), new URL(res.url()).pathname, res.status());
+        }
+      });
+      page.on("console", event => logs.push(event.text()));
+      page.on("request", req => {
+        urls.push(req.url());
+        if (req.url().endsWith("/auth/refresh")) rotations.push(req.method());
+      });
+    }
     await page.goto(origin);
     await page.locator('input[type="email"]').fill(email);
     await page.locator('input[type="password"]').fill(password);
@@ -64,6 +79,15 @@ try {
     await (await picker).setFiles({name, mimeType:"text/plain", buffer:bytes});
     await page.getByRole("button",{name:"Отправить файл",exact:true}).click();
     await attachment.waitFor();
+    if (nest && process.env.DCHAT_E2E_EXPIRE === "1") {
+      // Stop workspace polling so it cannot renew the 15s session during the wait.
+      await page.goto("about:blank");
+      rotations.length = 0;
+      await new Promise(resolve => setTimeout(resolve, 15500));
+      await page.goto(origin);
+      await row.waitFor();
+      assert.deepEqual(rotations, ["POST"]);
+    }
     await page.reload();
     await row.click();
     await message.waitFor();
@@ -81,6 +105,46 @@ try {
         return Array.from(new Uint8Array(await response.arrayBuffer()));
       });
       assert.deepEqual(Buffer.from(actual),bytes);
+    }
+    if (nest) {
+      const cookie = (await page.context().cookies()).find(c => c.name === "dchat-nest-local");
+      assert.ok(cookie?.httpOnly && cookie.sameSite === "Strict" && cookie.path === "/api/nest");
+      const storageClean = await page.evaluate(async () => {
+        const forbidden = /accessToken|refreshToken|dchat:nestjs:refresh-token|eyJ[\w-]+\.[\w-]+\./i;
+        const read = req => new Promise((resolve, reject) => {
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        for (const { name } of await indexedDB.databases()) {
+          const db = await read(indexedDB.open(name));
+          try {
+            for (const store of db.objectStoreNames) {
+              const records = db.transaction(store).objectStore(store);
+              const data = await Promise.all([read(records.getAllKeys()), read(records.getAll())]);
+              if (forbidden.test(JSON.stringify(data))) return false;
+            }
+          } finally { db.close(); }
+        }
+        return !forbidden.test(JSON.stringify([localStorage, sessionStorage, document.cookie, history.state]));
+      });
+      assert.ok(storageClean);
+      const forbidden = /accessToken|refreshToken|dchat:nestjs:refresh-token|eyJ[\w-]+\.[\w-]+\./i;
+      assert.ok([...urls, ...logs].every(value => !forbidden.test(value) && !value.includes(cookie.value)));
+      assert.ok(urls.every(value => !value.includes(":13301/")));
+      const api = origin + "/api/nest/auth/";
+      const headers = { origin, "x-dchat-bff": "1" };
+      const http = page.context().request;
+      assert.equal((await http.post(api + "logout", {headers: {origin}})).status(), 403);
+      assert.equal((await http.post(api + "logout", {headers: {...headers, origin:"https://other.invalid"}})).status(), 403);
+      assert.equal((await http.post(api + "logout", {headers})).status(), 204);
+      assert.equal((await http.get(api + "me")).status(), 401);
+      const again = await http.post(api + "login", {headers, data: {
+        email, password, organizationSlug: process.env.DCHAT_NEST_ORGANIZATION_SLUG,
+      }});
+      assert.equal(again.status(), 200);
+      assert.ok(!("tokens" in await again.json()));
+      assert.equal((await http.post(api + "sessions/revoke-all", {headers})).status(), 204);
+      assert.equal((await http.get(api + "me")).status(), 401);
     }
     assert.deepEqual(errors,[]);
     console.log(nest ? "NestJS" : "Edge", "login, chat, text, file, reload, byte comparison OK");

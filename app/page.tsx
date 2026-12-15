@@ -25,7 +25,6 @@ export default async function Home() {
         registrationAvailable={
           isVerificationMailConfigured() && process.env.DCHAT_REGISTRATION_APPROVAL !== "required"
         }
-        apiOrigin={process.env.DCHAT_NEST_API_ORIGIN}
         organizationSlug={process.env.DCHAT_NEST_ORGANIZATION_SLUG}
       />
     </AppErrorBoundary>

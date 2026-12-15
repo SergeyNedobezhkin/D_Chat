@@ -1,3 +1,4 @@
+import { nestBff } from "./nest-bff";
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
@@ -10,6 +11,8 @@ interface Env {
   DB: D1Database;
   DCHAT_AUTH_SECRET?: string;
   DCHAT_UI_BACKEND?: string;
+  DCHAT_PUBLIC_ORIGIN?: string;
+  DCHAT_SECURE_COOKIES?: string;
   DCHAT_NEST_API_ORIGIN?: string;
   DCHAT_VAPID_PUBLIC_KEY?: string;
   DCHAT_VAPID_PRIVATE_KEY?: string;
@@ -44,11 +47,14 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
+    if (env.DCHAT_UI_BACKEND === "nestjs" && url.pathname.startsWith("/api/nest/")) {
+      return withSecurityHeaders(await nestBff(request, env), request);
+    }
+
     if (url.pathname === INTERNAL_SCHEDULE_PATH) {
       return withSecurityHeaders(
         await handleInternalScheduledRequest(request, env),
         request,
-        env,
       );
     }
 
@@ -61,7 +67,7 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
-      return withSecurityHeaders(response, request, env);
+      return withSecurityHeaders(response, request);
     }
 
     const response = await handler.fetch(request, env, ctx);
@@ -72,7 +78,7 @@ const worker = {
         }),
       );
     }
-    return withSecurityHeaders(response, request, env);
+    return withSecurityHeaders(response, request);
   },
   async scheduled(
     _controller: ScheduledController,
@@ -187,24 +193,14 @@ function isNotificationDispatchMutation(
   );
 }
 
-function configuredNestApiOrigin(env: Env): string {
-  if (env.DCHAT_UI_BACKEND !== "nestjs") return "";
-  try {
-    const url = new URL(env.DCHAT_NEST_API_ORIGIN?.trim() ?? "");
-    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
-  } catch {
-    return "";
-  }
-}
-
-function withSecurityHeaders(response: Response, request: Request, env: Env): Response {
+function withSecurityHeaders(response: Response, request: Request): Response {
   const headers = new Headers(response.headers);
   const requestUrl = new URL(request.url);
   const contentSecurityPolicy = [
     "default-src 'self'",
     "base-uri 'self'",
     "child-src 'none'",
-    `connect-src 'self'${configuredNestApiOrigin(env) ? ` ${configuredNestApiOrigin(env)}` : ""}`,
+    "connect-src 'self'",
     "font-src 'self'",
     "frame-src 'none'",
     "frame-ancestors 'none'",

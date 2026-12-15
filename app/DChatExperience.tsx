@@ -32,7 +32,7 @@ type ViewerIdentity = {
 
 type AuthMethod = "sites" | "session";
 type AuthState =
-  | { status: "checking"; viewer: null; method: null }
+  | { status: "checking" | "unavailable"; viewer: null; method: null }
   | { status: "anonymous"; viewer: null; method: null }
   | {
       status: "authenticated";
@@ -178,25 +178,22 @@ export function DChatExperience({
   platformUser,
   platformSignOutPath,
   backend = "edge",
-  apiOrigin,
   organizationSlug,
   registrationAvailable,
 }: {
   platformUser: ViewerIdentity | null;
   platformSignOutPath: string;
   backend?: string;
-  apiOrigin?: string;
   organizationSlug?: string;
   registrationAvailable?: boolean;
 }) {
   const backendAdapter = useMemo(
     () =>
       createBackendAdapter(platformUser ? "edge" : backend, {
-        apiOrigin,
         organizationSlug,
         registrationAvailable,
       }),
-    [apiOrigin, backend, organizationSlug, platformUser, registrationAvailable],
+    [backend, organizationSlug, platformUser, registrationAvailable],
   );
   const [auth, setAuth] = useState<AuthState>(() =>
     platformUser
@@ -297,7 +294,7 @@ export function DChatExperience({
         }
       } catch {
         if (!cancelled) {
-          setAuth({ status: "anonymous", viewer: null, method: null });
+          setAuth({ status: backendAdapter.kind === "nestjs" ? "unavailable" : "anonymous", viewer: null, method: null });
         }
       }
 
@@ -387,6 +384,10 @@ export function DChatExperience({
       if (payload.error?.code === "ACCOUNT_PENDING_APPROVAL") {
         setPendingAccess({ email: email.trim() || undefined });
         setPassword("");
+        return;
+      }
+      if (backendAdapter.kind === "nestjs" && response.status >= 500) {
+        setAuthError("Сервис входа временно недоступен. Повторите попытку.");
         return;
       }
       if (!response.ok || !isViewer(payload.viewer)) {
@@ -584,7 +585,12 @@ export function DChatExperience({
           </span>
         </div>
 
-        {isChecking ? (
+        {auth.status === "unavailable" ? (
+          <div role="alert">
+            Не удалось проверить сессию. Проверьте соединение.
+            <button type="button" onClick={() => window.location.reload()}>Повторить</button>
+          </div>
+        ) : isChecking ? (
           <div className="welcome-loading" role="status">
             <LoaderCircle size={22} className="welcome-spinner" />
             <span>Проверяем аккаунт…</span>

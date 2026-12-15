@@ -39,6 +39,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         tenantId: payload.tid,
         status: "ACTIVE",
         tenant: { status: "ACTIVE" },
+        refreshTokens: {
+          some: {
+            familyId: payload.sid, tenantId: payload.tid, revokedAt: null,
+            expiresAt: { gt: new Date() }, familyExpiresAt: { gt: new Date() },
+          },
+        },
       },
       select: {
         id: true,

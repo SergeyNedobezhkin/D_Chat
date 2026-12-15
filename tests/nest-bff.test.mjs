@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import ts from "typescript";
+
+const src = await readFile(new URL("../worker/nest-bff.ts", import.meta.url), "utf8");
+const { outputText } = ts.transpileModule(src, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+});
+const { nestBff } = await import("data:text/javascript;base64," + Buffer.from(outputText).toString("base64"));
+const origin = "https://web.test";
+const env = {
+  DCHAT_AUTH_SECRET: "a".repeat(36),
+  DCHAT_PUBLIC_ORIGIN: origin,
+  DCHAT_NEST_API_ORIGIN: "https://api.test",
+};
+const user = { id: "alice", tenantId: "team1" };
+function issue() {
+  return Response.json({ user, tokens: {
+    accessToken: "sample-access", refreshToken: "sample-refresh",
+    refreshTokenExpiresAt: new Date(Date.now() + 600000).toISOString(),
+  }});
+}
+function call(path, cookie = "", extra = {}, config = env) {
+  return nestBff(new Request(origin + "/api/nest/" + path, {
+    method: path === "auth/me" ? "GET" : "POST",
+    headers: { origin, cookie, "x-dchat-bff": "1", ...extra },
+  }), config);
+}
+async function login() {
+  const result = await call("auth/login");
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { user });
+  const field = result.headers.get("set-cookie");
+  assert.match(field, /^__Secure-dchat-nest=.+; Max-Age=\d+; HttpOnly; SameSite=Strict; Path=\/api\/nest; Secure$/);
+  assert.doesNotMatch(field, /sample-|Domain=/);
+  return field.split(";")[0];
+}
+
+test("BFF only forwards authenticated requests for the current identity and origin", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls++;
+    assert.doesNotMatch(url, /sample-/);
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.headers.has("cookie"), false);
+    if (url.endsWith("/login")) return issue();
+    assert.equal(init.headers.get("authorization"), "Bearer sample-access");
+    return Response.json(user);
+  });
+  assert.equal((await call("auth/me")).status, 401);
+  assert.equal((await call("auth/login", "", {origin:"https://other.test"})).status, 403);
+  assert.equal((await call("auth/login", "", {"x-dchat-bff":""})).status, 403);
+  const cookie = await login();
+  assert.equal((await call("auth/me", cookie, {"x-dchat-viewer":"team2:alice"})).status, 409);
+  assert.equal((await call("auth/me", cookie, {}, {...env, DCHAT_PUBLIC_ORIGIN:"https://other.test"})).status, 401);
+  const me = await call("auth/me", cookie);
+  assert.equal(me.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await me.json(), user);
+  assert.equal(calls, 2);
+});
+
+test("rotation, rejection, logout and revoke-all respect server result before cookie update", async t => {
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.endsWith("/login")) return issue();
+    if (url.endsWith("/refresh") || url.endsWith("/logout")) {
+      assert.deepEqual(JSON.parse(init.body), {refreshToken:"sample-refresh"});
+    }
+    if (!status) throw new Error("network");
+    if (status !== 200) return new Response(null, {status});
+    return url.endsWith("/refresh") ? issue() : new Response(null, {status:204});
+  });
+  const cookie = await login();
+  for (const path of ["auth/refresh","auth/logout","auth/sessions/revoke-all"]) {
+    for (status of [0,503]) {
+      const failure = await call(path, cookie);
+      assert.equal(failure.status, status || 502);
+      assert.equal(failure.headers.has("set-cookie"), false);
+    }
+    status = 200;
+    const ok = await call(path, cookie);
+    if (path.endsWith("refresh")) {
+      assert.deepEqual(await ok.json(), {user});
+      assert.notEqual(ok.headers.get("set-cookie").split(";")[0], cookie);
+      status = 401;
+      assert.match((await call(path, cookie)).headers.get("set-cookie"), /Max-Age=0/);
+    } else {
+      assert.equal(ok.status, 204);
+      assert.match(ok.headers.get("set-cookie"), /Max-Age=0/);
+    }
+  }
+});

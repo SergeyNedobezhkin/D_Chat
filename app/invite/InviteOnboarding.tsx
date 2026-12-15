@@ -55,8 +55,8 @@ type InviteResponse = {
 
 const invitationTokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 
-export function InviteOnboarding({ backend, apiOrigin, organizationSlug }: BackendAdapterOptions & { backend?: string }) {
-  const [adapter] = useState(() => createBackendAdapter(backend, { apiOrigin, organizationSlug }));
+export function InviteOnboarding({ backend, organizationSlug }: BackendAdapterOptions & { backend?: string }) {
+  const [adapter] = useState(() => createBackendAdapter(backend, { organizationSlug }));
   const [screen, setScreen] = useState<InviteScreen>("resolving");
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState("");

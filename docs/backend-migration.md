@@ -141,9 +141,8 @@ backend. Миграция backend является текущим направл
 ### Этап 5 — подключение UI
 
 - Добавлены `app/backend.ts` и `DCHAT_UI_BACKEND=edge`; Edge login/logout/providers/bootstrap/messages работают через адаптер.
-- За `DCHAT_UI_BACKEND=nestjs` добавлен preview: bearer login/logout, refresh/me, список чатов, pins и история с нормализацией ответов.
-- Access token хранится в памяти, refresh token — в `sessionStorage`; параллельные 401 используют один refresh и один retry.
-- Исправлено восстановление сессии: атомарная refresh-транзакция получила timeout 15 секунд; при temporary 5xx/network ошибках refresh token сохраняется, при 401/403 или некорректной session payload удаляется.
+- В режиме `DCHAT_UI_BACKEND=nestjs` браузер использует [BFF с HttpOnly-cookie](nest-browser-session.md) для входа, обновления, выхода и запросов данных.
+- Параллельные 401 используют один refresh и один retry. Временные сбои не очищают cookie.
 - Адаптер возвращает `conversationPage` с limit 50, hasMore, шестью preview по 30 сообщений и cursor следующей страницы; чаты вне preview получают пустую начальную историю. Cursor сообщений сохраняет хронологию и корректно кодируется.
 - UI загружает следующие страницы списка чатов по cursor по требованию и дедуплицирует их. Read-only часть preview завершена в подтверждённом объёме; этап 5 остаётся в работе для mutations.
 - Текстовые сообщения отправляются через NestJS-адаптер с `clientMessageId`; optimistic UI заменяет локальное сообщение нормализованным ответом. Вложения, стикеры, медиа и остальные неподключённые mutations отключены.
@@ -153,7 +152,7 @@ backend. Миграция backend является текущим направл
 - Реакции подключены через NestJS-адаптер с `emoji` и `clientNonce`; optimistic update, защита от повторного клика, rollback и синхронизация count/mine сохранены. Edge fallback не изменён.
 - Создание жалоб подключено к `POST /messages/:messageId/report` с `reason`/`details`/`clientNonce`; HTTP 201 и дедуплицированный 200 обрабатываются, повторный клик блокируется, Edge fallback сохранён. Admin review в UI остаётся отдельным срезом.
 - Поиск, выбор чата, история, копирование и выход сохранены. Регистрация и OAuth остаются на Edge.
-- CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только в NestJS-режиме; production по умолчанию остаётся на Edge.
+- CSP ограничивает connect-src значением 'self', production по умолчанию остаётся на Edge.
 
 ### Обслуживание — перенос Docker Desktop
 

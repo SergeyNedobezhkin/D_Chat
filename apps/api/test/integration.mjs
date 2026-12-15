@@ -7015,6 +7015,39 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     }
   });
 
+  await t.test("suspended user and tenant cannot continue or renew a session", async () => {
+    for (const [model, id] of [[prisma.user, user.id], [prisma.tenant, tenant.id]]) {
+      const login = await request("/auth/login", {
+        method: "POST", body: { organizationSlug: tenant.slug, email, password },
+      });
+      assert.equal(login.status, 200);
+      const { accessToken, refreshToken } = login.body.tokens;
+      await model.update({ where: { id }, data: { status: "SUSPENDED" } });
+      try {
+        assert.equal((await request("/auth/me", { token: accessToken })).status, 401);
+        assert.equal((await request("/auth/refresh", {
+          method: "POST", body: { refreshToken },
+        })).status, 401);
+      } finally {
+        await model.update({ where: { id }, data: { status: "ACTIVE" } });
+      }
+    }
+  });
+
+  await t.test("rotated refresh reuse revokes the replacement family", async () => {
+    const login = await request("/auth/login", {
+      method: "POST", body: { organizationSlug: tenant.slug, email, password },
+    });
+    assert.equal(login.status, 200);
+    const rotate = (refreshToken) => request("/auth/refresh", { method: "POST", body: { refreshToken } });
+    const first = login.body.tokens.refreshToken;
+    const rotated = await rotate(first);
+    assert.equal(rotated.status, 200);
+    assert.equal((await rotate(first)).status, 401);
+    assert.equal((await request("/auth/me", { token: rotated.body.tokens.accessToken })).status, 401);
+    assert.equal((await rotate(rotated.body.tokens.refreshToken)).status, 401);
+  });
+
   await t.test("logout and refresh reuse enforce session revocation", async () => {
     const ip = `198.51.${parseInt(marker.slice(0, 2), 16)}.${testAddress++}`;
     const secondLogin = await request("/auth/login", {
@@ -7035,6 +7068,9 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       body: { refreshToken: secondLogin.body.tokens.refreshToken },
     });
     assert.equal(loggedOut.status, 204);
+    assert.equal((await request("/auth/me", {
+      token: secondLogin.body.tokens.accessToken,
+    })).status, 401);
 
     const activeLogin = await request("/auth/login", {
       method: "POST",

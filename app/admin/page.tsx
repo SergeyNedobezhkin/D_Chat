@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 export default async function AdminPage() {
   if (process.env.DCHAT_UI_BACKEND === "nestjs" && !(await getChatGPTUser())) {
-    return <NestAdmin apiOrigin={process.env.DCHAT_NEST_API_ORIGIN}
+    return <NestAdmin
       organizationSlug={process.env.DCHAT_NEST_ORGANIZATION_SLUG} />;
   }
   let canOpenAdmin = false;

@@ -40,10 +40,9 @@
   использует адаптер. `nestjs` включает preview: login/logout, refresh/me,
   список чатов, pins, историю, отправку текстовых сообщений, read receipts, ответы
   с краткой цитатой, пересылку текста, реакции и создание жалоб; production по умолчанию не переключён.
-- NestJS access token хранится в памяти, refresh token — в `sessionStorage`;
-  параллельные 401 используют общий refresh и один retry. При temporary 5xx/network
-  ошибках refresh token сохраняется, при 401/403 или некорректной session payload
-  удаляется. Текстовые сообщения используют `clientMessageId` для идемпотентности;
+- [Сессия NestJS preview](nest-browser-session.md) использует BFF и HttpOnly-cookie.
+  Параллельные 401 используют общий refresh и один retry. Временные сбои сохраняют сессию.
+  Текстовые сообщения используют `clientMessageId` для идемпотентности;
   read receipts используют монотонный `lastReadAt`, ответы — `replyToMessageId`,
   пересылка — `forwardedFromMessageId` (адаптер принимает `forwardedFromId`),
   реакции и жалобы — `clientNonce`. Новые подключения UI описаны ниже. OAuth остаётся на Edge.
@@ -53,8 +52,7 @@
   начальная история; сообщения загружаются страницами по cursor в хронологическом порядке.
   Отсутствующие на первой странице pins и notification target точечно догружаются через
   `GET /chats/:chatId`; недоступные stale-чаты не добавляются в workspace.
-- CSP разрешает только явно настроенный `DCHAT_NEST_API_ORIGIN` и только при
-  `DCHAT_UI_BACKEND=nestjs`; при откате на Edge остаётся `connect-src 'self'`.
+- CSP оставляет `connect-src 'self'` в обоих режимах.
 - Модели чатов и сообщений различаются. Общие контракты `@d-chat/contracts`
   нужно сверять с фактическими ответами Edge до переключения UI.
 - Отсутствующие функции не переносятся одним массовым изменением. Порядок:

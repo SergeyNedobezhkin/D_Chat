@@ -163,7 +163,7 @@ jobs:
           export DCHAT_NEST_ORGANIZATION_SLUG="$DCHAT_REGISTRATION_TENANT_ID"
           node apps/api/test/mail-capture.mjs &
           mail_pid=$!
-          APP_ORIGIN=http://localhost:13300 PORT=13301 node apps/api/dist/main.js &
+          JWT_ACCESS_TTL_SECONDS=15 APP_ORIGIN=http://localhost:13300 PORT=13301 node apps/api/dist/main.js &
           api_pid=$!
           trap 'kill "$api_pid" "$mail_pid" 2>/dev/null || true; docker rm -fv preview-edge preview-nestjs || true' EXIT
           for url in "$DCHAT_TEST_MAIL_BASE_URL/health" http://127.0.0.1:13301/api/v1/health/ready; do
@@ -175,8 +175,8 @@ jobs:
             docker run -d --name "preview-$mode" -p "127.0.0.1:$port:3000" \
               -e DCHAT_AUTH_SECRET -e DCHAT_BOOTSTRAP_OWNER_EMAIL -e DCHAT_BOOTSTRAP_OWNER_PASSWORD \
               -e DCHAT_NEST_ORGANIZATION_SLUG -e DCHAT_SECURE_COOKIES=false \
-              -e DCHAT_NEST_API_ORIGIN=http://localhost:13301 \
+              --add-host host.docker.internal:host-gateway -e DCHAT_NEST_API_ORIGIN=http://host.docker.internal:13301 \
               -e DCHAT_PUBLIC_ORIGIN="http://localhost:$port" -e DCHAT_UI_BACKEND="$mode" dchat-e2e
             curl -fsS --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 "http://127.0.0.1:$port/" -o /dev/null || { docker logs "preview-$mode"; exit 1; }
           done
-          node scripts/media-e2e.mjs --bootstrap
+          DCHAT_E2E_EXPIRE=1 node scripts/media-e2e.mjs --bootstrap

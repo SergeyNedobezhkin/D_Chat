@@ -65,6 +65,10 @@ export class AuthService {
     user: User,
     deviceName?: string,
   ): Promise<AuthSessionResponse> {
+    if (!await this.prisma.user.findFirst({
+      where: { id: user.id, tenantId: user.tenantId, status: "ACTIVE", tenant: { status: "ACTIVE" } },
+      select: { id: true },
+    })) throw new UnauthorizedException("Session unavailable");
     const familyId = randomUUID();
     const refresh = this.newRefreshToken();
     await this.prisma.refreshToken.create({
@@ -127,6 +131,15 @@ export class AuthService {
     );
 
     const rotated = await this.prisma.$transaction(async (transaction) => {
+      // Serialize rotation with revoke-all before claiming a refresh row.
+      const current = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT u.id FROM "User" u JOIN "Tenant" t ON t.id = u."tenantId"
+        WHERE u.id = ${stored.userId}::uuid AND t.id = ${stored.tenantId}::uuid
+          AND u."tokenVersion" = ${stored.user.tokenVersion}
+          AND u.status = 'ACTIVE' AND t.status = 'ACTIVE'
+        FOR UPDATE OF u FOR SHARE OF t
+      `;
+      if (!current.length) throw new UnauthorizedException("Session unavailable");
       const claimed = await transaction.refreshToken.updateMany({
         where: {
           id: stored.id,
@@ -256,19 +269,32 @@ export class AuthService {
   }
 
   async logout(principal: AuthPrincipal, rawToken: string): Promise<void> {
-    await this.prisma.refreshToken.updateMany({
-      where: {
-        tenantId: principal.tenantId,
-        userId: principal.userId,
-        tokenHash: this.hashRefreshToken(rawToken),
-        revokedAt: null,
-      },
-      data: { revokedAt: new Date() },
+    const family = {
+      tenantId: principal.tenantId,
+      userId: principal.userId,
+      familyId: principal.sessionId,
+    };
+    await this.prisma.$transaction(async tx => {
+      // Serialize with rotation of this exact token, then include its successor.
+      const revokedAt = new Date();
+      const matched = await tx.refreshToken.updateMany({
+        where: { ...family, tokenHash: this.hashRefreshToken(rawToken) },
+        data: { revokedAt },
+      });
+      if (!matched.count) throw new UnauthorizedException("Invalid logout session");
+      await tx.refreshToken.updateMany({
+        where: { ...family, revokedAt: null },
+        data: { revokedAt },
+      });
     });
   }
 
   async revokeAll(principal: AuthPrincipal): Promise<void> {
     await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: principal.userId },
+        data: { tokenVersion: { increment: 1 } },
+      }),
       this.prisma.refreshToken.updateMany({
         where: {
           tenantId: principal.tenantId,
@@ -276,10 +302,6 @@ export class AuthService {
           revokedAt: null,
         },
         data: { revokedAt: new Date() },
-      }),
-      this.prisma.user.update({
-        where: { id: principal.userId },
-        data: { tokenVersion: { increment: 1 } },
       }),
     ]);
   }
@@ -355,13 +377,13 @@ export class AuthService {
     tenantId: string,
   ): Promise<void> {
     await this.prisma.$transaction([
-      this.prisma.refreshToken.updateMany({
-        where: { familyId, tenantId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      }),
       this.prisma.user.update({
         where: { id: userId },
         data: { tokenVersion: { increment: 1 } },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { familyId, tenantId, revokedAt: null },
+        data: { revokedAt: new Date() },
       }),
     ]);
   }
