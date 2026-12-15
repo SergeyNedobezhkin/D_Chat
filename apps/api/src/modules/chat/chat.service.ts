@@ -20,6 +20,10 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import type { MediaObject } from "@prisma/client";
+import { recordingAccess } from "../media/receive-upload";
+import { mediaView } from "../media/view";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   Prisma,
@@ -56,6 +60,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly outbox: OutboxService,
     private readonly events: EventEmitter2,
+    private readonly config: ConfigService,
     private readonly tenantLimits: TenantLimitsService,
   ) {}
 
@@ -601,6 +606,7 @@ export class ChatService {
           },
         },
         messages: {
+          include: { media: true },
           orderBy: { createdAt: "desc" },
           take: 1,
         },
@@ -734,7 +740,7 @@ export class ChatService {
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit + 1,
-      include: { replyTo: true },
+      include: { replyTo: true, media: true },
     });
 
     const hasMore = records.length > limit;
@@ -810,9 +816,18 @@ export class ChatService {
     }
 
     const kind: MessageKind = input.kind ?? forwardedSource?.kind ?? "TEXT";
-    // VIDEO is reserved until the media binding and preview permissions ship.
-    if (kind === "VIDEO") {
-      throw new BadRequestException("Unsupported message kind");
+    const mediaId = input.mediaId ?? forwardedSource?.mediaId ?? undefined;
+    if (forwardedSource?.mediaId && forwardedSource.chatId !== chatId) {
+      throw new ConflictException({ code: "MEDIA_FORWARD_REQUIRES_COPY", message: "Media must be copied." });
+    }
+    const purpose = kind === "VIDEO" ? "VIDEO_MESSAGE" : kind === "VOICE" ? "VOICE" : kind === "FILE" ? "ATTACHMENT" : null;
+    if (Boolean(mediaId) !== Boolean(purpose) ||
+        (forwardedSource && (mediaId ?? null) !== forwardedSource.mediaId)) {
+      throw new BadRequestException("INVALID_MEDIA");
+    }
+    const access = recordingAccess(this.config, principal.tenantId);
+    if ((kind === "VIDEO" && !access.video) || (kind === "VOICE" && !access.voice)) {
+      throw new ForbiddenException("RECORDING_DISABLED");
     }
     if (forwardedSource && kind === "SYSTEM") {
       throw new BadRequestException({
@@ -834,6 +849,7 @@ export class ChatService {
       input.replyToMessageId,
       input.forwardedFromMessageId,
       metadata,
+      mediaId,
     );
 
     if (input.replyToMessageId) {
@@ -858,7 +874,7 @@ export class ChatService {
           clientMessageId: input.clientMessageId,
         },
       },
-      include: { replyTo: true },
+      include: { replyTo: true, media: true },
     });
     if (existing) {
       return await this.toIdempotentMessageView(
@@ -875,6 +891,19 @@ export class ChatService {
     let created: Message & { replyTo: Message | null };
     try {
       created = await this.prisma.$transaction(async (transaction) => {
+        if (mediaId) {
+          await transaction.$queryRaw`SELECT id FROM "MediaObject"
+            WHERE "tenantId" = ${principal.tenantId}::uuid AND id = ${mediaId}::uuid FOR UPDATE`;
+          const file = await transaction.mediaObject.findFirst({
+            where: { id: mediaId, tenantId: principal.tenantId, chatId, status: "AVAILABLE",
+              OR: [
+                { uploaderId: principal.userId, messages: { none: {} } },
+                { messages: { some: { deletedAt: null } } },
+              ] },
+          });
+          if (!file || file.purpose !== purpose) throw new BadRequestException("INVALID_MEDIA");
+          if (!(await this.assertMember(principal, chatId, transaction)).canPost) throw new ForbiddenException();
+        }
         const message = await transaction.message.create({
           data: {
             tenantId: principal.tenantId,
@@ -882,13 +911,14 @@ export class ChatService {
             senderId: principal.userId,
             clientMessageId: input.clientMessageId,
             clientMessageHash,
+            mediaId,
             kind,
             text,
             replyToMessageId: input.replyToMessageId,
             forwardedFromMessageId: input.forwardedFromMessageId,
             metadata,
           },
-          include: { replyTo: true },
+          include: { replyTo: true, media: true },
         });
         await transaction.chat.update({
           where: { id: chatId },
@@ -903,6 +933,7 @@ export class ChatService {
           ? view
           : {
               ...view,
+              media: undefined,
               text: null,
               replyTo: view.replyTo
                 ? { ...view.replyTo, text: null }
@@ -957,7 +988,7 @@ export class ChatService {
               clientMessageId: input.clientMessageId,
             },
           },
-          include: { replyTo: true },
+          include: { replyTo: true, media: true },
         });
         if (duplicate) {
           return await this.toIdempotentMessageView(
@@ -978,7 +1009,7 @@ export class ChatService {
 
   private async toIdempotentMessageView(
     principal: AuthPrincipal,
-    message: Message & { replyTo?: Message | null },
+    message: Message & { media?: MediaObject | null; replyTo?: Message | null },
     clientMessageHash: string,
   ): Promise<MessageView> {
     if (
@@ -1007,8 +1038,10 @@ export class ChatService {
     replyToMessageId: string | undefined,
     forwardedFromMessageId: string | undefined,
     metadata: Prisma.InputJsonValue,
+    mediaId?: string,
   ): string {
     const payload = {
+      mediaId,
       kind,
       text: text ?? null,
       replyToMessageId: replyToMessageId ?? null,
@@ -1186,7 +1219,7 @@ export class ChatService {
             },
           },
         },
-        messages: { orderBy: { createdAt: "desc" }, take: 1 },
+        messages: { include: { media: true }, orderBy: { createdAt: "desc" }, take: 1 },
         _count: { select: { members: true } },
       },
     });
@@ -1271,7 +1304,7 @@ export class ChatService {
   }
 
   private toMessageView(
-    message: Message & { replyTo?: Message | null },
+    message: Message & { media?: MediaObject | null; replyTo?: Message | null },
     reactions: MessageView["reactions"] = [],
   ): MessageView {
     return {
@@ -1281,6 +1314,8 @@ export class ChatService {
       senderId: message.senderId,
       clientMessageId: message.clientMessageId,
       kind: message.kind,
+      ...(message.media?.status === "AVAILABLE" && !message.deletedAt
+        ? { media: mediaView(message.media, this.config.getOrThrow<string>("API_PREFIX")) } : {}),
       text: message.text,
       replyToMessageId: message.replyToMessageId,
       ...(message.replyTo !== undefined

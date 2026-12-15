@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  Controller, ForbiddenException, Logger, Param, ParseUUIDPipe, Post, Req, Res,
+  Controller, ForbiddenException, Get, Logger, Param, ParseUUIDPipe, Post, Req, Res,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -13,6 +13,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { PrismaService } from "../../database/prisma.service";
 import { ChatService } from "../chat/chat.service";
 import { verifyContent } from "./content";
+import { mediaView } from "./view";
 import { MediaStorage } from "./storage";
 import { receiveUpload, recordingAccess } from "./receive-upload";
 
@@ -27,6 +28,43 @@ export class MediaController {
     private readonly config: ConfigService,
     private readonly storage: MediaStorage,
   ) {}
+
+  @Get()
+  async list(@CurrentUser() user: AuthPrincipal, @Param("chatId", ParseUUIDPipe) chatId: string) {
+    await this.chats.assertMember(user, chatId);
+    const where = { tenantId: user.tenantId, chatId, deletedAt: null, senderId: { not: null } };
+    const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
+    const [files, texts] = await Promise.all([
+      this.prisma.message.findMany({
+        where: { ...where, media: { is: { status: "AVAILABLE" } } },
+        orderBy: [...orderBy], take: 200, include: { media: true, sender: { select: { displayName: true } } },
+      }),
+      this.prisma.message.findMany({
+        where: { ...where, kind: "TEXT", text: { contains: "http", mode: "insensitive" } },
+        orderBy: [...orderBy], take: 500, select: { id: true, text: true, createdAt: true, sender: { select: { displayName: true } } },
+      }),
+    ]);
+    const media = files.map(message => ({
+      ...mediaView(message.media!, this.config.getOrThrow<string>("API_PREFIX")),
+      messageId: message.id, messageBody: message.text ?? "", senderName: message.sender!.displayName,
+      messageCreatedAt: message.createdAt.toISOString(),
+    }));
+    const links = [];
+    const seen = new Set<string>();
+    outer: for (const message of texts) {
+      for (const match of message.text!.matchAll(/https?:\/\/[^\s<>"'`]+/giu)) {
+        let url: URL;
+        try { url = new URL(match[0].replace(/[),.;!?\]}]+$/u, "").slice(0, 2048)); } catch { continue; }
+        if (seen.has(url.href)) continue;
+        seen.add(url.href);
+        links.push({ messageId: message.id, url: url.href, host: url.hostname, messageBody: message.text!.slice(0, 240),
+          senderName: message.sender!.displayName, createdAt: message.createdAt.toISOString() });
+        if (links.length === 100) break outer;
+      }
+    }
+    const access = recordingAccess(this.config, user.tenantId);
+    return { media, links, recordingAccess: access };
+  }
 
   @Post()
   @AtomicAudit()

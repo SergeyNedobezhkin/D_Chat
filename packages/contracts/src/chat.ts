@@ -254,7 +254,20 @@ export interface MessageReplyView {
   deletedAt: string | null;
 }
 
+export interface MediaView {
+  id: string;
+  conversationId: string;
+  url: string;
+  purpose: "attachment" | "voice" | "video-message";
+  fileName: string;
+  size: number;
+  mimeType: string;
+  durationMs: number | null;
+  createdAt: string;
+}
+
 export interface MessageView {
+  media?: MediaView;
   id: string;
   tenantId: string;
   chatId: string;
@@ -273,6 +286,7 @@ export interface MessageView {
 }
 
 export interface SendMessageRequest {
+  mediaId?: string;
   clientMessageId: string;
   kind?: MessageKind;
   text?: string;

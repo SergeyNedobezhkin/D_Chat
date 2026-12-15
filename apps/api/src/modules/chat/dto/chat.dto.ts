@@ -184,6 +184,10 @@ export class ListChatsQueryDto implements ListChatsQuery {
 }
 
 export class SendMessageDto implements SendMessageRequest {
+  @IsOptional()
+  @IsUUID()
+  mediaId?: string;
+
   @IsUUID()
   clientMessageId!: string;
 

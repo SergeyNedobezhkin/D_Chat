@@ -21,6 +21,7 @@ const VISIBLE_MESSAGE_KINDS = new Set<MessageKind>([
   "SYSTEM",
   "FILE",
   "VOICE",
+  "VIDEO",
 ]);
 
 type ConversationPinWithMessage = Prisma.ConversationPinGetPayload<{

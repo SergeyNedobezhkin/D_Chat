@@ -975,6 +975,51 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.deepEqual((await mailRequest("/objects")).keys, []);
   });
 
+  await t.test("media bind, idempotency, same-chat forward, resources and deletion race", async () => {
+    const token = session.tokens.accessToken;
+    const create = async () => {
+      const row = await prisma.chat.create({data: {tenantId: tenant.id, createdById: user.id, title: randomUUID(), type: "GROUP"}});
+      await prisma.chatMember.create({data: {tenantId: tenant.id, chatId: row.id, userId: user.id, role: "OWNER"}});
+      return row.id;
+    };
+    const source = await create();
+    const target = await create();
+    const post = (body, id = source) => request("/chats/" + id + "/messages", {
+      token, method: "POST", body: { clientMessageId: randomUUID(), ...body },
+    });
+    try {
+      const {upload:file} = await (await upload(source, "text/plain", randomUUID())).json();
+      const body = {clientMessageId:randomUUID(), mediaId:file.id, kind:"FILE", text:"Пример"};
+      assert.equal((await post(body,target)).status,400);
+      assert.equal((await post({...body,kind:"TEXT"})).status,400);
+      const sent = await post(body);
+      assert.equal(sent.status,201,JSON.stringify(sent.body));
+      assert.equal(sent.body.media.id,file.id);
+      assert.equal(sent.body.media.objectKey,undefined);
+      assert.equal((await post(body)).body.id,sent.body.id);
+      assert.equal((await post({...body,mediaId:randomUUID()})).status,409);
+      const forward = {forwardedFromMessageId:sent.body.id};
+      assert.equal((await post(forward)).body.media.id,file.id);
+      assert.equal((await post(forward,target)).body.code,"MEDIA_FORWARD_REQUIRES_COPY");
+      assert.equal((await mediaRequest(file.id,"DELETE")).status,409);
+      const history = await request("/chats/"+source+"/messages",{token});
+      assert.equal(history.body.items[0].media.id,file.id);
+      await post({text:"https://example.test/abc https://example.test/abc"});
+      const resources = await request("/conversations/"+source+"/media",{token});
+      assert.equal(resources.body.media.length,2);
+      assert.equal(resources.body.links.length,1);
+      assert.deepEqual(resources.body.recordingAccess,{voice:false,video:false});
+      const {upload:race} = await (await upload(source,"text/plain",randomUUID())).json();
+      const [attach,remove] = await Promise.all([post({kind:"FILE",mediaId:race.id}),mediaRequest(race.id,"DELETE")]);
+      assert.ok((attach.status===201 && remove.status===409)||(attach.status===400 && remove.status===200));
+      const linked = await prisma.message.count({where:{mediaId:race.id}});
+      assert.equal(linked,attach.status===201?1:0);
+    } finally {
+      await prisma.chat.deleteMany({where:{id:{in:[source,target]}}});
+      await mailRequest("/objects", { method:"PUT",body:{clear:true} });
+    }
+  });
+
   await t.test("current user matches the authenticated identity", async () => {
     const response = await request("/auth/me", {
       token: session.tokens.accessToken,
