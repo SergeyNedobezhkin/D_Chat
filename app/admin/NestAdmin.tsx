@@ -1,0 +1,240 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import type {
+  AdminUserView, InvitationListItem, ListAdminAuditResponse, ListAdminReportsResponse,
+  ListAdminUsersResponse, ListInvitationsResponse, UserRole, UpdateAdminUserRequest,
+} from "@d-chat/contracts";
+import { createBackendAdapter, type BackendAdapterOptions, type BackendViewer } from "../backend";
+import { AuditSection, ReportsSection, ResolveDialog, type ResolveRequest } from "./AdminConsole";
+import styles from "./admin-console.module.css";
+
+const sections = { reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения" };
+type Section = keyof typeof sections;
+const roles: Record<UserRole, string> = {
+  OWNER: "Владелец", ADMIN: "Администратор", EMPLOYEE: "Сотрудник",
+  SUPPORT: "Поддержка", SECURITY_ADMIN: "Администратор безопасности", CUSTOMER: "Клиент",
+};
+const statuses = { ACTIVE: "Активен", INVITED: "Приглашён", SUSPENDED: "Приостановлен", REVOKED: "Доступ отозван" };
+const invitationStates = { PENDING: "Ожидает", ACCEPTED: "Принято", REVOKED: "Отозвано", EXPIRED: "Истекло" };
+const defaults = { query: "", status: "", role: "" };
+
+export function NestAdmin(options: BackendAdapterOptions) {
+  const [api] = useState(() => createBackendAdapter("nestjs", options));
+  const [viewer, setViewer] = useState<BackendViewer | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api.getSession().then(session => {
+      if (!active) return;
+      if (!session?.viewer.roles?.some(role => role === "owner" || role === "admin")) {
+        window.location.replace("/");
+        return;
+      }
+      setViewer(session.viewer);
+    }).catch(() => {
+      if (active) setError("Не удалось проверить доступ. Обновите страницу.");
+    });
+    return () => { active = false; };
+  }, [api]);
+
+  return <main className={styles.viewport}>
+    <div className={styles.content}>
+      {viewer && api.admin
+        ? <Console viewer={viewer} request={api.admin} />
+        : <p role="status">{error || "Проверяем доступ…"}</p>}
+    </div>
+  </main>;
+}
+
+function Console({ viewer, request }: {
+  viewer: BackendViewer;
+  request: (path: string, init?: RequestInit) => Promise<Response>;
+}) {
+  const [section, setSection] = useState<Section>("reports");
+  const [filter, setFilter] = useState(defaults);
+  const [draft, setDraft] = useState("");
+  const [reports, setReports] = useState<ListAdminReportsResponse["reports"]>([]);
+  const [entries, setEntries] = useState<ListAdminAuditResponse["entries"]>([]);
+  const [users, setUsers] = useState<AdminUserView[]>([]);
+  const [invites, setInvites] = useState<InvitationListItem[]>([]);
+  const [cursor, setCursor] = useState("");
+  const [next, setNext] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [resolution, setResolution] = useState<ResolveRequest | null>(null);
+  const [link, setLink] = useState("");
+  const saving = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ limit: "30" });
+    if (filter.query) params.set(section === "audit" ? "action" : "q", filter.query);
+    if (filter.role) params.set("role", filter.role);
+    if (filter.status) params.set("status", filter.status);
+    if (cursor) params.set("cursor", cursor);
+    const signal = controller.signal;
+    const path = section === "invitations" ? "/invitations" : `/admin/${section}`;
+    void request(path + "?" + params, { signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (signal.aborted) return;
+      if (section === "invitations") {
+        const page = data as ListInvitationsResponse;
+        setInvites(old => cursor ? [...old, ...page.items] : page.items);
+        setNext(page.nextCursor);
+      } else {
+        const page = data as ListAdminReportsResponse | ListAdminAuditResponse | ListAdminUsersResponse;
+        if ("reports" in page) setReports(old => cursor ? [...old, ...page.reports] : page.reports);
+        if ("users" in page) setUsers(old => cursor ? [...old, ...page.users] : page.users);
+        if ("entries" in page) setEntries(old => cursor ? [...old, ...page.entries] : page.entries);
+        setNext(page.cursor);
+      }
+      setLoading(false);
+    }).catch(() => {
+      if (!signal.aborted) setError("Не удалось загрузить раздел. Проверьте доступ и повторите запрос.");
+    });
+    return () => controller.abort();
+  }, [request, section, filter, cursor]);
+
+  function reload(changes: Partial<typeof filter> = {}) {
+    setError("");
+    setLoading(true);
+    setCursor("");
+    setNext(null);
+    setFilter(old => ({ ...old, ...changes }));
+  }
+
+  async function mutate(path: string, method: "PATCH" | "DELETE" | "POST", body?: object) {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request(path, { method, body: body && JSON.stringify(body) });
+      if (!result.ok) throw new Error();
+      if (method === "POST") {
+        const data = await result.json() as { invitation: { inviteUrl: string } };
+        setLink(data.invitation.inviteUrl);
+      }
+      if (method === "DELETE") setLink("");
+      setResolution(null);
+      reload();
+    } catch {
+      setError("Не удалось сохранить изменение. Обновите список и проверьте права.");
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  const shared = { phase: loading ? "loading" as const : "ready" as const, error: null, onRetry: () => reload() };
+  const owner = viewer.roles?.includes("owner");
+  return <>
+    <div inert={Boolean(resolution)}>
+      <nav className={styles.previewBar} aria-label="Центр управления">
+        <Link href="/">← DChat</Link>
+        {(Object.keys(sections) as Section[]).map(key => (
+          <button key={key} disabled={busy} aria-current={section === key ? "page" : undefined}
+            onClick={() => {
+              setLink("");
+              setSection(key);
+              setDraft("");
+              reload(defaults);
+            }}>{sections[key]}</button>
+        ))}
+      </nav>
+      {error && <p role="alert">{error} <button onClick={() => reload()}>Повторить загрузку</button></p>}
+      {section === "reports" && <ReportsSection {...shared} reports={reports}
+        status={filter.status} busyKey={busy ? "saving" : null}
+        onStatus={status => reload({ status })}
+        onReview={report => void mutate(`/admin/reports/${report.id}`, "PATCH", { status: "reviewing" })}
+        onResolve={(report, status) => { setError(""); setResolution({ report, status }); }} />}
+      {section === "audit" && <AuditSection {...shared} entries={entries}
+        actionDraft={draft} onActionDraft={setDraft} onSearch={() => reload({ query: draft.trim() })} />}
+      {(section === "users" || section === "invitations") && <>
+        <h1>{sections[section]}</h1>
+        <form className={styles.previewBar} onSubmit={event => { event.preventDefault(); reload({ query: draft.trim() }); }}>
+          <input aria-label="Поиск" placeholder="Имя или email" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
+          <select aria-label="Статус" value={filter.status} onChange={event => reload({ status: event.target.value })}>
+            <option value="">Все статусы</option>
+            {Object.entries(section === "users" ? statuses : invitationStates).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select>
+          {section === "users" && <select aria-label="Роль" value={filter.role} onChange={event => reload({ role: event.target.value })}>
+            <option value="">Все роли</option>
+            {Object.entries(roles).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select>}
+          <button>Найти</button>
+        </form>
+        {section === "invitations" && <form className={styles.previewBar} onSubmit={event => {
+          event.preventDefault();
+          const email = String(new FormData(event.currentTarget).get("email")).trim();
+          setLink("");
+          void mutate("/invitations", "POST", { email, expiresInHours: 72 });
+        }}>
+          <input name="email" type="email" placeholder="Email получателя" aria-label="Email получателя" required />
+          <button disabled={busy}>Создать приглашение</button>
+          {link && <><input aria-label="Ссылка приглашения" value={link} readOnly onFocus={event => event.target.select()} />
+            <button type="button" onClick={() => setLink("")}>Скрыть ссылку</button></>}
+        </form>}
+        {loading && !error && <p role="status">Загружаем…</p>}
+        {!loading && section === "users" && users.map(user => (
+          <UserRow key={user.id + user.updatedAt} user={user} owner={Boolean(owner)}
+            disabled={busy || viewer.id === user.id || (!owner && user.roles.some(role => role === "OWNER" || role === "ADMIN"))}
+            save={patch => void mutate(`/admin/users/${user.id}`, "PATCH", patch)} />
+        ))}
+        {!loading && section === "invitations" && invites.map(invite => (
+          <article key={invite.id} className={styles.previewBar}>
+            <strong>{invite.email}</strong><span>{invitationStates[invite.status]}</span>
+            <span>До {new Date(invite.expiresAt).toLocaleString("ru-RU")}</span>
+            {invite.status === "PENDING" && <button disabled={busy} onClick={() => {
+              if (window.confirm("Отозвать приглашение для " + invite.email + "?")) void mutate(`/invitations/${invite.id}`, "DELETE");
+            }}>Отозвать</button>}
+          </article>
+        ))}
+        {!loading && !(section === "users" ? users : invites).length && <p>Ничего не найдено</p>}
+      </>}
+      {next && !loading && <button className={styles.primaryButton} disabled={busy} onClick={() => {
+        setLoading(true);
+        setCursor(next);
+      }}>Показать ещё</button>}
+    </div>
+    {resolution && <ResolveDialog request={resolution} busy={busy} error={error || null}
+      onClose={() => setResolution(null)}
+      onSubmit={text => mutate(`/admin/reports/${resolution.report.id}`, "PATCH", { status: resolution.status, resolution: text })} />}
+  </>;
+}
+
+function UserRow({ user, owner, disabled, save }: {
+  user: AdminUserView;
+  owner: boolean;
+  disabled: boolean;
+  save: (patch: UpdateAdminUserRequest) => void;
+}) {
+  const [selected, setSelected] = useState(user.roles);
+  const [status, setStatus] = useState(user.status);
+  const changed = selected.length !== user.roles.length || selected.some(role => !user.roles.includes(role));
+  return <article className={styles.previewBar}>
+    <strong>{user.displayName}</strong><span>{user.email}</span>
+    <select aria-label={"Статус " + user.email} value={status} disabled={disabled}
+      onChange={event => setStatus(event.target.value as AdminUserView["status"])}>
+      {Object.entries(statuses).map(([code, label]) => <option key={code} value={code} disabled={code === "INVITED"}>{label}</option>)}
+    </select>
+    {owner && !disabled ? <details>
+      <summary>{selected.map(role => roles[role]).join(", ") || "Роли"}</summary>
+      {(Object.keys(roles) as UserRole[]).map(role => <label key={role}>
+        <input type="checkbox" checked={selected.includes(role)} onChange={event =>
+          setSelected(event.target.checked ? [...selected, role] : selected.filter(item => item !== role))} />
+        {roles[role]}
+      </label>)}
+    </details> : <span>{user.roles.map(role => roles[role]).join(", ")}</span>}
+    {!disabled && <button disabled={!selected.length || (!changed && status === user.status)} onClick={() => {
+      const patch: UpdateAdminUserRequest = {};
+      if (status !== user.status && status !== "INVITED") patch.status = status;
+      if (changed) patch.roles = selected;
+      if (window.confirm("Сохранить изменения для " + user.email + "? Активные сессии будут отозваны.")) save(patch);
+    }}>Сохранить</button>}
+  </article>;
+}

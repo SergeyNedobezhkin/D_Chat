@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { requireViewer } from "@/lib/server/auth";
 import { ensureD1Schema } from "@/lib/server/schema-init";
 import { getChatGPTUser } from "../chatgpt-auth";
+import { NestAdmin } from "./NestAdmin";
 import { AdminConsole } from "./AdminConsole";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,10 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminPage() {
+  if (process.env.DCHAT_UI_BACKEND === "nestjs" && !(await getChatGPTUser())) {
+    return <NestAdmin apiOrigin={process.env.DCHAT_NEST_API_ORIGIN}
+      organizationSlug={process.env.DCHAT_NEST_ORGANIZATION_SLUG} />;
+  }
   let canOpenAdmin = false;
   try {
     await ensureD1Schema();

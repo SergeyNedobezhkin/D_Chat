@@ -19,7 +19,7 @@
 | Сообщения | GET/POST, ответы и пересылка | GET/POST, ответы и пересылка через `forwardedFromMessageId` в том же POST: наследование текста/типа, tenant/member isolation, исключение удалённых источников, tenant-aware FK с отвязкой при удалении и учёт источника в payload hash; UI preview подключает пересылку текста через NestJS-адаптер | Сообщения |
 | Read receipts | Есть | Есть; монотонный `lastReadAt`; UI preview подключён через NestJS-адаптер | Перенос сообщений |
 | Реакции | Есть | `POST /conversations/:conversationId/messages/:messageId/reactions`: разрешённые emoji, count/mine в сообщениях и summary, nonce с payload hash, атомарные audit/outbox и tenant/member isolation; UI preview подключён через NestJS-адаптер | Завершено |
-| Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; создание жалобы в UI preview подключено через NestJS-адаптер; `GET /admin/reports` с фильтрами/keyset-пагинацией и `PATCH /admin/reports/:reportId` для OWNER/ADMIN с атомарным review/audit; admin UI не переключён | Завершено |
+| Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; создание жалобы в UI preview подключено через NestJS-адаптер; `GET /admin/reports` с фильтрами/keyset-пагинацией и `PATCH /admin/reports/:reportId` для OWNER/ADMIN с атомарным review/audit; в preview подключены список, фильтр статуса и решения модератора | Завершено |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
 | Вложения и media | Upload/download/delete, avatar | Только типы сообщений; нет media API | Отдельный этап после сообщений |
@@ -28,7 +28,7 @@
 | Tenant/RBAC | Tenant-scoped session и membership | Tenant-scoped JWT, RBAC и membership | Сохранить и проверять во всех этапах |
 | Tenant limits | Нет эквивалентного NestJS policy API | Redis-backed limits для owner/admin | Уже есть в NestJS |
 | CRM/outbox | Метаданные и продуктовый outbox | Transactional outbox, Redis Stream, retry | Сохранить; нужен внешний consumer |
-| Администрирование | Пользователи, чаты, приглашения, жалобы, аудит | Tenant limits, outbox retry, admin review жалоб, чтение audit и users list/update с нативными roles/status NestJS без имитации legacy accountType; RBAC, защита последнего OWNER, атомарный audit и отзыв сессий; `conversationId` в audit пока nullable; admin chats не перенесены | После основных модулей |
+| Администрирование | Пользователи, чаты, приглашения, жалобы, аудит | Tenant limits, outbox retry, admin review жалоб, чтение audit и users list/update с нативными roles/status NestJS без имитации legacy accountType; RBAC, защита последнего OWNER, атомарный audit и отзыв сессий; `conversationId` в audit пока nullable; в preview доступны жалобы, аудит, список и изменение пользователей, внутренние приглашения. Общая сводка и admin chats не перенесены | После основных модулей |
 | Feature flags | Есть | Нет | Отдельный этап конфигурации |
 | Health | Проверка приложения и D1 | Liveness и readiness PostgreSQL/Redis | Сохранить |
 

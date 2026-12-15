@@ -6012,7 +6012,7 @@ export function DChatShell({
                       <strong>{authMethodLabel}</strong>
                      </span>
                    </div>
-                  {!readOnly && viewerIsAdmin && (
+                  {viewerIsAdmin && (!readOnly || backendAdapter.admin) && (
                     <a
                       className="profile-admin"
                       href="/admin"

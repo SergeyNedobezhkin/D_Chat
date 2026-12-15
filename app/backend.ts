@@ -57,6 +57,7 @@ export interface BackendAdapter {
     password?: string;
     clientNonce: string;
   }): Promise<Response>;
+  admin?(path: string, init?: RequestInit): Promise<Response>;
   getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
   updateDisplayName?(displayName: string): Promise<BasicProfile>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
@@ -851,6 +852,17 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
       }).then(acceptSession);
+    },
+    admin(path, init = {}) {
+      const url = new URL(path, "https://admin.invalid");
+      if (url.origin !== "https://admin.invalid" ||
+          !/^\/(admin\/reports(\/report_[a-f0-9-]+)?|admin\/audit|(admin\/users|invitations)(\/[a-f0-9-]+)?)$/i.test(url.pathname)) {
+        throw new Error("Unsupported admin endpoint");
+      }
+      return request(url.pathname + url.search, {
+        ...init,
+        headers: init.body ? { "content-type": "application/json" } : {},
+      });
     },
     async getBasicProfile(signal) {
       const response = await request("/profile", { signal });

@@ -387,3 +387,35 @@
 @media (prefers-reduced-motion: reduce) {
   .viewport *, .viewport *::before, .viewport *::after { animation: none; transition: none; scroll-behavior: auto; }
 }
+
+.previewBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  overflow-wrap: anywhere;
+}
+.previewBar :is(button, select, input:not([type="checkbox"]), a) {
+  max-width: 100%;
+  min-height: 40px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: var(--ui-ink);
+  background: var(--ui-surface-soft);
+  border: 1px solid var(--ui-border);
+}
+@media (hover: hover) and (pointer: fine) {
+  .previewBar button:not(:disabled):not([aria-current]):hover { background: var(--ui-surface-hover); }
+}
+.previewBar button[aria-current] {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+.previewBar details label { display: block; padding: 5px 0; }
+.previewBar summary { cursor: pointer; }
+.previewBar input[readonly] { flex: 1 1 260px; }

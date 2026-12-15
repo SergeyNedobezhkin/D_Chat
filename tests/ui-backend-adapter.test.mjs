@@ -1069,3 +1069,36 @@ test("NestJS registration waits for email verification and scopes invites to the
   assert.deepEqual([...values.values()], ["rotated"]);
   assert.equal((await createBackendAdapter("nestjs").register({})).status, 503);
 });
+
+test("admin preview preserves native roles, pagination and HTTP failures and rejects unrelated routes", async (t) => {
+  const { createBackendAdapter } = await loadBackend();
+  const id = crypto.randomUUID();
+  const sent = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user, tokens: tokens("access", "refresh") });
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.headers.authorization, "Bearer access");
+    sent.push(url);
+    if (init.body) {
+      assert.deepEqual(JSON.parse(init.body), { roles: ["EMPLOYEE", "SUPPORT"] });
+      assert.equal(init.headers["content-type"], "application/json");
+      return new Response(null, { status: 403 });
+    }
+    return Response.json({ entries: [], cursor: null });
+  });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "sample" });
+  await api.login({ email: user.email, password: "example" });
+  await api.admin("/admin/audit?cursor=a%2Bb");
+  await api.admin("/admin/reports/report_" + id);
+  assert.throws(() => api.admin("/admin/users/report_" + id), /Unsupported/);
+  const response = await api.admin("/admin/users/" + id, {
+    method: "PATCH", body: JSON.stringify({ roles: ["EMPLOYEE", "SUPPORT"] }),
+  });
+  assert.equal(response.status, 403);
+  assert.throws(() => api.admin("/admin/overview"), /Unsupported/);
+  assert.deepEqual(sent, [
+    "/api/v1/admin/audit?cursor=a%2Bb",
+    "/api/v1/admin/reports/report_" + id,
+    "/api/v1/admin/users/" + id,
+  ]);
+});

@@ -153,7 +153,7 @@ type AuditEntry = {
   id: string;
   action: string;
   entityType: string;
-  entityId: string;
+  entityId: string | null;
   actorId?: string | null;
   actorName?: string | null;
   actorEmail?: string | null;
@@ -183,7 +183,7 @@ type InviteResult = {
   invitation: AdminInvitation;
 };
 
-type ResolveRequest = {
+export type ResolveRequest = {
   report: AdminReport;
   status: "resolved" | "dismissed";
 };
@@ -2006,7 +2006,7 @@ function InvitationsSection(props: {
   );
 }
 
-function ReportsSection(props: {
+export function ReportsSection(props: {
   reports: AdminReport[];
   phase: LoadPhase;
   error: ApiError | null;
@@ -2216,7 +2216,7 @@ function FlagsSection(props: {
   );
 }
 
-function AuditSection(props: {
+export function AuditSection(props: {
   entries: AuditEntry[];
   phase: LoadPhase;
   error: ApiError | null;
@@ -2672,7 +2672,7 @@ function InviteDialog({
   );
 }
 
-function ResolveDialog({
+export function ResolveDialog({
   request,
   error,
   busy,
