@@ -72,6 +72,7 @@ export interface BackendAdapter {
   logout(): Promise<Response>;
   revokeAll?(): Promise<Response>;
   getProviders(): Promise<Response>;
+  startGoogle?(): Promise<void>;
   getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
   getConversationPage?(cursor: string, limit: number): Promise<Response>;
   getMessages(
@@ -587,10 +588,27 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     logout: () => endSession("/auth/logout"),
     revokeAll: () => endSession("/auth/sessions/revoke-all"),
+    async startGoogle() {
+      const result = await edgeFetch(baseUrl + "/auth/oauth/google/start?returnTo=%2F", {
+        method: "POST", headers: { "x-dchat-bff": "1" },
+      });
+      if (!result.ok) throw new Error("Google unavailable");
+      const { authorization } = await result.json() as { authorization: string };
+      const url = new URL(authorization);
+      if (url.origin + url.pathname !== "https://accounts.google.com/o/oauth2/v2/auth") throw new Error("Invalid provider");
+      window.location.assign(url.href);
+    },
     async getProviders() {
+      let google = false;
+      try {
+        const response = await edgeFetch(baseUrl + "/auth/oauth/google/availability");
+        google = response.ok && (await response.json() as { available?: unknown }).available === true;
+      } catch {
+        // A provider outage must not disable local login.
+      }
       return Response.json({
         ...nestProviders,
-        providers: { ...nestProviders.providers, local: Boolean(organizationSlug) },
+        providers: { ...nestProviders.providers, google, local: Boolean(organizationSlug) },
         emailRegistrationAvailable: Boolean(options.registrationAvailable && organizationSlug),
       });
     },

@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 
 type Config = {
+  DCHAT_NEST_ORGANIZATION_SLUG?: string;
   DCHAT_AUTH_SECRET?: string;
   DCHAT_PUBLIC_ORIGIN?: string;
   DCHAT_NEST_API_ORIGIN?: string;
@@ -47,11 +48,124 @@ async function sessionCodec(secret: string, scope: string) {
   };
 }
 
+const googlePath = "/api/nest/auth/oauth/google/";
+
+type Issued = {
+  user?: { id: string; tenantId: string };
+  tokens?: { accessToken: string; refreshToken: string; refreshTokenExpiresAt: string };
+  verification?: unknown;
+};
+
+async function appCookie(codec: Awaited<ReturnType<typeof sessionCodec>>, secure: boolean, {user,tokens}: Issued) {
+  if (!user?.id || !user.tenantId || !tokens?.accessToken || !tokens.refreshToken) throw new Error();
+  const ttl = Math.floor((Date.parse(tokens.refreshTokenExpiresAt) - Date.now()) / 1000);
+  if (!(ttl > 0)) throw new Error();
+  const sealed = await codec.seal({
+    accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+    tenantId: user.tenantId, userId: user.id,
+  });
+  if (sealed.length > 3800) throw new Error();
+  const name = secure ? "__Secure-dchat-nest" : "dchat-nest-local";
+  return name + "=" + sealed + "; Max-Age=" + ttl + "; HttpOnly; SameSite=Strict; Path=/api/nest" + (secure ? "; Secure" : "");
+}
+
+async function googleResponse(result: Response) {
+  const reader = result.body?.getReader();
+  if (!reader) throw new Error();
+  try {
+    if (result.status !== 200 || !result.headers.get("content-type")?.startsWith("application/json")) throw new Error();
+    let size = 0;
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 16384) throw new Error();
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString()) as Issued & {
+      authorization?:string; binding?:string; state?:string; available?:boolean; pending?:boolean; returnTo?:string;
+    };
+  } finally { void reader.cancel().catch(() => undefined); }
+}
+
+async function googleBff(request: Request, env: Config, url: URL) {
+  const op = url.pathname.slice(googlePath.length);
+  const headers = new Headers({"cache-control":"private, no-store","referrer-policy":"no-referrer"});
+  const secure = env.DCHAT_PUBLIC_ORIGIN?.startsWith("https:") ?? url.protocol === "https:";
+  const name = secure ? "__Secure-dchat-google" : "dchat-google-local";
+  const attrs = "; HttpOnly; SameSite=Lax; Path=" + googlePath + "callback" + (secure ? "; Secure" : "");
+  const redirect = (location: string) => {
+    headers.set("location", location);
+    return new Response(null,{status:303,headers});
+  };
+  if (op === "callback") headers.append("set-cookie",name+"=; Max-Age=0"+attrs);
+  const fail = (status: number) => op === "callback" ? redirect("/?authError=OAUTH_FLOW_INVALID")
+    : Response.json({available:false},{status,headers});
+  try {
+    const origin = new URL(env.DCHAT_PUBLIC_ORIGIN ?? "").origin;
+    const api = new URL(env.DCHAT_NEST_API_ORIGIN ?? "");
+    const secret = env.DCHAT_AUTH_SECRET;
+    if (url.origin !== origin || !secret || encoder.encode(secret).length < 32 || api.origin === origin ||
+        !/^https?:$/.test(api.protocol) || (!secure && !(env.DCHAT_SECURE_COOKIES === "false" &&
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)))) return fail(503);
+    if (!["availability","start","callback"].includes(op)) return fail(404);
+    if (request.method !== (op === "start" ? "POST" : "GET") || url.search.length > 4096) return fail(400);
+    const data: Record<string,unknown> = {callback:origin+googlePath+"callback"};
+    if (op === "start") {
+      if (request.headers.get("origin") !== origin || request.headers.get("x-dchat-bff") !== "1" ||
+          ["cross-site","same-site"].includes(request.headers.get("sec-fetch-site") ?? "")) return fail(403);
+      data.organizationSlug = env.DCHAT_NEST_ORGANIZATION_SLUG?.trim() || undefined;
+      data.returnTo = url.searchParams.get("returnTo") ?? "/";
+    }
+    if (op === "callback") {
+      const values = request.headers.get("cookie")?.split(/;\s*/).filter(c=>c.startsWith(name+"=")) ?? [];
+      const value = values[0]?.slice(name.length+1) ?? "";
+      const [state,binding] = value.split(".");
+      const query = url.searchParams;
+      if (values.length !== 1 || !/^[\w-]{43}\.[\w-]{43}$/.test(value) ||
+          query.getAll("state").length !== 1 || query.get("state") !== state) return fail(400);
+      data.state = state;
+      data.binding = binding;
+      data.code = !query.has("error") && query.getAll("code").length === 1 ? query.get("code") : null;
+    }
+    const body = JSON.stringify(data);
+    const key = await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    const proof = await crypto.subtle.sign("HMAC",key,encoder.encode("google:"+op+":"+body));
+    const response = await fetch(api.origin+"/api/v1/auth/oauth/google/"+op,{
+      method:"POST",redirect:"manual",signal:AbortSignal.timeout(12000),body,
+      headers:{"content-type":"application/json","x-dchat-proof":Buffer.from(proof).toString("hex")},
+    });
+    if (op === "callback" && response.status === 409) {
+      void response.body?.cancel();
+      return redirect("/?authError=OAUTH_ACCOUNT_CONFLICT");
+    }
+    const result = await googleResponse(response);
+    if (op === "availability") return Response.json({available:result.available === true},{headers});
+    if (op === "start") {
+      const target = new URL(result.authorization ?? "");
+      if (target.origin+target.pathname !== "https://accounts.google.com/o/oauth2/v2/auth" ||
+          target.username || target.password || target.hash || !result.state || !result.binding ||
+          !/^[\w-]{43}$/.test(result.state) || !/^[\w-]{43}$/.test(result.binding) ||
+          target.searchParams.get("state") !== result.state) return fail(502);
+      headers.append("set-cookie",name+"="+result.state+"."+result.binding+"; Max-Age=600"+attrs);
+      return Response.json({authorization:target.href},{headers});
+    }
+    if (result.pending === true) return redirect("/?access=pending&provider=google");
+    const codec = await sessionCodec(secret,origin+"|"+api.origin);
+    headers.append("set-cookie",await appCookie(codec,secure,result));
+    const path = result.returnTo;
+    return redirect(typeof path === "string" && path.length <= 512 &&
+      /^\/(?!api(?:\/|$))[\w-]+(?:\/[\w-]+)*\/?$/i.test(path) ? path : "/");
+  } catch { return fail(502); }
+}
+
 export async function nestBff(request: Request, env: Config): Promise<Response> {
   const headers = new Headers({ "cache-control": "private, no-store" });
   const fail = (status: number) => Response.json({ code: "BFF_" + status }, { status, headers });
   try {
     const url = new URL(request.url);
+    if (url.pathname.startsWith(googlePath)) return googleBff(request, env, url);
     const path = url.pathname.slice("/api/nest".length);
     const method = request.method;
     const origin = new URL(env.DCHAT_PUBLIC_ORIGIN ?? "").origin;
@@ -121,14 +235,7 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
       if (status === 202 && verification) return Response.json({ verification }, { headers, status });
       if (!user?.id || !user.tenantId || !tokens?.accessToken || !tokens.refreshToken) return fail(502);
       if (path === refresh && (user.id !== session?.userId || user.tenantId !== session.tenantId)) return fail(502);
-      const ttl = Math.floor((Date.parse(tokens.refreshTokenExpiresAt) - Date.now()) / 1000);
-      if (!(ttl > 0)) return fail(502);
-      const sealed = await codec.seal({
-        accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
-        tenantId: user.tenantId, userId: user.id,
-      });
-      if (sealed.length > 3800) return fail(502);
-      headers.set("set-cookie", name + "=" + sealed + "; Max-Age=" + ttl + attrs);
+      headers.set("set-cookie", await appCookie(codec, secure, {user, tokens}));
       return Response.json({ user }, { status, headers });
     }
     for (const key of ["content-type", "content-disposition", "content-range", "accept-ranges", "retry-after"]) {

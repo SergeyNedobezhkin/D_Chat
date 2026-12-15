@@ -150,6 +150,10 @@ try {
     console.log(nest ? "NestJS" : "Edge", "login, chat, text, file, reload, byte comparison OK");
     await page.close();
   }
+  if (process.argv.includes("--bootstrap")) {
+    const { googlePreview } = await import("./google-e2e.mjs");
+    await googlePreview(browser);
+  }
 } finally {
   await browser.close();
 }

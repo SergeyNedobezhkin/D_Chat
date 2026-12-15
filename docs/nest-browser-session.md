@@ -57,3 +57,26 @@ NestJS проверяет активность пользователя, орг�
 на каждом защищённом HTTP-запросе. Проверки ролей, членства и аудит остаются
 в API. Новых миграций БД нет. Для возврата к Edge восстановите значение
 `DCHAT_UI_BACKEND=edge` и перезапустите web.
+
+## Google OAuth в NestJS preview
+
+- GET `/api/nest/auth/oauth/google/availability` сообщает только доступность.
+- POST `/api/nest/auth/oauth/google/start` требует точный Origin и x-dchat-bff.
+  BFF принимает только Google authorization URL с правильным state.
+  Приложение переходит на него полной навигацией, CSP connect-src остаётся self.
+- GET `/api/nest/auth/oauth/google/callback` — отдельная точка возврата.
+  Сверяются публичный origin и state браузера, одноразовую привязку проверяет API.
+  Ответы используют private, no-store и no-referrer. Временная cookie очищается.
+  Результат 303 ведёт на локальный путь или на фиксированное состояние ошибки
+  либо ожидания. Разрешены сегменты букв ASCII, цифр, подчёркиваний и дефисов
+  без query, фрагментов, точек или API. При иных значениях используется /.
+  Произвольные Location, Set-Cookie и CORS от API не передаются.
+
+Временная __Secure-dchat-google (локально dchat-google-local) имеет атрибуты
+HttpOnly, SameSite=Lax, Max-Age=600, Path=/api/nest/auth/oauth/google/callback,
+без Domain и с Secure при HTTPS. При успехе применяется тот же AES-GCM формат
+сессии __Secure-dchat-nest (локально dchat-nest-local), HttpOnly, SameSite=Strict,
+Path=/api/nest, без Domain, Secure на HTTPS, Max-Age по сроку refresh.
+На границе развёртывания исключите query callback, cookies и заголовки авторизации
+из access logs и аналитики. Значения code и state участвуют в протоколе возврата
+и отсутствуют в конечном URL. Подробности в [описании входа](authentication.md).

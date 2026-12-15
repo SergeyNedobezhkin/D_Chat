@@ -1,3 +1,5 @@
+import { GoogleController } from "./google.controller";
+import { GoogleService } from "./google.service";
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtModule } from "@nestjs/jwt";
@@ -30,12 +32,14 @@ import { VerificationMailService } from "./verification-mail.service";
     }),
   ],
   controllers: [
+    GoogleController,
     AuthController,
     ProfileController,
     InvitationController,
     AdminUsersController,
   ],
   providers: [
+    GoogleService,
     AdminUsersService,
     AuthService,
     RegistrationService,

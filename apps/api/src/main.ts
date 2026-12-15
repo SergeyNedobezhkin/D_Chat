@@ -26,6 +26,16 @@ async function bootstrap(): Promise<void> {
     { bufferLogs: true },
   );
 
+  // Keep errors and rate-limit responses private as well as successful Google responses.
+  app.getHttpAdapter().getInstance().addHook("onRequest", async (request, reply) => {
+    if (request.url.split("?")[0]?.includes("/auth/oauth/google/")) {
+      reply.header("cache-control", "private, no-store");
+      if (request.url.includes("?") || Number(request.headers["content-length"]) > 8192) {
+        return reply.code(400).send({ message: "Invalid OAuth request" });
+      }
+    }
+  });
+
   // Defer reading multipart until the access guard and posting checks have run.
   app.getHttpAdapter().getInstance().addContentTypeParser("multipart/form-data", (request, _payload, done) => {
     if (request.method !== "POST" || (!request.routeOptions.url?.endsWith("/conversations/:chatId/media") && !request.routeOptions.url?.endsWith("/profile/avatar"))) {

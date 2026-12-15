@@ -13,6 +13,7 @@ interface Env {
   DCHAT_UI_BACKEND?: string;
   DCHAT_PUBLIC_ORIGIN?: string;
   DCHAT_SECURE_COOKIES?: string;
+  DCHAT_NEST_ORGANIZATION_SLUG?: string;
   DCHAT_NEST_API_ORIGIN?: string;
   DCHAT_VAPID_PUBLIC_KEY?: string;
   DCHAT_VAPID_PRIVATE_KEY?: string;

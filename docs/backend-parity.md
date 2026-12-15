@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | Вход и выход | Email/пароль, серверная cookie-сессия | Email/пароль, access JWT, refresh/logout | Идентичность |
 | Регистрация и подтверждение email | Есть | Обычная email/пароль регистрация, идемпотентность, Redis rate limits, одноразовый email-код и атомарный owner bootstrap; recovery не перенесён | Идентичность |
-| OAuth/OIDC | Google/GitHub, PKCE/state | Нет | Идентичность, затем корпоративный SSO |
+| OAuth/OIDC | Google/GitHub, PKCE/state | Google preview через BFF, PKCE S256, OIDC nonce, verified email и approval | GitHub и admin approval UI не подключены |
 | Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET /profile` возвращает имя и avatarUrl, `PATCH /profile` меняет только displayName; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Создание, список с фильтрами/пагинацией, отзыв и однократное принятие новым либо аутентифицированным существующим internal-участником без смены его учётных данных; приглашения в INTERNAL GROUP/CHANNEL с атомарной MEMBER membership; hash tokens, RBAC, tenant isolation и идемпотентность; approval, customer/external и ADMIN chat-приглашений нет | Идентичность |
@@ -45,7 +45,7 @@
   Текстовые сообщения используют `clientMessageId` для идемпотентности;
   read receipts используют монотонный `lastReadAt`, ответы — `replyToMessageId`,
   пересылка — `forwardedFromMessageId` (адаптер принимает `forwardedFromId`),
-  реакции и жалобы — `clientNonce`. Новые подключения UI описаны ниже. OAuth остаётся на Edge.
+  реакции и жалобы — `clientNonce`. Новые подключения UI описаны ниже. Google доступен в NestJS preview при конфигурации сервера. GitHub остаётся на Edge.
 - Workspace NestJS передаёт `conversationPage` с limit 50, hasMore, шестью preview
   по 30 сообщений и cursor следующей страницы. UI загружает следующие страницы списка чатов
   по cursor по требованию и дедуплицирует их. Для чатов вне preview возвращается пустая

@@ -211,3 +211,56 @@ Scopes ограничены `openid email profile`; аккаунт приним�
 неподтверждённый local password credential удаляется. Это не позволяет заранее
 зарегистрировать чужой email и сохранить доступ после входа настоящего владельца
 через OAuth.
+
+## TASK-002 · Google для NestJS preview
+
+Эта секция относится только к DCHAT_UI_BACKEND=nestjs. Выше описан Edge.
+У Google зарегистрируйте отдельный точный redirect URI вида
+`https://preview.example.com/api/nest/auth/oauth/google/callback`.
+На API задайте DCHAT_NEST_GOOGLE_CLIENT_ID, DCHAT_NEST_GOOGLE_CLIENT_SECRET,
+DCHAT_NEST_GOOGLE_CALLBACK и APP_ORIGIN с origin страницы. Для локальной проверки
+разрешён HTTP на localhost или 127.0.0.1. Внешние credentials на web не передаются.
+BFF и NestJS должны использовать общий непустой DCHAT_AUTH_SECRET длиной не менее
+32 байт. DCHAT_PUBLIC_ORIGIN задаёт публичный адрес BFF. Не пишите его секреты в логи.
+
+Внутренний POST `/api/v1/auth/oauth/google/{availability,start,callback}`
+требует HMAC тела и операции от BFF. Клиенту не передаётся подпись.
+Проверка configuration при отсутствии полей возвращает недоступность Google.
+Start использует DCHAT_NEST_ORGANIZATION_SLUG со стороны BFF и обычное разрешение
+организации регистрации в NestJS. Без slug применяется DCHAT_REGISTRATION_TENANT_ID
+либо единственная подходящая активная организация с активным OWNER или ADMIN.
+
+Google получает только openid email profile. Authorization URL содержит обязательные
+state, nonce и PKCE S256 challenge. Сервер хранит SHA-256 state, nonce и привязки
+браузера, а verifier шифрует AES-GCM с контекстом flow. Срок 600 секунд.
+Условное удаление погашает flow до обмена. При ошибке нужен новый вход.
+Обмен, JWKS и UserInfo используют фиксированные HTTPS endpoints Google,
+общий срок 8 секунд, JSON не более 64 КиБ, без перехода по перенаправлениям.
+Проверяются RS256, kid, iss, aud, exp, nonce и совпадение sub с UserInfo.
+Нужен подтверждённый email. Провайдерские токены не записываются в БД.
+
+Миграция 20261215190000_google_preview добавляет OAuthFlow и AuthIdentity,
+снимает NOT NULL с User.passwordHash. Отсутствие хеша запрещает локальный вход.
+Внешний subject уникален для провайдера, пользователь принадлежит тому же tenant,
+допускается одна привязка Google на пользователя. Существующая привязка имеет
+приоритет. Первичная привязка допускает только единственный ACTIVE аккаунт
+в нужной организации. При неоднозначности или чужой организации вход отклоняется.
+Профиль, пароль, роли и организация при повторном входе не обновляются из Google.
+
+DCHAT_REGISTRATION_APPROVAL=automatic создаёт ACTIVE пользователя.
+При required создаётся INVITED пользователь с внешней identity без activatedAt,
+без пароля и сессии. Даже после изменения политики такой пользователь ожидает
+явной активации. Первый вход после перехода в ACTIVE отмечает активацию.
+Административный интерфейс одобрения сюда не входит. Операции привязки, аудита
+и выдачи сессии используют одну транзакцию. Аудит auth.oauth.google.* содержит
+provider и requestId. Отказ с известным flow записывается для его tenant.
+При отсутствии достоверного tenant запись к произвольной организации не привязывается.
+
+Для изолированной проверки запустите API с `node --import ./apps/api/test/google-mock.mjs apps/api/dist/main.js`
+только с одноразовыми переменными workflow, APP_ORIGIN=http://localhost:13300
+и выделенными PostgreSQL/Redis. Тестовый процесс перехватывает три вызова Google
+и использует локальную подписанную фикстуру на 127.0.0.1:3026. В обычном запуске
+подмены нет. После `node --test apps/api/test/integration.mjs` выполните
+`node --test apps/api/test/google-integration.mjs`. Для браузера нужна чистая
+база и оба web по образцу CI, затем `DCHAT_E2E_EXPIRE=1 node scripts/media-e2e.mjs --bootstrap`.
+Настоящий Google и публичная сеть этой проверкой не покрываются.

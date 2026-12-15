@@ -477,6 +477,15 @@ export function DChatExperience({
 
   const isChecking = auth.status === "checking";
   const isAuthenticatedWelcome = auth.status === "authenticated";
+  const googleLabel = (
+    <>
+      <ProviderGlyph provider="google" />
+      <span>
+        <strong>Google</strong>
+        <small>Войти или зарегистрироваться</small>
+      </span>
+    </>
+  );
   const isPendingAccess = Boolean(pendingAccess) && !isAuthenticatedWelcome;
 
   return (
@@ -732,16 +741,25 @@ export function DChatExperience({
               {providersReady && (providers.google || providers.github) && (
                 <>
                   <div className="welcome-provider-grid">
-                    {providers.google ? (
+                    {providers.google && backendAdapter.startGoogle ? (
+                      <button type="button" className="welcome-provider" disabled={submitting}
+                        onClick={async () => {
+                          setSubmitting(true);
+                          try {
+                            await backendAdapter.startGoogle?.();
+                          } catch {
+                            setAuthError(getFriendlyOAuthError("OAUTH_UNAVAILABLE"));
+                            setSubmitting(false);
+                          }
+                        }}>
+                        {googleLabel}
+                      </button>
+                    ) : providers.google ? (
                       <a
                         className="welcome-provider"
                         href="/api/auth/oauth/google/start?returnTo=%2F"
                       >
-                        <ProviderGlyph provider="google" />
-                        <span>
-                          <strong>Google</strong>
-                          <small>Войти или зарегистрироваться</small>
-                        </span>
+                        {googleLabel}
                       </a>
                     ) : null}
                     {providers.github ? (

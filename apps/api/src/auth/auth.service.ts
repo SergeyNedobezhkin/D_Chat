@@ -12,7 +12,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
-import type { User } from "@prisma/client";
+import type { Prisma, User } from "@prisma/client";
 import * as argon2 from "argon2";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
@@ -54,7 +54,7 @@ export class AuthService {
       },
     });
 
-    if (!user || !(await argon2.verify(user.passwordHash, input.password))) {
+    if (!user?.passwordHash || !(await argon2.verify(user.passwordHash, input.password))) {
       throw new UnauthorizedException("Invalid credentials");
     }
 
@@ -64,14 +64,15 @@ export class AuthService {
   async createSession(
     user: User,
     deviceName?: string,
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<AuthSessionResponse> {
-    if (!await this.prisma.user.findFirst({
+    if (!await db.user.findFirst({
       where: { id: user.id, tenantId: user.tenantId, status: "ACTIVE", tenant: { status: "ACTIVE" } },
       select: { id: true },
     })) throw new UnauthorizedException("Session unavailable");
     const familyId = randomUUID();
     const refresh = this.newRefreshToken();
-    await this.prisma.refreshToken.create({
+    await db.refreshToken.create({
       data: {
         tenantId: user.tenantId,
         userId: user.id,

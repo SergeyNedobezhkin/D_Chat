@@ -84,6 +84,7 @@ enum OutboxStatus {
 }
 
 model Tenant {
+  oauthFlows OAuthFlow[]
   mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid
   slug                    String                               @unique @db.VarChar(64)
@@ -114,13 +115,14 @@ model Tenant {
 }
 
 model User {
+  identities AuthIdentity[]
   mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid
   tenantId                String                               @db.Uuid
   email                   String                               @db.VarChar(320)
   displayName             String                               @db.VarChar(160)
   avatarUrl               String?                              @db.VarChar(2048)
-  passwordHash            String                               @db.VarChar(255)
+  passwordHash            String?                              @db.VarChar(255)
   roles                   UserRole[]                           @default([EMPLOYEE])
   status                  UserStatus                           @default(INVITED)
   tokenVersion            Int                                  @default(0)
@@ -578,4 +580,32 @@ model MediaCleanup {
   retryAt   DateTime @default(now())
 
   @@index([retryAt])
+}
+
+model AuthIdentity {
+  activatedAt DateTime?
+  tenantId String @db.Uuid
+  userId String @db.Uuid
+  provider String @db.VarChar(16)
+  subject String @db.VarChar(255)
+  createdAt DateTime @default(now())
+  user User @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([provider, subject])
+  @@unique([tenantId, userId, provider])
+}
+
+model OAuthFlow {
+  stateHash String @id @db.Char(64)
+  tenantId String @db.Uuid
+  provider String @db.VarChar(16)
+  bindingHash String @db.Char(64)
+  nonceHash String @db.Char(64)
+  verifier String
+  callback String
+  returnTo String
+  expiresAt DateTime
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }

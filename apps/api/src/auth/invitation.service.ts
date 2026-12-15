@@ -376,7 +376,7 @@ export class InvitationService {
               (mode === "existing"
                 ? principal?.userId === user.id &&
                   principal.tenantId === user.tenantId
-                : password !== null &&
+                : password !== null && user.passwordHash !== null &&
                   (await argon2.verify(user.passwordHash, password)));
             if (!replayAllowed) {
               throw this.error(
@@ -563,7 +563,7 @@ export class InvitationService {
         user &&
         (mode === "existing"
           ? principal?.userId === user.id && principal.tenantId === user.tenantId
-          : password !== null &&
+          : password !== null && user.passwordHash !== null &&
             (await argon2.verify(user.passwordHash, password)));
       if (!replayAllowed) {
         throw error;

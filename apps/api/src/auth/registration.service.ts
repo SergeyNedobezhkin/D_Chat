@@ -455,6 +455,8 @@ export class RegistrationService {
   private async issueVerification(user: User, ipAddress: string) {
     this.mail.assertConfigured();
     this.assertInvited(user);
+    const passwordHash = user.passwordHash;
+    if (!passwordHash) throw this.registrationUnavailable();
     await Promise.all([
       this.consumeRateLimit("verify-send-email", "", user.id, 1, 60),
       this.consumeRateLimit("verify-send-ip", ipAddress, "", 12, 60 * 60),
@@ -483,7 +485,7 @@ export class RegistrationService {
           challengeHash,
           tenantId: user.tenantId,
           userId: user.id,
-          passwordHash: user.passwordHash,
+          passwordHash,
           codeHash,
           expiresAt,
         },
@@ -553,7 +555,7 @@ export class RegistrationService {
   }
 
   private async assertMatchingPassword(user: User, password: string) {
-    if (!(await argon2.verify(user.passwordHash, password))) {
+    if (!user.passwordHash || !(await argon2.verify(user.passwordHash, password))) {
       throw this.error(
         409,
         "IDEMPOTENCY_RESULT_UNAVAILABLE",
@@ -568,7 +570,7 @@ export class RegistrationService {
     }
   }
 
-  private async resolveRegistrationTenant(organizationSlug?: string) {
+  async resolveRegistrationTenant(organizationSlug?: string) {
     const administratorOwned = {
       status: "ACTIVE" as const,
       users: {
