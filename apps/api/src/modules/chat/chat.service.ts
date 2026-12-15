@@ -23,6 +23,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import type { MediaObject } from "@prisma/client";
 import { recordingAccess } from "../media/receive-upload";
+import { MediaStorage } from "../media/storage";
 import { mediaView } from "../media/view";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
@@ -61,6 +62,7 @@ export class ChatService {
     private readonly outbox: OutboxService,
     private readonly events: EventEmitter2,
     private readonly config: ConfigService,
+    private readonly storage: MediaStorage,
     private readonly tenantLimits: TenantLimitsService,
   ) {}
 
@@ -817,7 +819,8 @@ export class ChatService {
 
     const kind: MessageKind = input.kind ?? forwardedSource?.kind ?? "TEXT";
     const mediaId = input.mediaId ?? forwardedSource?.mediaId ?? undefined;
-    if (forwardedSource?.mediaId && forwardedSource.chatId !== chatId) {
+    const copying = forwardedSource?.mediaId && forwardedSource.chatId !== chatId ? forwardedSource : null;
+    if (copying && (!input.copyMedia || input.mediaId)) {
       throw new ConflictException({ code: "MEDIA_FORWARD_REQUIRES_COPY", message: "Media must be copied." });
     }
     const purpose = kind === "VIDEO" ? "VIDEO_MESSAGE" : kind === "VOICE" ? "VOICE" : kind === "FILE" ? "ATTACHMENT" : null;
@@ -888,10 +891,24 @@ export class ChatService {
       limits.outboxMaxBacklog,
     );
 
+    const copy = copying && mediaId ? await this.prepareCopy(principal, copying, mediaId, membership.chat) : null;
     let created: Message & { replyTo: Message | null };
     try {
       created = await this.prisma.$transaction(async (transaction) => {
-        if (mediaId) {
+        if (copy && copying) {
+          const source = await this.assertMember(principal, copying.chatId, transaction);
+          const target = await this.assertMember(principal, chatId, transaction);
+          this.checkCopy(source.chat, target.chat);
+          if (!target.canPost) throw new ForbiddenException();
+          const visible = await transaction.message.findFirst({
+            where: { id: copying.id, tenantId: principal.tenantId, deletedAt: null, mediaId,
+              media: { is: { status: "AVAILABLE", purpose: copy.purpose } } },
+          });
+          if (!visible || copy.purpose !== purpose) throw new BadRequestException("INVALID_MEDIA");
+          await transaction.mediaObject.create({ data: copy });
+          await transaction.auditLog.create({data: {tenantId: principal.tenantId, actorId: principal.userId,
+            action: "media.copy", resourceType: "media", resourceId: copy.id, metadata: { chatId, sourceMessageId: copying.id } }});
+        } else if (mediaId) {
           await transaction.$queryRaw`SELECT id FROM "MediaObject"
             WHERE "tenantId" = ${principal.tenantId}::uuid AND id = ${mediaId}::uuid FOR UPDATE`;
           const file = await transaction.mediaObject.findFirst({
@@ -911,7 +928,7 @@ export class ChatService {
             senderId: principal.userId,
             clientMessageId: input.clientMessageId,
             clientMessageHash,
-            mediaId,
+            mediaId: copy?.id ?? mediaId,
             kind,
             text,
             replyToMessageId: input.replyToMessageId,
@@ -976,6 +993,7 @@ export class ChatService {
         return message;
       });
     } catch (error) {
+      if (copy) await this.storage.compensate(copy.objectKey);
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === "P2002"
@@ -1005,6 +1023,33 @@ export class ChatService {
     const localEvent: InternalMessageCreatedEvent = { message: view };
     this.events.emit(INTERNAL_CHAT_EVENTS.MESSAGE_CREATED, localEvent);
     return view;
+  }
+
+  private checkCopy(source: Chat, target: Chat) {
+    if (source.scope !== "INTERNAL" || target.scope !== "INTERNAL" ||
+        source.historyExportDisabled || target.historyExportDisabled) {
+      throw new ForbiddenException({ code: "FORWARD_FORBIDDEN", message: "Media forwarding is disabled." });
+    }
+  }
+
+  private async prepareCopy(principal: AuthPrincipal, message: Message, mediaId: string, target: Chat) {
+    const { tenantId, userId: uploaderId } = principal;
+    const source = await this.assertMember(principal, message.chatId);
+    this.checkCopy(source.chat, target);
+    const file = await this.prisma.mediaObject.findFirst({
+      where: { id: mediaId, tenantId, chatId: message.chatId, status: "AVAILABLE" },
+    });
+    if (!file) throw new NotFoundException("MEDIA_NOT_FOUND");
+    const id = randomUUID();
+    const objectKey = "tenants/" + tenantId + "/conversations/" + target.id + "/" + id;
+    try {
+      await this.storage.copy(file.objectKey, objectKey);
+    } catch (error) {
+      await this.storage.compensate(objectKey);
+      throw error;
+    }
+    const { fileName, size, durationMs, mimeType, purpose } = file;
+    return { tenantId, id, chatId: target.id, uploaderId, objectKey, fileName, size, durationMs, mimeType, purpose };
   }
 
   private async toIdempotentMessageView(

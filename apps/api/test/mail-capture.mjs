@@ -40,6 +40,15 @@ const server = createServer(async (request, response) => {
         return json(response, 403, {});
       }
       if (request.method === "PUT") {
+        const source = request.headers["x-amz-copy-source"];
+        if (source) {
+          const key = "/" + decodeURIComponent(source).replace(/^\//, "");
+          const data = objects.get(key);
+          if (!data) return response.writeHead(404).end();
+          objects.set(url.pathname, Buffer.from(data));
+          response.writeHead(200, {"content-type": "application/xml"}).end("<CopyObjectResult><ETag>copy</ETag></CopyObjectResult>");
+          return;
+        }
         const chunks = [];
         const hash = createHash("sha256");
         for await (const chunk of request) { hash.update(chunk); chunks.push(chunk); }

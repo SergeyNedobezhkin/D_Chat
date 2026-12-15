@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { createReadStream } from "node:fs";
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { DeleteObjectCommand, GetObjectCommand, S3ServiceException, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, S3ServiceException, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 @Injectable()
 export class MediaStorage {
@@ -46,6 +46,22 @@ export class MediaStorage {
     } catch {
       throw new ServiceUnavailableException("MEDIA_STORAGE_UNAVAILABLE");
     } finally { stream.destroy(); }
+  }
+
+  async copy(source: string, key: string) {
+    try {
+      await this.connection().send(new CopyObjectCommand({
+        Bucket: this.bucket, Key: key,
+        CopySource: [this.bucket, ...source.split("/")].map(encodeURIComponent).join("/"),
+      }), { abortSignal: AbortSignal.timeout(120000) });
+    } catch { throw new ServiceUnavailableException("MEDIA_STORAGE_UNAVAILABLE"); }
+  }
+
+  async compensate(key: string) {
+    try {
+      if (await this.prisma.mediaObject.findUnique({ where: { objectKey: key }, select: { id: true } })) return;
+      await this.remove(key);
+    } catch { Logger.error("Media reconciliation required", "MediaStorage"); }
   }
 
   async get(key: string, length: number, range?: { first: number; last: number }) {

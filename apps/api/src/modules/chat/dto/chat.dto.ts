@@ -185,6 +185,10 @@ export class ListChatsQueryDto implements ListChatsQuery {
 
 export class SendMessageDto implements SendMessageRequest {
   @IsOptional()
+  @IsIn([true, false])
+  copyMedia?: boolean;
+
+  @IsOptional()
   @IsUUID()
   mediaId?: string;
 

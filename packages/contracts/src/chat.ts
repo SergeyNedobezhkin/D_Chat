@@ -286,6 +286,7 @@ export interface MessageView {
 }
 
 export interface SendMessageRequest {
+  copyMedia?: boolean;
   mediaId?: string;
   clientMessageId: string;
   kind?: MessageKind;
