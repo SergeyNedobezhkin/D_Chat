@@ -17,6 +17,7 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1190.0",
     "@d-chat/contracts": "file:../../packages/contracts",
     "@fastify/helmet": "^13.1.0",
     "@fastify/rate-limit": "^11.1.0",
@@ -32,9 +33,12 @@
     "@prisma/client": "^6.12.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "argon2": "^0.43.0",
+    "busboy": "^1.6.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.2",
+    "file-type": "^21.3.4",
     "ioredis": "^5.6.1",
+    "mediabunny": "^1.66.7",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
@@ -43,6 +47,7 @@
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.7",
+    "@types/busboy": "^1.5.5",
     "@types/node": "^22.15.30",
     "@types/passport-jwt": "^4.0.1",
     "prisma": "^6.12.0",

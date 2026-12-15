@@ -1,7 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
 const messages = [];
+// S3 test double on the existing disposable capture server. Keep digests only.
+const objects = new Map();
+let pausePut = false;
+let resumePut;
 let failDelivery = false;
 
 function json(response, status, body) {
@@ -21,6 +25,42 @@ async function readJson(request) {
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://mail-capture");
+    if (url.pathname === "/objects" && request.method === "GET") {
+      return json(response, 200, { keys: [...objects.keys()], pending: Boolean(resumePut) });
+    }
+    if (url.pathname === "/objects" && request.method === "PUT") {
+      const control = await readJson(request);
+      pausePut = control.pause === true;
+      if (!pausePut) resumePut?.();
+      if (control.clear) objects.clear();
+      return json(response, 200, {});
+    }
+    if (url.pathname.startsWith("/dchat-test/tenants/")) {
+      if (!request.headers.authorization?.startsWith("AWS4-HMAC-SHA256 ")) {
+        return json(response, 403, {});
+      }
+      if (request.method === "PUT") {
+        const hash = createHash("sha256");
+        for await (const chunk of request) hash.update(chunk);
+        const digest = hash.digest("hex");
+        if (digest !== request.headers["x-amz-content-sha256"]) return json(response, 400, {});
+        objects.set(url.pathname, digest);
+        if (pausePut) {
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, 8000);
+            resumePut = () => { clearTimeout(timer); resolve(); };
+          });
+          resumePut = undefined;
+        }
+        response.writeHead(200).end();
+        return;
+      }
+      if (request.method === "DELETE") {
+        objects.delete(url.pathname);
+        response.writeHead(204).end();
+        return;
+      }
+    }
     if (request.method === "GET" && url.pathname === "/health") {
       return json(response, 200, { status: "ok" });
     }

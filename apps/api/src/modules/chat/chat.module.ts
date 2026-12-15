@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 
 import { OutboxModule } from "../../outbox/outbox.module";
+import { MediaController } from "../media/media.controller";
+import { MediaStorage } from "../media/storage";
 import { ChatController } from "./chat.controller";
 import { ChatService } from "./chat.service";
 import { ConversationPinController } from "./conversation-pin.controller";
@@ -21,6 +23,7 @@ import { PinnedConversationsService } from "./pinned-conversations.service";
   imports: [OutboxModule],
   controllers: [
     ChatController,
+    MediaController,
     PinnedConversationsController,
     NotificationPreferencesController,
     ConversationPinController,
@@ -30,6 +33,7 @@ import { PinnedConversationsService } from "./pinned-conversations.service";
   ],
   providers: [
     ChatService,
+    MediaStorage,
     PinnedConversationsService,
     NotificationPreferencesService,
     ConversationPinService,

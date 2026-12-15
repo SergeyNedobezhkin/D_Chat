@@ -26,6 +26,14 @@ async function bootstrap(): Promise<void> {
     { bufferLogs: true },
   );
 
+  // Defer reading multipart until the access guard and posting checks have run.
+  app.getHttpAdapter().getInstance().addContentTypeParser("multipart/form-data", (request, _payload, done) => {
+    if (request.method !== "POST" || !request.routeOptions.url?.endsWith("/conversations/:chatId/media")) {
+      return done(Object.assign(new Error("Unsupported media type"), { statusCode: 415 }));
+    }
+    done(null, undefined);
+  });
+
   const config = app.get(ConfigService);
   const origins = config
     .getOrThrow<string>("APP_ORIGIN")

@@ -144,3 +144,13 @@ test("media and avatar parsers apply bounded streams before multipart parsing", 
   assert.match(profile, /if \(error instanceof ApiError\) throw error/);
   assert.match(http, /if \(bodyLimitError\) throw bodyLimitError/);
 });
+
+test("multipart accepts a framework request wrapper across runtime boundaries", async () => {
+  const request = multipartRequest(multipartBody("dchat-test", "Привет"), { close: true });
+  const wrapper = {
+    method: request.method, url: request.url, headers: request.headers, body: request.body,
+    toString: () => "[object Request]",
+  };
+  const form = await readMultipartFormData(wrapper, 1024, () => new ApiError(413, "UPLOAD_TOO_LARGE", "Limit"));
+  assert.equal(await form.get("file").text(), "Привет");
+});

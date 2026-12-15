@@ -868,6 +868,70 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
+  const upload = (id, mime, bytes, purpose = "attachment", token = session.tokens.accessToken) => {
+    const form = new FormData();
+    form.set("purpose", purpose);
+    form.set("file", new Blob([bytes], { type: mime }), "Файл " + randomUUID() + ".txt");
+    return fetch(apiBaseUrl + "/conversations/" + id + "/media", {
+      method: "POST", headers: token ? { authorization: "Bearer " + token } : {}, body: form,
+    });
+  };
+
+  await t.test("media refuses unauthorized, foreign, disabled, empty and mislabeled uploads before storage", async () => {
+    const text = "проверка " + randomUUID();
+    assert.equal((await upload(chat.id, "text/plain", text, "attachment", null)).status, 401);
+    assert.equal((await upload(otherChat.id, "text/plain", text)).status, 403);
+    assert.equal((await upload(chat.id, "audio/ogg", text, "voice")).status, 403);
+    assert.equal((await upload(chat.id, "video/mp4", text, "video-message")).status, 403);
+    assert.equal((await upload(chat.id, "text/plain", "")).status, 413);
+    assert.equal((await upload(chat.id, "image/png", text)).status, 415);
+    assert.equal((await upload(chat.id, "text/plain", Buffer.from([0, 255, 0]))).status, 415);
+    assert.deepEqual((await mailRequest("/objects")).keys, []);
+  });
+
+  await t.test("media streams above the JSON body limit and commits metadata and audit together", async () => {
+    const text = randomUUID() + "я".repeat(1024 * 1024);
+    const response = await upload(chat.id, "text/plain", text);
+    const result = await response.json();
+    assert.equal(response.status, 201, JSON.stringify(result));
+    const { upload: file } = result;
+    assert.equal(file.conversationId, chat.id);
+    assert.equal(file.size, Buffer.byteLength(text));
+    assert.equal(file.mimeType, "text/plain");
+    assert.ok(file.fileName.startsWith("Файл "));
+    assert.equal(file.objectKey, undefined);
+    const row = await prisma.mediaObject.findUniqueOrThrow({ where: { id: file.id } });
+    assert.equal(row.uploaderId, user.id);
+    assert.equal(row.tenantId, tenant.id);
+    assert.equal(await prisma.auditLog.count({ where: {
+      tenantId: tenant.id, action: "media.upload", resourceId: file.id,
+    } }), 1);
+    assert.deepEqual((await mailRequest("/objects")).keys, ["/dchat-test/" + row.objectKey]);
+    await mailRequest("/objects", { method: "PUT", body: { clear: true } });
+    await prisma.mediaObject.delete({ where: { id: file.id } });
+  });
+
+  await t.test("media compensates a completed PUT when posting rights change before commit", async () => {
+    const where = { tenantId_chatId_userId: { tenantId: tenant.id, chatId: chat.id, userId: user.id } };
+    const beforeCount = await prisma.mediaObject.count({ where: { tenantId: tenant.id } });
+    await mailRequest("/objects", { method: "PUT", body: { pause: true } });
+    const sending = upload(chat.id, "text/plain", randomUUID());
+    try {
+      for (let i = 0; i < 80 && !(await mailRequest("/objects")).pending; i++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal((await mailRequest("/objects")).keys.length, 1);
+      await prisma.chatMember.update({ where, data: { canPost: false } });
+      await mailRequest("/objects", { method: "PUT", body: { pause: false } });
+      assert.equal((await sending).status, 403);
+      assert.deepEqual((await mailRequest("/objects")).keys, []);
+      assert.equal(await prisma.mediaObject.count({ where: { tenantId: tenant.id } }), beforeCount);
+    } finally {
+      await mailRequest("/objects", { method: "PUT", body: { pause: false, clear: true } });
+      await prisma.chatMember.update({ where, data: { canPost: true } });
+    }
+  });
+
   await t.test("current user matches the authenticated identity", async () => {
     const response = await request("/auth/me", {
       token: session.tokens.accessToken,

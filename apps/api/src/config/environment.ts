@@ -102,6 +102,8 @@ export function validateEnvironment(
   const validated = {
     ...input,
     NODE_ENV: nodeEnv,
+    DCHAT_VOICE_MESSAGES_ENABLED: booleanValue(input.DCHAT_VOICE_MESSAGES_ENABLED, true, "DCHAT_VOICE_MESSAGES_ENABLED"),
+    DCHAT_VIDEO_MESSAGES_ENABLED: booleanValue(input.DCHAT_VIDEO_MESSAGES_ENABLED, true, "DCHAT_VIDEO_MESSAGES_ENABLED"),
     PORT: positiveInteger(input.PORT, 3001, "PORT"),
     API_PREFIX: requiredString(input.API_PREFIX, "API_PREFIX", "api/v1"),
     APP_ORIGIN: allowedOrigins(input.APP_ORIGIN),

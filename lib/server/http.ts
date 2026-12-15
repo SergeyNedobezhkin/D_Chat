@@ -313,7 +313,10 @@ async function withRequestBodyLimit(
     }),
   );
 
-  return new Request(request, {
+  // The Vinext request wrapper is not a native Request in Workers.
+  return new Request(request.url, {
+    method: request.method,
+    headers: { "content-type": request.headers.get("content-type") ?? "" },
     body: limitedBody,
     duplex: "half",
   } as RequestInit & { duplex: "half" });
