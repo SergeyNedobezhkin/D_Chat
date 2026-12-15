@@ -141,6 +141,9 @@ after(async () => {
       await transaction.message.deleteMany({
         where: { tenantId: currentTenant.id },
       });
+      await transaction.mediaObject.deleteMany({
+        where: { tenantId: currentTenant.id },
+      });
       await transaction.operationRequest.deleteMany({
         where: { tenantId: currentTenant.id },
       });
@@ -371,6 +374,61 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       });
     }
     await createChatFixtures();
+  });
+
+  await t.test("media enforces chat, tenant and uploader boundaries and preserves shared references", async () => {
+    const target = await prisma.chat.create({
+      data: { tenantId: tenant.id, createdById: user.id, type: "GROUP", title: "Медиа " + randomUUID() },
+    });
+    const create = (overrides = {}) => prisma.mediaObject.create({ data: {
+      tenantId: tenant.id, chatId: target.id, uploaderId: user.id,
+      objectKey: randomUUID(), fileName: "клип 🎥.webm", mimeType: "video/webm",
+      size: 100 * 1024 * 1024, purpose: "VIDEO_MESSAGE", durationMs: 21600000, ...overrides,
+    } });
+    const media = await create();
+    await assert.rejects(create({ uploaderId: otherUser.id }), { code: "P2003" });
+    await assert.rejects(create({ chatId: otherChat.id }), { code: "P2003" });
+    await assert.rejects(create({ objectKey: media.objectKey }), { code: "P2002" });
+    const attach = (destination, id) => prisma.message.create({ data: {
+      tenantId: destination.tenantId, chatId: destination.id, kind: "VIDEO", mediaId: id,
+    } });
+    await assert.rejects(attach(otherChat, media.id), { code: "P2003" });
+    await assert.rejects(attach(chat, media.id), { code: "P2003" });
+    await attach(target, media.id);
+    await attach(target, media.id);
+    await assert.rejects(prisma.mediaObject.delete({ where: { id: media.id } }), { code: "P2003" });
+    assert.equal(await prisma.message.count({ where: { mediaId: media.id } }), 2);
+    await prisma.chat.delete({ where: { id: target.id } });
+    assert.equal(await prisma.mediaObject.count({ where: { id: media.id } }), 0);
+    assert.equal(await prisma.message.count({ where: { mediaId: media.id } }), 0);
+  });
+
+  await t.test("media checks size, duration, lifecycle and single current avatar", async () => {
+    const create = (overrides = {}) => prisma.mediaObject.create({ data: {
+      tenantId: tenant.id, uploaderId: user.id, objectKey: randomUUID(),
+      fileName: "头像.png", mimeType: "image/png", size: 5242880, purpose: "AVATAR", ...overrides,
+    } });
+    const voice = { purpose: "VOICE", chatId: chat.id, mimeType: "audio/ogg", fileName: "звук.ogg" };
+    for (const [invalid, rule] of [
+      [{ size: 0 }, "size"], [{ size: 5242881 }, "size"],
+      [{ ...voice, size: 26214401 }, "size"],
+      [{ purpose: "ATTACHMENT", chatId: chat.id, size: 104857601 }, "size"],
+      [{ durationMs: 1 }, "duration"], [{ ...voice, durationMs: 0 }, "duration"],
+      [{ ...voice, durationMs: 21600001 }, "duration"],
+      [{ chatId: chat.id }, "scope"], [{ purpose: "ATTACHMENT" }, "scope"],
+      [{ status: "DELETED" }, "deleted"], [{ deletedAt: new Date() }, "deleted"],
+    ]) await assert.rejects(create(invalid), new RegExp("MediaObject_" + rule + "_check"));
+    const recording = await create({ ...voice, size: 26214400, durationMs: 1 });
+    const avatar = await create();
+    await assert.rejects(create(), { code: "P2002" });
+    await assert.rejects(prisma.message.create({ data: {
+      tenantId: tenant.id, chatId: chat.id, kind: "IMAGE", mediaId: avatar.id,
+    } }), { code: "P2003" });
+    await prisma.mediaObject.update({
+      where: { id: avatar.id }, data: { status: "DELETED", deletedAt: new Date() },
+    });
+    const replacement = await create({ size: 1 });
+    await prisma.mediaObject.deleteMany({ where: { id: { in: [recording.id, avatar.id, replacement.id] } } });
   });
 
   await t.test("readiness checks both dependencies", async () => {

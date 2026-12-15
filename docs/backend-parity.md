@@ -22,7 +22,7 @@
 | Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; создание жалобы в UI preview подключено через NestJS-адаптер; `GET /admin/reports` с фильтрами/keyset-пагинацией и `PATCH /admin/reports/:reportId` для OWNER/ADMIN с атомарным review/audit; в preview подключены список, фильтр статуса и решения модератора | Завершено |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
 | Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
-| Вложения и media | Upload/download/delete, avatar | Есть FILE, IMAGE и VOICE. API, VIDEO и метаданных пока нет | Веха 3, [модель на согласовании](media-model.md) |
+| Вложения и media | Upload/download/delete, avatar | Срез 3.1 добавил MediaObject, Message.mediaId и VIDEO. Выдача, загрузка, привязка и UI ещё не подключены | Веха 3, [утверждённая модель](media-model.md) |
 | Звонки | P2P signaling, история, TURN credentials | Нет | Флаг и явное состояние UI на 2–4 недели, перенос первым после переключения |
 | Уведомления | Preferences, subscriptions, Web Push | Глобальные `GET/PATCH /notifications/preferences`: пять boolean-настроек, defaults, tenant/user isolation, сериализация partial updates и атомарный audit; subscriptions и Web Push не перенесены | Push-доставка — отдельный этап |
 | Tenant/RBAC | Tenant-scoped session и membership | Tenant-scoped JWT, RBAC и membership | Сохранить и проверять во всех этапах |
@@ -77,3 +77,9 @@
 В preview доступны создание GROUP и DIRECT по существующим правилам UI, удаление чата, управление участниками GROUP/CHANNEL, поиск и контакты. У DIRECT состав фиксирован. В форме Edge отсутствует отдельный выбор CHANNEL.
 
 В preview доступны внутренние приглашения в чат для OWNER/ADMIN, принятие и подтверждение регистрации. Требуются совпадающие настройки почты web и API и slug организации. При политике required вход через регистрацию отключён до переноса approval.
+
+### Веха 3 · План подключения media
+
+Временное правило preview до tenant-scoped feature flags API. Сервер читает список UUID организаций из DCHAT_MEDIA_PREVIEW_TENANT_IDS. Пустой список запрещает запись всем. Внутри списка действуют независимые DCHAT_VOICE_MESSAGES_ENABLED и DCHAT_VIDEO_MESSAGES_ENABLED, по умолчанию оба включены. Вне списка или при выключенном флаге сервер отклоняет соответствующую операцию, UI отключает кнопку записи. Названия организаций в коде не используются. Это план следующих срезов, без имитации настроек Edge. При появлении tenant-scoped feature flags API удалить allowlist.
+
+Временное ограничение пересылки между чатами — 409 MEDIA_FORWARD_REQUIRES_COPY. Отдельный срез Вехи 3 «Копирование media при пересылке» должен проверить доступ к исходному чату и видимость сообщения, право публикации в целевом чате и ограничения защищённых чатов. Новая копия получает собственный ключ и ID внутри той же организации. Проверить отказ после потери доступа к источнику, повтор запроса без дублей и очистку при сбое.

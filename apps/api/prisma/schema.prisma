@@ -60,6 +60,7 @@ enum MessageKind {
   FILE
   IMAGE
   VOICE
+  VIDEO
 }
 
 enum ConversationNotificationMode {
@@ -83,6 +84,7 @@ enum OutboxStatus {
 }
 
 model Tenant {
+  mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid
   slug                    String                               @unique @db.VarChar(64)
   name                    String                               @db.VarChar(160)
@@ -112,6 +114,7 @@ model Tenant {
 }
 
 model User {
+  mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid
   tenantId                String                               @db.Uuid
   email                   String                               @db.VarChar(320)
@@ -177,6 +180,7 @@ model Invitation {
 }
 
 model Chat {
+  mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid
   tenantId                String                               @db.Uuid
   createdById             String                               @db.Uuid
@@ -306,7 +310,46 @@ model ConversationPin {
   @@index([tenantId, pinnedById])
 }
 
+enum MediaPurpose {
+  ATTACHMENT
+  VOICE
+  VIDEO_MESSAGE
+  AVATAR
+}
+
+enum MediaStatus {
+  AVAILABLE
+  DELETED
+}
+
+model MediaObject {
+  id         String       @id @default(uuid()) @db.Uuid
+  tenantId   String       @db.Uuid
+  chatId     String?      @db.Uuid
+  uploaderId String       @db.Uuid
+  objectKey  String       @unique
+  fileName   String       @db.VarChar(180)
+  mimeType   String       @db.VarChar(255)
+  size       Int
+  durationMs Int?
+  purpose    MediaPurpose
+  status     MediaStatus  @default(AVAILABLE)
+  createdAt  DateTime     @default(now())
+  deletedAt  DateTime?
+  tenant     Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  uploader   User         @relation(fields: [tenantId, uploaderId], references: [tenantId, id], onDelete: NoAction)
+  chat       Chat?        @relation(fields: [tenantId, chatId], references: [tenantId, id], onDelete: Cascade)
+  messages   Message[]
+
+  // Scope, byte limits and one active avatar per uploader are enforced in SQL.
+  @@unique([tenantId, chatId, id])
+  @@index([tenantId, chatId, status, createdAt])
+  @@index([tenantId, uploaderId])
+}
+
 model Message {
+  mediaId                String?           @db.Uuid
+  media                  MediaObject?      @relation(fields: [tenantId, chatId, mediaId], references: [tenantId, chatId, id], onDelete: NoAction, onUpdate: NoAction)
   id                     String            @id @default(uuid()) @db.Uuid
   tenantId               String            @db.Uuid
   chatId                 String            @db.Uuid
@@ -335,6 +378,7 @@ model Message {
 
   @@unique([tenantId, id])
   @@unique([tenantId, chatId, clientMessageId])
+  @@index([tenantId, chatId, mediaId])
   @@index([tenantId, chatId, createdAt(sort: Desc)])
   @@index([tenantId, chatId, createdAt(sort: Desc), id(sort: Desc)], map: "Message_tenantId_chatId_createdAt_id_idx")
   @@index([tenantId, forwardedFromMessageId])

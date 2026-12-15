@@ -810,6 +810,10 @@ export class ChatService {
     }
 
     const kind: MessageKind = input.kind ?? forwardedSource?.kind ?? "TEXT";
+    // VIDEO is reserved until the media binding and preview permissions ship.
+    if (kind === "VIDEO") {
+      throw new BadRequestException("Unsupported message kind");
+    }
     if (forwardedSource && kind === "SYSTEM") {
       throw new BadRequestException({
         code: "INVALID_MESSAGE_KIND",

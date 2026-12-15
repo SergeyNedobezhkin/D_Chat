@@ -10,6 +10,7 @@ export const MESSAGE_KINDS = [
   "FILE",
   "IMAGE",
   "VOICE",
+  "VIDEO",
 ] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
