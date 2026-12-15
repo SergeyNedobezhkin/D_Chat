@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
 const messages = [];
-// S3 test double on the existing disposable capture server. Keep digests only.
+// S3 test double on the existing disposable capture server. Keep test objects in memory until cleanup.
 const objects = new Map();
 let pausePut = false;
 let resumePut;
@@ -40,11 +40,12 @@ const server = createServer(async (request, response) => {
         return json(response, 403, {});
       }
       if (request.method === "PUT") {
+        const chunks = [];
         const hash = createHash("sha256");
-        for await (const chunk of request) hash.update(chunk);
+        for await (const chunk of request) { hash.update(chunk); chunks.push(chunk); }
         const digest = hash.digest("hex");
         if (digest !== request.headers["x-amz-content-sha256"]) return json(response, 400, {});
-        objects.set(url.pathname, digest);
+        objects.set(url.pathname, Buffer.concat(chunks));
         if (pausePut) {
           await new Promise(resolve => {
             const timer = setTimeout(resolve, 8000);
@@ -54,6 +55,14 @@ const server = createServer(async (request, response) => {
         }
         response.writeHead(200).end();
         return;
+      }
+      if (request.method === "GET") {
+        const data = objects.get(url.pathname);
+        if (!data) return response.writeHead(404).end();
+        const match = /^bytes=([0-9]+)-([0-9]+)$/.exec(request.headers.range ?? "");
+        const part = match ? data.subarray(+match[1], +match[2] + 1) : data;
+        if (match) response.setHeader("content-range", "bytes " + match[1] + "-" + match[2] + "/" + data.length);
+        return response.writeHead(match ? 206 : 200, { "content-length": part.length }).end(part);
       }
       if (request.method === "DELETE") {
         objects.delete(url.pathname);

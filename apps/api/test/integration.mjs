@@ -175,6 +175,7 @@ after(async () => {
         where: { tenantId: currentTenant.id },
       });
       await transaction.tenant.delete({ where: { id: currentTenant.id } });
+      await transaction.mediaCleanup.deleteMany({ where: { tenantId: currentTenant.id } });
     });
   }
   await prisma.$disconnect();
@@ -399,6 +400,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     await assert.rejects(prisma.mediaObject.delete({ where: { id: media.id } }), { code: "P2003" });
     assert.equal(await prisma.message.count({ where: { mediaId: media.id } }), 2);
     await prisma.chat.delete({ where: { id: target.id } });
+    assert.equal((await prisma.mediaCleanup.findUniqueOrThrow({ where: { objectKey: media.objectKey } })).tenantId, tenant.id);
     assert.equal(await prisma.mediaObject.count({ where: { id: media.id } }), 0);
     assert.equal(await prisma.message.count({ where: { mediaId: media.id } }), 0);
   });
@@ -930,6 +932,47 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       await mailRequest("/objects", { method: "PUT", body: { pause: false, clear: true } });
       await prisma.chatMember.update({ where, data: { canPost: true } });
     }
+  });
+
+  const mediaRequest = (id, method = "GET", range) => fetch(apiBaseUrl + "/media/" + id, {
+    method, headers: { authorization: "Bearer " + session.tokens.accessToken, ...(range && {range}) },
+  });
+
+  await t.test("private media ranges, invisible links, repeat cleanup and foreign tenant", async () => {
+    const text = randomUUID();
+    const { upload: file } = await (await upload(chat.id, "text/plain", text)).json();
+    const full = await mediaRequest(file.id);
+    assert.equal(full.status, 200);
+    assert.match(full.headers.get("cache-control"), /private.*no-store/);
+    assert.equal(full.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(await full.text(), text);
+    for (const [range, start, end] of [["bytes=2-8",2,8],["bytes=-4",32,35],["bytes=30-",30,35],["bytes=34-99",34,35]]) {
+      const part = await mediaRequest(file.id, "GET", range);
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get("content-range"), "bytes " + start + "-" + end + "/36");
+      assert.equal(await part.text(), text.slice(start, end+1));
+    }
+    for (const value of ["bytes=-0","bytes=36-","bytes=4-1","bytes=0-1,4-5","bytes=-"]) {
+      assert.equal((await mediaRequest(file.id, "GET", value)).status, 416);
+    }
+    const foreign = await prisma.mediaObject.create({ data: {
+      tenantId: otherTenant.id, chatId: otherChat.id, uploaderId: otherUser.id, purpose: "ATTACHMENT",
+      objectKey: randomUUID(), fileName: "foreign.txt", mimeType: "text/plain", size: 2,
+    } });
+    for (const method of ["GET","DELETE"]) assert.equal((await mediaRequest(foreign.id, method)).status, 404);
+    const link = await prisma.message.create({ data: {
+      tenantId: tenant.id, chatId: chat.id, senderId: user.id, kind: "FILE", mediaId: file.id, deletedAt: new Date(),
+    } });
+    assert.equal((await mediaRequest(file.id)).status, 404);
+    assert.equal((await mediaRequest(file.id, "DELETE")).status, 409);
+    await prisma.message.delete({ where: { id: link.id } });
+    for (const deduplicated of [false, true]) {
+      const result = await (await mediaRequest(file.id, "DELETE")).json();
+      assert.deepEqual(result, {deleted: true, storageDeleted: true, deduplicated});
+    }
+    assert.equal((await mediaRequest(file.id)).status, 404);
+    assert.equal(await prisma.auditLog.count({where: {resourceId: file.id, action: "media.delete_orphan"}}), 1);
+    assert.deepEqual((await mailRequest("/objects")).keys, []);
   });
 
   await t.test("current user matches the authenticated identity", async () => {

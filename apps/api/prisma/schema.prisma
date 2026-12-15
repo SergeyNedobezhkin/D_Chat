@@ -570,3 +570,12 @@ model AuditLog {
   @@index([tenantId, actorId, occurredAt(sort: Desc)])
   @@index([tenantId, resourceType, resourceId])
 }
+
+// Intentionally survives deletion of a chat or tenant until S3 confirms removal.
+model MediaCleanup {
+  objectKey String   @id
+  tenantId  String   @db.Uuid
+  retryAt   DateTime @default(now())
+
+  @@index([retryAt])
+}

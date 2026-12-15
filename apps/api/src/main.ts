@@ -53,6 +53,7 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix(config.get<string>("API_PREFIX", "api/v1"));
   app.enableCors({
     credentials: true,
+    exposedHeaders: ["Content-Range", "Accept-Ranges", "Content-Disposition"],
     origin: origins,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
