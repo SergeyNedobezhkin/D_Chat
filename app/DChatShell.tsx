@@ -1,5 +1,7 @@
 "use client";
 
+import { MediaContext, PrivateMedia } from "./PrivateMedia";
+
 import Image from "next/image";
 import {
   Archive,
@@ -963,7 +965,7 @@ function Avatar({
       }`}
     >
       {src ? (
-        <Image src={src} alt="" fill sizes="104px" unoptimized />
+        <PrivateMedia src={src} fallback={initials}>{url => <Image src={url} alt="" fill sizes="104px" unoptimized />}</PrivateMedia>
       ) : (
         initials
       )}
@@ -1007,6 +1009,8 @@ export function DChatShell({
   onRequestSignOut?: () => void;
 }) {
   const readOnly = backendAdapter.kind === "nestjs";
+  const [previewAvatar, setPreviewAvatar] = useState<string | null>(null);
+  const mediaUnavailable = readOnly && !backendAdapter.mediaRequest;
   const [selectedId, setSelectedId] = useState("");
   const [filter, setFilter] = useState<ChatFilter>("all");
   const [query, setQuery] = useState("");
@@ -1307,6 +1311,21 @@ export function DChatShell({
       system: true,
     },
   ];
+  const [recordingAccess, setRecordingAccess] = useState<{id: string; voice: boolean; video: boolean} | null>(null);
+  useEffect(() => {
+    if (!backendAdapter.mediaRequest || selected.source !== "api" || !hasSelectedConversation) return;
+    const controller = new AbortController();
+    const id = selected.id;
+    void backendAdapter.mediaRequest("/conversations/" + id + "/media/access", {signal: controller.signal})
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const data = await response.json() as { voice?: boolean; video?: boolean };
+        if (!controller.signal.aborted) setRecordingAccess({id, voice: data.voice === true, video: data.video === true});
+      }).catch(() => { if (!controller.signal.aborted) setRecordingAccess(null); });
+    return () => controller.abort();
+  }, [backendAdapter, selected.id, selected.source, hasSelectedConversation]);
+  const voiceDisabled = readOnly ? recordingAccess?.id !== selected.id || !recordingAccess.voice : featureFlags.voice_messages === false;
+  const videoDisabled = readOnly ? recordingAccess?.id !== selected.id || !recordingAccess.video : featureFlags.video_messages === false;
   const callRemoteParticipant = callParticipants.find(
     (participant) => participant.userId !== apiViewerId,
   );
@@ -2439,14 +2458,14 @@ export function DChatShell({
         current?.clientNonce === media.clientNonce ? null : current,
       );
       if (dataMode !== "api" || !media.upload?.id) return;
-      void fetch(`/api/media/${encodeURIComponent(media.upload.id)}`, {
+      void (backendAdapter.mediaRequest ?? fetch)(`/api/media/${encodeURIComponent(media.upload.id)}`, {
         method: "DELETE",
         credentials: "same-origin",
         headers: { accept: "application/json" },
         keepalive: true,
       }).catch(() => undefined);
     },
-    [dataMode, pendingMedia],
+    [backendAdapter, dataMode, pendingMedia],
   );
 
   const chooseConversation = (conversationId: string) => {
@@ -2755,9 +2774,9 @@ export function DChatShell({
       showToast("Пересылка отключена администратором пространства");
       return;
     }
-    if (readOnly && (message.sticker || message.media || message.attachment)) {
+    if (readOnly && (message.sticker || (!backendAdapter.mediaRequest && (message.media || message.attachment)))) {
       setMessageMenu(null);
-      showToast("В NestJS preview можно пересылать только текстовые сообщения");
+      showToast("Пересылка этого сообщения пока недоступна");
       return;
     }
     if (
@@ -2832,6 +2851,7 @@ export function DChatShell({
               text: sourceMessage.text,
               clientNonce,
               forwardedFromId: sourceMessage.id,
+              copyMedia: sourceMessage.media || sourceMessage.attachment ? true : undefined,
             })
           : await fetch(
               `/api/conversations/${encodeURIComponent(conversation.id)}/messages`,
@@ -2973,8 +2993,8 @@ export function DChatShell({
       return;
     }
     if (
-      (kind === "voice" && featureFlags.voice_messages === false) ||
-      (kind === "video" && featureFlags.video_messages === false)
+      (kind === "voice" && voiceDisabled) ||
+      (kind === "video" && videoDisabled)
     ) {
       setMediaError(
         kind === "video"
@@ -3187,7 +3207,7 @@ export function DChatShell({
             media.kind === "video" ? "video-message" : "voice",
           );
           formData.append("durationMs", String(Math.max(1, media.durationMs)));
-          const uploadResponse = await fetch(
+          const uploadResponse = await (backendAdapter.mediaRequest ?? fetch)(
             `/api/conversations/${encodeURIComponent(conversationId)}/media`,
             {
               method: "POST",
@@ -3224,7 +3244,12 @@ export function DChatShell({
               : current,
           );
         }
-        const messageResponse = await fetch(
+        const messageResponse = backendAdapter.sendMessage
+          ? await backendAdapter.sendMessage(conversationId, {
+              kind: media.kind, text: "", clientNonce: media.clientNonce, mediaId: mediaUpload.id,
+              replyToId: replyingTo && !replyingTo.id.startsWith("local-") ? replyingTo.id : undefined,
+            })
+          : await fetch(
           `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
           {
             method: "POST",
@@ -3385,7 +3410,7 @@ export function DChatShell({
         const formData = new FormData();
         formData.append("file", uploadFile, uploadFile.name);
         formData.append("purpose", "attachment");
-        const uploadResponse = await fetch(
+        const uploadResponse = await (backendAdapter.mediaRequest ?? fetch)(
           `/api/conversations/${encodeURIComponent(conversationId)}/media`,
           {
             method: "POST",
@@ -3411,7 +3436,12 @@ export function DChatShell({
           );
         }
         uploadedMediaId = uploadPayload.upload.id;
-        const messageResponse = await fetch(
+        const messageResponse = backendAdapter.sendMessage
+          ? await backendAdapter.sendMessage(conversationId, {
+              kind: "file", text: caption || attachment.file.name, clientNonce, mediaId: uploadPayload.upload.id,
+              replyToId: replyingTo && !replyingTo.id.startsWith("local-") ? replyingTo.id : undefined,
+            })
+          : await fetch(
           `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
           {
             method: "POST",
@@ -3486,7 +3516,7 @@ export function DChatShell({
       showToast("Файл отправлен");
     } catch (error) {
       if (uploadedMediaId) {
-        void fetch(`/api/media/${encodeURIComponent(uploadedMediaId)}`, {
+        void (backendAdapter.mediaRequest ?? fetch)(`/api/media/${encodeURIComponent(uploadedMediaId)}`, {
           method: "DELETE",
           credentials: "same-origin",
           headers: { accept: "application/json" },
@@ -4980,7 +5010,7 @@ export function DChatShell({
   };
 
   const openConversationResources = async (panel: "files" | "links") => {
-    if (readOnly) return;
+    if (mediaUnavailable) return;
     setResourcePanel(panel);
     setResourceLoading(true);
     setResourceError("");
@@ -4988,7 +5018,7 @@ export function DChatShell({
     setConversationLinks([]);
     try {
       if (dataMode === "api" && selected.source === "api") {
-        const response = await fetch(
+        const response = await (backendAdapter.mediaRequest ?? fetch)(
           `/api/conversations/${encodeURIComponent(selected.id)}/media`,
           {
             credentials: "same-origin",
@@ -5569,7 +5599,7 @@ export function DChatShell({
     event?.preventDefault();
     if (
       readOnly &&
-      (!backendAdapter.sendMessage || overrideText !== undefined || pendingAttachment)
+      (!backendAdapter.sendMessage || overrideText !== undefined || (pendingAttachment && mediaUnavailable))
     ) {
       return;
     }
@@ -5729,6 +5759,7 @@ export function DChatShell({
   };
 
   return (
+    <MediaContext.Provider value={backendAdapter.mediaRequest}>
     <main className="dchat-viewport">
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />
@@ -5978,7 +6009,7 @@ export function DChatShell({
                       color="blue"
                       size="medium"
                       online={online}
-                      src={viewerProfile?.avatarUrl}
+                      src={readOnly ? previewAvatar : viewerProfile?.avatarUrl}
                       presenceState={viewerProfile?.presenceState}
                       statusEmoji={viewerProfile?.statusEmoji}
                       accentColor={viewerProfile?.accentColor}
@@ -6055,7 +6086,7 @@ export function DChatShell({
                   color="blue"
                   size="small"
                   online={online}
-                  src={viewerProfile?.avatarUrl}
+                  src={readOnly ? previewAvatar : viewerProfile?.avatarUrl}
                   presenceState={viewerProfile?.presenceState}
                   statusEmoji={viewerProfile?.statusEmoji}
                   accentColor={viewerProfile?.accentColor}
@@ -6486,6 +6517,7 @@ export function DChatShell({
                           <p>{message.text}</p>
                         ) : null}
 
+                        <PrivateMedia src={message.media?.url ?? message.attachment?.url}>{url => <>
                         {message.media?.kind === "voice" && (
                           <div className="voice-message">
                             <span className="voice-orb" aria-hidden="true">
@@ -6494,7 +6526,7 @@ export function DChatShell({
                             <audio
                               controls
                               preload="metadata"
-                              src={message.media.url}
+                              src={url}
                               aria-label={`Голосовое сообщение от ${message.author}`}
                             />
                             <small>
@@ -6507,27 +6539,27 @@ export function DChatShell({
 
                         {message.media?.kind === "video" && (
                           <VideoNote
-                            src={message.media.url}
+                            src={url}
                             durationMs={message.media.durationMs}
                             author={message.author}
                           />
                         )}
 
                         {message.attachment?.kind === "image" &&
-                        message.attachment.url ? (
+                        url ? (
                           <button
                             type="button"
                             className="photo-message"
                             onClick={() =>
                               setMediaPreview({
-                                url: message.attachment!.url!,
+                                url: url,
                                 name: message.attachment!.name,
                               })
                             }
                             aria-label={`Открыть фото ${message.attachment.name}`}
                           >
                             <Image
-                              src={message.attachment.url}
+                              src={url}
                               alt={message.attachment.name}
                               width={640}
                               height={480}
@@ -6539,7 +6571,7 @@ export function DChatShell({
                         ) : message.attachment ? (
                           <a
                             className="attachment-card"
-                            href={message.attachment.url}
+                            href={url} download={readOnly ? message.attachment.name : undefined}
                             target="_blank"
                             rel="noreferrer"
                             aria-label={`Открыть файл ${message.attachment.name}`}
@@ -6551,13 +6583,15 @@ export function DChatShell({
                               <strong>{message.attachment.name}</strong>
                               <small>{message.attachment.meta}</small>
                             </span>
-                            {message.attachment.url ? (
+                            {url ? (
                               <ExternalLink size={16} />
                             ) : (
                               <ChevronRight size={16} />
                             )}
                           </a>
                         ) : null}
+
+                        </>}</PrivateMedia>
 
                         <span className="message-meta">
                           <time>{message.time}</time>
@@ -6722,7 +6756,7 @@ export function DChatShell({
               ref={fileInputRef}
               className="visually-hidden"
               type="file"
-              disabled={readOnly}
+              disabled={mediaUnavailable}
               accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.gif,.webp,.mp3,.mp4,.webm"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -7190,7 +7224,7 @@ export function DChatShell({
               <IconButton
                 label="Прикрепить файл"
                 disabled={
-                  readOnly || attachmentUploading || attachmentProcessing || selected.canPost === false
+                  mediaUnavailable || attachmentUploading || attachmentProcessing || selected.canPost === false
                 }
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -7230,14 +7264,13 @@ export function DChatShell({
                     recordingRequestKind === "video"
                   }
                   disabled={
-                    readOnly ||
-                    featureFlags.video_messages === false ||
+                    videoDisabled ||
                     selected.canPost === false ||
                     mediaUploading ||
                     Boolean(recordingKind || recordingRequestKind)
                   }
                   className={
-                    featureFlags.video_messages === false ? "feature-off" : ""
+                    videoDisabled ? "feature-off" : ""
                   }
                   onClick={() => void startMediaRecording("video")}
                 >
@@ -7264,8 +7297,7 @@ export function DChatShell({
                   }
                   active={recordingKind === "voice"}
                   disabled={Boolean(
-                    readOnly ||
-                      featureFlags.voice_messages === false ||
+                    voiceDisabled ||
                       selected.canPost === false ||
                       mediaUploading ||
                       recordingRequestKind ||
@@ -7534,7 +7566,7 @@ export function DChatShell({
           <section className="context-section context-links">
             <button
               type="button"
-              disabled={readOnly}
+              disabled={mediaUnavailable}
               onClick={() => void openConversationResources("files")}
             >
               <span className="context-icon violet">
@@ -7552,7 +7584,7 @@ export function DChatShell({
             </button>
             <button
               type="button"
-              disabled={readOnly}
+              disabled={mediaUnavailable}
               onClick={() => void openConversationResources("links")}
             >
               <span className="context-icon mint">
@@ -7870,11 +7902,12 @@ export function DChatShell({
               ) : resourcePanel === "files" ? (
                 conversationMedia.length > 0 ? (
                   conversationMedia.map((resource) => (
-                    <article className="resource-media-card" key={resource.id}>
+                    <PrivateMedia key={resource.messageId} src={resource.url}>{url => (
+                    <article className="resource-media-card">
                       <div className="resource-preview">
                         {resource.mimeType.startsWith("image/") ? (
                           <Image
-                            src={resource.url}
+                            src={url}
                             alt=""
                             width={160}
                             height={112}
@@ -7885,7 +7918,7 @@ export function DChatShell({
                             controls
                             playsInline
                             preload="metadata"
-                            src={resource.url}
+                            src={url}
                             aria-label={`Видео ${resource.fileName}`}
                           />
                         ) : resource.mimeType.startsWith("audio/") ? (
@@ -7909,13 +7942,13 @@ export function DChatShell({
                           <audio
                             controls
                             preload="metadata"
-                            src={resource.url}
+                            src={url}
                             aria-label={`Аудио ${resource.fileName}`}
                           />
                         )}
                       </div>
                       <a
-                        href={resource.url}
+                        href={url} download={readOnly ? resource.fileName : undefined}
                         target="_blank"
                         rel="noreferrer"
                         aria-label={`Открыть ${resource.fileName}`}
@@ -7927,6 +7960,7 @@ export function DChatShell({
                         )}
                       </a>
                     </article>
+                    )}</PrivateMedia>
                   ))
                 ) : (
                   <div className="directory-state">
@@ -8477,6 +8511,7 @@ export function DChatShell({
         onClose={closeSettings}
         onSaved={handleProfileSaved}
         onNameSaved={setProfileName}
+        onAvatarSaved={setPreviewAvatar}
         onSignOut={onRequestSignOut}
       />
 
@@ -8975,8 +9010,7 @@ export function DChatShell({
                 (readOnly &&
                   Boolean(
                     activeMenuMessage.sticker ||
-                      activeMenuMessage.media ||
-                      activeMenuMessage.attachment,
+                      (!backendAdapter.mediaRequest && (activeMenuMessage.media || activeMenuMessage.attachment)),
                   ))
               }
               onClick={() => beginForward(activeMenuMessage)}
@@ -9059,5 +9093,6 @@ export function DChatShell({
         </button>
       </nav>
     </main>
+    </MediaContext.Provider>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { PrivateMedia } from "./PrivateMedia";
+
 import Image from "next/image";
 import {
   Bell,
@@ -150,6 +152,7 @@ const dialogFocusableSelector = [
 export function ProfileSettingsDialog({
   backendAdapter,
   onNameSaved,
+  onAvatarSaved,
   open,
   profile,
   authMethod,
@@ -159,6 +162,7 @@ export function ProfileSettingsDialog({
 }: {
   backendAdapter: BackendAdapter;
   onNameSaved: (name: string) => void;
+  onAvatarSaved: (url: string | null) => void;
   open: boolean;
   profile: ProfileModel | null;
   authMethod: "sites" | "session";
@@ -179,6 +183,7 @@ export function ProfileSettingsDialog({
   });
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [avatarVersion, setAvatarVersion] = useState(0);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [notificationCapability, setNotificationCapability] =
@@ -244,6 +249,7 @@ export function ProfileSettingsDialog({
         if (basicProfile) {
           setBasic(basicProfile);
           onNameSaved(basicProfile.displayName);
+          onAvatarSaved(basicProfile.avatarUrl);
         }
         if (profileResponse?.ok) {
           const payload = (await profileResponse.json()) as {
@@ -309,7 +315,7 @@ export function ProfileSettingsDialog({
     };
     void load();
     return () => controller.abort();
-  }, [backendAdapter, onNameSaved, onSaved, open, preview]);
+  }, [backendAdapter, onAvatarSaved, onNameSaved, onSaved, open, preview]);
 
   useEffect(() => {
     if (
@@ -409,6 +415,23 @@ export function ProfileSettingsDialog({
         ? { ...current, settings: { ...current.settings, [key]: value } }
         : current,
     );
+
+  async function changePreviewAvatar(file?: File) {
+    if (!backendAdapter.mediaRequest || !basic || avatarBusy) return;
+    const body = new FormData();
+    if (file) body.append("file", file);
+    setAvatarBusy(true);
+    setError("");
+    try {
+      const result = await backendAdapter.mediaRequest("/profile/avatar", file ? {method:"POST",body} : {method:"DELETE"});
+      if (!result.ok) throw new Error();
+      const { profile } = await result.json() as {profile: BasicProfile};
+      setBasic(current => current && {...current, avatarUrl: profile.avatarUrl});
+      onAvatarSaved(profile.avatarUrl);
+      setAvatarVersion(version => version + 1);
+    } catch { setError("Не удалось изменить фото. Выберите JPEG, PNG, GIF или WebP до 5 МБ."); }
+    finally { setAvatarBusy(false); }
+  }
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
@@ -745,6 +768,23 @@ export function ProfileSettingsDialog({
             <div className="settings-scroll">
               {basic && tab === "profile" && (
                 <div className="settings-fields profile-primary-fields">
+                  <div className="profile-editor-hero">
+                    <div className="profile-avatar-preview">
+                      <PrivateMedia key={avatarVersion} src={basic.avatarUrl} fallback={basic.displayName.slice(0, 1)}>
+                        {url => <Image src={url} alt="Фото профиля" width={96} height={96} unoptimized />}
+                      </PrivateMedia>
+                    </div>
+                    <div className="avatar-actions">
+                      <input ref={avatarInputRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp"
+                        onChange={event => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file) void changePreviewAvatar(file);
+                        }} />
+                      <button type="button" disabled={avatarBusy} onClick={() => avatarInputRef.current?.click()}>Выбрать фото</button>
+                      {basic.avatarUrl && <button type="button" disabled={avatarBusy} onClick={() => void changePreviewAvatar()}>Удалить фото</button>}
+                    </div>
+                  </div>
                   <label>
                     <span>Имя и фамилия</span>
                     <input

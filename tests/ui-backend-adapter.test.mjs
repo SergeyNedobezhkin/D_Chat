@@ -95,7 +95,7 @@ test("session and workspace loading use the adapter with Edge and read-only guar
   assert.match(shell, /backendAdapter\.getWorkspace\(\s*controller\.signal,\s*notificationConversationId \?\? undefined,/u);
   assert.match(shell, /backendAdapter\.getMessages\(/u);
   assert.match(shell, /const readOnly = backendAdapter\.kind === "nestjs"/u);
-  assert.match(shell, /if \(readOnly\) return;/u);
+  assert.match(shell, /if \(mediaUnavailable\) return;/u);
   assert.doesNotMatch(shell, /fetch\("\/api\/bootstrap"/u);
 });
 
@@ -543,10 +543,10 @@ test("NestJS text messages reuse clientMessageId and keep unsupported mutations 
   const shell = await source("app/DChatShell.tsx");
   assert.match(shell, /backendAdapter\.sendMessage\(conversationId, \{ text, clientNonce, replyToId \}\)/u);
   assert.match(shell, /\(!readOnly \|\| Boolean\(backendAdapter\.sendMessage\)\)/u);
-  assert.match(shell, /readOnly \|\| attachmentUploading/u);
-  assert.match(shell, /type="file"\s+disabled=\{readOnly\}/u);
-  assert.match(shell, /overrideText !== undefined \|\| pendingAttachment/u);
-  assert.match(shell, /if \(readOnly\) return;/u);
+  assert.match(shell, /mediaUnavailable \|\| attachmentUploading/u);
+  assert.match(shell, /type="file"\s+disabled=\{mediaUnavailable\}/u);
+  assert.match(shell, /overrideText !== undefined \|\| \(pendingAttachment && mediaUnavailable\)/u);
+  assert.match(shell, /if \(mediaUnavailable\) return;/u);
 });
 
 test("NestJS read receipts use bearer JSON and retain the guarded Edge fallback", async (t) => {
@@ -789,9 +789,9 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
   const backend = await source("app/backend.ts");
   const shell = await source("app/DChatShell.tsx");
   assert.match(backend, /message_forwarding: true/u);
-  assert.match(shell, /backendAdapter\.sendMessage\(conversation\.id, \{\s*text: sourceMessage\.text,\s*clientNonce,\s*forwardedFromId: sourceMessage\.id,\s*\}\)/u);
+  assert.match(shell, /backendAdapter\.sendMessage\(conversation\.id, \{\s*text: sourceMessage\.text,\s*clientNonce,\s*forwardedFromId: sourceMessage\.id,\s*copyMedia: sourceMessage\.media \|\| sourceMessage\.attachment \? true : undefined,\s*\}\)/u);
   assert.match(shell, /forwardedFromId: sourceMessage\.id,\s*clientNonce/u);
-  assert.match(shell, /readOnly && \(message\.sticker \|\| message\.media \|\| message\.attachment\)/u);
+  assert.match(shell, /readOnly && \(message\.sticker \|\| \(!backendAdapter\.mediaRequest && \(message\.media \|\| message\.attachment\)\)\)/u);
 });
 
 test("NestJS message reports use bearer nonce and retain the guarded Edge fallback", async (t) => {
@@ -1101,4 +1101,41 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
     "/api/v1/admin/reports/report_" + id,
     "/api/v1/admin/users/" + id,
   ]);
+});
+
+test("preview media sends purpose before file and uses the private adapter for recording and attachment", async t => {
+  const {createBackendAdapter} = await loadBackend();
+  const id = crypto.randomUUID();
+  const mediaId = crypto.randomUUID();
+  const nonce = crypto.randomUUID();
+  const media = {id:mediaId,url:"/api/v1/media/"+mediaId,purpose:"video-message"};
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({user,tokens:tokens("access","refresh")});
+    assert.equal(init.headers.authorization,"Bearer access");
+    assert.equal(init.credentials,"omit");
+    if (url.endsWith("/media")) {
+      assert.deepEqual([...init.body.keys()],["purpose","durationMs","file"]);
+      assert.equal(init.body.get("file").name,"ролик.webm");
+      return Response.json({upload:media});
+    }
+    if (url.endsWith("/messages")) {
+      assert.deepEqual(JSON.parse(init.body),{clientMessageId:nonce,kind:"VIDEO",mediaId,text:""});
+      return Response.json({id:crypto.randomUUID(),chatId:id,senderId:user.id,kind:"VIDEO",media});
+    }
+    assert.equal(url,media.url);
+    return new Response("video");
+  });
+  const api=createBackendAdapter("nestjs",{organizationSlug:"sample"});
+  await api.login({email:user.email,password:"example"});
+  const form=new FormData();
+  form.set("file",new Blob(["video"]),"ролик.webm");
+  form.set("purpose","video-message");
+  form.set("durationMs","345");
+  await api.mediaRequest("/api/conversations/"+id+"/media",{method:"POST",body:form});
+  const result=await (await api.sendMessage(id,{clientNonce:nonce,kind:"video",mediaId,text:""})).json();
+  assert.equal(result.message.kind,"video");
+  assert.deepEqual(result.message.media,media);
+  assert.equal(await (await api.mediaRequest(media.url)).text(),"video");
+  assert.throws(()=>api.mediaRequest("https://example.test/api/media/"+mediaId),/Unsupported/);
+  assert.equal(createBackendAdapter("edge").mediaRequest,undefined);
 });

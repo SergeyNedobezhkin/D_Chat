@@ -40,6 +40,7 @@ export type BasicProfile = {
 };
 
 export interface BackendAdapter {
+  mediaRequest?(path: string, init?: RequestInit): Promise<Response>;
   createChat?(title: string, type: "DIRECT" | "GROUP", memberIds: string[], clientNonce: string): Promise<Response>;
   deleteChat?(id: string): Promise<Response>;
   addMember?(chatId: string, userId: string): Promise<Response>;
@@ -83,6 +84,9 @@ export interface BackendAdapter {
     input: {
       text: string;
       clientNonce: string;
+      kind?: "file" | "voice" | "video";
+      mediaId?: string;
+      copyMedia?: boolean;
       replyToId?: string;
       forwardedFromId?: string;
     },
@@ -148,16 +152,17 @@ type NestParticipant = {
 type NestReply = {
   id: string;
   senderId: string | null;
-  kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE";
+  kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE" | "VIDEO";
   text: string | null;
   deletedAt: string | null;
 };
 
 type NestMessage = {
+  media?: import("@d-chat/contracts").MediaView;
   id: string;
   chatId: string;
   senderId: string | null;
-  kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE";
+  kind: "TEXT" | "SYSTEM" | "FILE" | "IMAGE" | "VOICE" | "VIDEO";
   text: string | null;
   replyToMessageId: string | null;
   replyTo?: NestReply | null;
@@ -434,7 +439,8 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
             ? "text"
             : message.kind === "VOICE"
               ? "voice"
-              : "file",
+              : message.kind === "VIDEO" ? "video" : "file",
+      media: message.deletedAt ? undefined : message.media,
       body: message.deletedAt ? "Сообщение удалено" : (message.text ?? "Вложение"),
       status: message.deletedAt ? "deleted" : message.editedAt ? "edited" : "visible",
       createdAt: message.createdAt,
@@ -768,6 +774,27 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     getMessages(conversationId, cursor, limit) {
       return messagePage(conversationId, cursor, limit);
     },
+    mediaRequest(path, init = {}) {
+      const route = path.replace(/^\/api(?:\/v1)?\//, "/");
+      if (!/^\/(?:conversations\/[a-f0-9-]+\/media(?:\/access)?|media\/[a-f0-9-]+|users\/[a-f0-9-]+\/avatar|profile\/avatar)$/i.test(route)) {
+        throw new Error("Unsupported media endpoint");
+      }
+      if (init.body instanceof FormData) {
+        const original = init.body;
+        const form = new FormData();
+        for (const key of ["purpose", "durationMs", "file"]) {
+          const value = original.get(key);
+          // MediaRecorder may include an unquoted codec list in the multipart MIME.
+          if (value instanceof File && value.type.includes(";")) {
+            form.append(key, value.slice(0, value.size, value.type.split(";")[0]), value.name);
+          } else if (value !== null) {
+            form.append(key, value);
+          }
+        }
+        return request(route, { ...init, body: form });
+      }
+      return request(route, init);
+    },
     async sendMessage(conversationId, input) {
       const response = await request(
         `/chats/${encodeURIComponent(conversationId)}/messages`,
@@ -778,6 +805,9 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
             JSON.stringify({
               text: input.text,
               clientMessageId: input.clientNonce,
+              kind: input.kind?.toUpperCase(),
+              mediaId: input.mediaId,
+              copyMedia: input.copyMedia,
               replyToMessageId: input.replyToId,
               forwardedFromMessageId: input.forwardedFromId,
             }),

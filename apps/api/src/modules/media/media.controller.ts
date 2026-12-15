@@ -29,6 +29,12 @@ export class MediaController {
     private readonly storage: MediaStorage,
   ) {}
 
+  @Get("access")
+  async access(@CurrentUser() user: AuthPrincipal, @Param("chatId", ParseUUIDPipe) chatId: string) {
+    await this.chats.assertMember(user, chatId);
+    return recordingAccess(this.config, user.tenantId);
+  }
+
   @Get()
   async list(@CurrentUser() user: AuthPrincipal, @Param("chatId", ParseUUIDPipe) chatId: string) {
     await this.chats.assertMember(user, chatId);
