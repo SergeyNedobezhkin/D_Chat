@@ -67,13 +67,15 @@ function Console({ viewer, request }: {
   const [resolution, setResolution] = useState<ResolveRequest | null>(null);
   const [link, setLink] = useState("");
   const saving = useRef(false);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ limit: "30" });
     if (filter.query) params.set(section === "audit" ? "action" : "q", filter.query);
     if (filter.role) params.set("role", filter.role);
-    if (filter.status) params.set("status", filter.status);
+    if (section === "users" && filter.status === "pending") params.set("approval", "pending");
+    else if (filter.status) params.set("status", filter.status);
     if (cursor) params.set("cursor", cursor);
     const signal = controller.signal;
     const path = section === "invitations" ? "/invitations" : `/admin/${section}`;
@@ -88,7 +90,9 @@ function Console({ viewer, request }: {
       } else {
         const page = data as ListAdminReportsResponse | ListAdminAuditResponse | ListAdminUsersResponse;
         if ("reports" in page) setReports(old => cursor ? [...old, ...page.reports] : page.reports);
-        if ("users" in page) setUsers(old => cursor ? [...old, ...page.users] : page.users);
+        if ("users" in page) setUsers(old => cursor
+          ? Array.from(new Map([...old, ...page.users].map(user => [user.id, user])).values())
+          : page.users);
         if ("entries" in page) setEntries(old => cursor ? [...old, ...page.entries] : page.entries);
         setNext(page.cursor);
       }
@@ -100,6 +104,7 @@ function Console({ viewer, request }: {
   }, [request, section, filter, cursor]);
 
   function reload(changes: Partial<typeof filter> = {}) {
+    setNotice("");
     setError("");
     setLoading(true);
     setCursor("");
@@ -110,11 +115,16 @@ function Console({ viewer, request }: {
   async function mutate(path: string, method: "PATCH" | "DELETE" | "POST", body?: object) {
     if (saving.current) return;
     saving.current = true;
+    setNotice("");
     setBusy(true);
     setError("");
     try {
       const result = await request(path, { method, body: body && JSON.stringify(body) });
       if (!result.ok) throw new Error();
+      if (body && "approve" in body) {
+        const data = await result.json() as { user?: AdminUserView };
+        if (data.user?.status !== "ACTIVE" || path !== "/admin/users/" + data.user.id) throw new Error();
+      }
       if (method === "POST") {
         const data = await result.json() as { invitation: { inviteUrl: string } };
         setLink(data.invitation.inviteUrl);
@@ -122,6 +132,7 @@ function Console({ viewer, request }: {
       if (method === "DELETE") setLink("");
       setResolution(null);
       reload();
+      if (body && "approve" in body) setNotice("Заявка одобрена. Пользователь может повторить вход.");
     } catch {
       setError("Не удалось сохранить изменение. Обновите список и проверьте права.");
     } finally {
@@ -146,6 +157,7 @@ function Console({ viewer, request }: {
             }}>{sections[key]}</button>
         ))}
       </nav>
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error} <button onClick={() => reload()}>Повторить загрузку</button></p>}
       {section === "reports" && <ReportsSection {...shared} reports={reports}
         status={filter.status} busyKey={busy ? "saving" : null}
@@ -160,6 +172,7 @@ function Console({ viewer, request }: {
           <input aria-label="Поиск" placeholder="Имя или email" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
           <select aria-label="Статус" value={filter.status} onChange={event => reload({ status: event.target.value })}>
             <option value="">Все статусы</option>
+            {section === "users" && <option value="pending">Ожидают одобрения</option>}
             {Object.entries(section === "users" ? statuses : invitationStates).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
           </select>
           {section === "users" && <select aria-label="Роль" value={filter.role} onChange={event => reload({ role: event.target.value })}>
@@ -194,7 +207,7 @@ function Console({ viewer, request }: {
             }}>Отозвать</button>}
           </article>
         ))}
-        {!loading && !(section === "users" ? users : invites).length && <p>Ничего не найдено</p>}
+        {!loading && !(section === "users" ? users : invites).length && <p>{filter.status === "pending" ? "Нет заявок на одобрение" : "Ничего не найдено"}</p>}
       </>}
       {next && !loading && <button className={styles.primaryButton} disabled={busy} onClick={() => {
         setLoading(true);
@@ -216,9 +229,20 @@ function UserRow({ user, owner, disabled, save }: {
   const [selected, setSelected] = useState(user.roles);
   const [status, setStatus] = useState(user.status);
   const changed = selected.length !== user.roles.length || selected.some(role => !user.roles.includes(role));
+  if (user.status === "INVITED" && user.oauthApproval?.eligible) {
+    const providers = user.oauthApproval.providers.map(p => p === "github" ? "GitHub" : "Google").join(", ");
+    return <article className={styles.previewBar}>
+      <strong>{user.displayName}</strong><span>{user.email}</span>
+      <span>{providers}</span>
+      <span>{user.roles.map(role => roles[role]).join(", ")}</span>
+      <button disabled={disabled} onClick={() => {
+        if (window.confirm("Одобрить вход через " + providers + " для " + user.email + "?")) save({ approve: "oauth" });
+      }}>Одобрить</button>
+    </article>;
+  }
   return <article className={styles.previewBar}>
     <strong>{user.displayName}</strong><span>{user.email}</span>
-    <select aria-label={"Статус " + user.email} value={status} disabled={disabled}
+    <select aria-label={"Статус " + user.email} value={status} disabled={disabled || user.status === "INVITED"}
       onChange={event => setStatus(event.target.value as AdminUserView["status"])}>
       {Object.entries(statuses).map(([code, label]) => <option key={code} value={code} disabled={code === "INVITED"}>{label}</option>)}
     </select>

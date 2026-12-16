@@ -23,6 +23,8 @@ import {
 import type { ListAdminUsersQueryDto } from "./dto/list-admin-users.dto";
 import type { UpdateAdminUserDto } from "./dto/update-admin-user.dto";
 
+import { approvalDecision, approvalView, pendingOAuth } from "./approval";
+
 const adminUserSelect = {
   id: true,
   email: true,
@@ -53,6 +55,10 @@ export class AdminUsersService {
     const conditions: Prisma.UserWhereInput[] = [
       { tenantId: principal.tenantId },
     ];
+    if (input.approval) {
+      if (input.status && input.status !== "INVITED") throw new BadRequestException("Invalid approval filter");
+      conditions.push(pendingOAuth(principal.tenantId));
+    }
     if (input.status) conditions.push({ status: input.status });
     if (input.role) conditions.push({ roles: { has: input.role } });
     if (input.q) {
@@ -74,14 +80,22 @@ export class AdminUsersService {
 
     const rows = await this.prisma.user.findMany({
       where: { AND: conditions },
-      select: adminUserSelect,
+      select: {
+        ...adminUserSelect,
+        identities: input.approval ? {
+          where: { tenantId: principal.tenantId, activatedAt: null },
+          select: { provider: true, activatedAt: true },
+        } : false,
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: input.limit + 1,
     });
     const page = rows.slice(0, input.limit);
     const last = page.at(-1);
     return {
-      users: page.map(toAdminUser),
+      users: page.map(row => input.approval
+        ? { ...toAdminUser(row), oauthApproval: approvalView(row.identities) }
+        : toAdminUser(row)),
       cursor:
         rows.length > input.limit && last
           ? encodeCursor("user", last.createdAt, last.id)
@@ -95,14 +109,18 @@ export class AdminUsersService {
     input: UpdateAdminUserDto,
     correlationId: string,
   ): Promise<UpdateAdminUserResponse> {
-    if (input.roles === undefined && input.status === undefined) {
+    if (!input.approve && input.roles === undefined && input.status === undefined) {
       throw new BadRequestException({
         code: "INVALID_BODY",
-        message: "At least one of roles or status is required.",
+        message: "Specify roles, status or approval.",
       });
     }
 
     return this.prisma.$transaction(async (transaction) => {
+      const tenants = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Tenant" WHERE id = ${principal.tenantId}::uuid AND status = 'ACTIVE' FOR SHARE
+      `;
+      if (!tenants.length) throw new ForbiddenException();
       const lockedUsers = await transaction.$queryRaw<
         Array<{
           id: string;
@@ -156,8 +174,21 @@ export class AdminUsersService {
         });
       }
 
+      let pending;
+      if (target.status === "INVITED" && (input.status || input.approve)) {
+        const candidate = await transaction.user.findFirst({
+          where: { ...pendingOAuth(principal.tenantId), id: target.id },
+          select: { identities: {
+            where: { tenantId: principal.tenantId, activatedAt: null },
+            select: { provider: true, activatedAt: true },
+          } },
+        });
+        if (candidate) pending = approvalView(candidate.identities);
+      }
+      const decision = approvalDecision(target.status, input, pending);
+      if (decision === "deny") throw new ConflictException("Approval unavailable");
       const roles = input.roles ?? target.roles;
-      const status = input.status ?? target.status;
+      const status = decision === "approve" ? "ACTIVE" : input.status ?? target.status;
       const targetIsActiveOwner =
         target.status === "ACTIVE" && target.roles.includes("OWNER");
       const losesActiveOwner =
@@ -208,18 +239,19 @@ export class AdminUsersService {
         data: {
           tenantId: principal.tenantId,
           actorId: principal.userId,
-          action: "admin.user.update",
+          action: decision === "approve" ? "admin.user.oauth_approved" : "admin.user.update",
           resourceType: "user",
           resourceId: target.id,
           metadata: {
             requestId: correlationId,
+            ...(decision === "approve" && { providers: pending?.providers }),
             before: { roles: target.roles, status: target.status },
             after: { roles, status },
           },
         },
       });
       return { user: toAdminUser(updated) };
-    });
+    }, { timeout: 15_000 });
   }
 }
 

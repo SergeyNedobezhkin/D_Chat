@@ -1197,6 +1197,27 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
   ]);
 });
 
+test("approval uses authenticated admin adapter, queue filter and explicit PATCH", async t => {
+  const {createBackendAdapter} = await loadBackend();
+  const id = crypto.randomUUID();
+  const paths = [];
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({user});
+    paths.push(url);
+    if (init.method === "PATCH") {
+      assert.equal(init.headers["x-dchat-bff"], "1");
+      assert.deepEqual(JSON.parse(init.body), {approve:"oauth"});
+      return Response.json({user:{id,status:"ACTIVE"}});
+    }
+    return Response.json({users:[],cursor:null});
+  });
+  const api = createBackendAdapter("nestjs", {organizationSlug:"sample"});
+  await api.login({email:user.email,password:"example"});
+  await api.admin("/admin/users?approval=pending&limit=1");
+  await api.admin("/admin/users/"+id,{method:"PATCH",body:JSON.stringify({approve:"oauth"})});
+  assert.deepEqual(paths,["/api/nest/admin/users?approval=pending&limit=1","/api/nest/admin/users/"+id]);
+});
+
 test("preview media sends purpose before file and uses the private adapter for recording and attachment", async t => {
   const {createBackendAdapter} = await loadBackend();
   const id = crypto.randomUUID();

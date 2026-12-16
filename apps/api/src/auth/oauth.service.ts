@@ -148,6 +148,9 @@ export class OAuthService {
         where: { email: { equals: profile.email, mode: "insensitive" }, id: { not: identity.userId } },
         select: { id: true },
       })) throw new ConflictException();
+      // Serialize the pending/active decision with administrative approval.
+      await tx.$queryRaw`SELECT id FROM "User" WHERE "tenantId" = ${tenantId}::uuid
+        AND id = ${identity.userId}::uuid FOR UPDATE`;
       user = await tx.user.findUniqueOrThrow({
         where: { tenantId_id: { tenantId, id: identity.userId } },
       });

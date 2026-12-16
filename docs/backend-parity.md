@@ -9,7 +9,7 @@
 | Вход и выход | Email/пароль, серверная cookie-сессия | Email/пароль, access JWT, refresh/logout | Идентичность |
 | Регистрация и подтверждение email | Есть | Обычная email/пароль регистрация, идемпотентность, Redis rate limits, одноразовый email-код и атомарный owner bootstrap | Идентичность |
 | Восстановление локального пароля | Только специальный bootstrap владельца | TASK-004, NestJS preview. Одноразовая email-ссылка для ACTIVE local в ACTIVE организации, отзыв всех сессий, ручной вход. OAuth-only и pending исключены | Проверка перед переключением |
-| OAuth/OIDC | Google/GitHub, PKCE/state | Google OIDC и GitHub OAuth в preview через BFF, PKCE S256, verified email и approval | Admin approval UI не подключён |
+| OAuth/OIDC | Google/GitHub, PKCE/state | Google OIDC и GitHub OAuth в preview через BFF, PKCE S256, verified email и approval | TASK-005. В NestAdmin доступна очередь OAuth и подтверждение для OWNER/ADMIN |
 | Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET /profile` возвращает имя и avatarUrl, `PATCH /profile` меняет только displayName; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |
 | Приглашения | Создание, принятие, отзыв, одобрение | Создание, список с фильтрами/пагинацией, отзыв и однократное принятие новым либо аутентифицированным существующим internal-участником без смены его учётных данных; приглашения в INTERNAL GROUP/CHANNEL с атомарной MEMBER membership; hash tokens, RBAC, tenant isolation и идемпотентность; approval, customer/external и ADMIN chat-приглашений нет | Идентичность |
@@ -75,7 +75,7 @@
 
 В preview доступны создание GROUP и DIRECT по существующим правилам UI, удаление чата, управление участниками GROUP/CHANNEL, поиск и контакты. У DIRECT состав фиксирован. В форме Edge отсутствует отдельный выбор CHANNEL.
 
-В preview доступны внутренние приглашения в чат для OWNER/ADMIN, принятие и подтверждение регистрации. Требуются совпадающие настройки почты web и API и slug организации. При политике required вход через регистрацию отключён до переноса approval.
+В preview доступны внутренние приглашения в чат для OWNER/ADMIN, принятие и подтверждение регистрации. Требуются совпадающие настройки почты web и API и slug организации. При required новые OAuth-пользователи ожидают одобрения в NestAdmin и повторяют вход. Локальная неподтверждённая регистрация остаётся вне очереди и требует email-код.
 
 ### Веха 3 · Media в preview
 

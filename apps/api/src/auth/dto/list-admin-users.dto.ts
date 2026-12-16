@@ -20,6 +20,10 @@ const trim = ({ value }: { value: unknown }) =>
 
 export class ListAdminUsersQueryDto implements ListAdminUsersQuery {
   @IsOptional()
+  @IsIn(["pending"])
+  approval?: "pending";
+
+  @IsOptional()
   @Transform(trim)
   @IsString()
   @MaxLength(100)

@@ -115,6 +115,7 @@ jobs:
           node --test apps/api/test/google-integration.mjs
           node --test apps/api/test/github-integration.mjs
           node --test apps/api/test/recovery-integration.mjs
+          node --test apps/api/test/approval-integration.mjs
           if grep -q P2028 "$RUNNER_TEMP/api.log"; then exit 1; fi
 
   e2e:

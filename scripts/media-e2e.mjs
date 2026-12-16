@@ -152,6 +152,8 @@ try {
     await page.close();
   }
   if (process.argv.includes("--bootstrap")) {
+    const { approvalPreview } = await import("./approval-e2e.mjs");
+    await approvalPreview(browser, email, password);
     const { googlePreview, githubPreview } = await import("./google-e2e.mjs");
     await googlePreview(browser);
     await githubPreview(browser);

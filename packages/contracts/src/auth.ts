@@ -59,7 +59,13 @@ export const ADMIN_USER_STATUSES = [
 
 export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
 
+export interface OAuthApproval {
+  eligible: true;
+  providers: ("google" | "github")[];
+}
+
 export interface AdminUserView {
+  oauthApproval?: OAuthApproval;
   id: string;
   email: string;
   displayName: string;
@@ -72,6 +78,7 @@ export interface AdminUserView {
 }
 
 export interface ListAdminUsersQuery {
+  approval?: "pending";
   q?: string;
   status?: AdminUserStatus;
   role?: UserRole;
@@ -94,6 +101,7 @@ export type AdminUserUpdateStatus =
   (typeof ADMIN_USER_UPDATE_STATUSES)[number];
 
 export interface UpdateAdminUserRequest {
+  approve?: "oauth";
   roles?: UserRole[];
   status?: AdminUserUpdateStatus;
 }
