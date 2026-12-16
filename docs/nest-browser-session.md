@@ -80,3 +80,26 @@ Path=/api/nest, без Domain, Secure на HTTPS, Max-Age по сроку refres
 На границе развёртывания исключите query callback, cookies и заголовки авторизации
 из access logs и аналитики. Значения code и state участвуют в протоколе возврата
 и отсутствуют в конечном URL. Подробности в [описании входа](authentication.md).
+
+## GitHub OAuth в NestJS preview
+
+Обновлено 16.12.2026. Настройки API и политика привязки приведены
+в [описании входа](authentication.md). В режиме NestJS браузер использует
+только следующие same-origin маршруты для GitHub:
+
+- GET `/api/nest/auth/oauth/github/availability` возвращает флаг доступности.
+  Ошибки получения флагов GitHub и Google обрабатываются отдельно.
+- POST `/api/nest/auth/oauth/github/start` требует точный Origin и x-dchat-bff.
+  BFF разрешает переход только на https://github.com/login/oauth/authorize.
+- GET `/api/nest/auth/oauth/github/callback` проверяет origin и сверяет state
+  с временной cookie. Ответ 303 очищает временную cookie, включая отказ и отмену.
+  Разрешены те же локальные пути, что для Google. В ожидании одобрения возвращается
+  /?access=pending&provider=github, при ошибке фиксированный authError.
+  Сессия в этих случаях не выдаётся.
+
+Временная __Secure-dchat-github (локально dchat-github-local) имеет HttpOnly,
+SameSite=Lax, Max-Age=600 и Path=/api/nest/auth/oauth/github/callback, без Domain.
+Успех создаёт прежнюю AES-GCM cookie __Secure-dchat-nest (локально dchat-nest-local)
+с HttpOnly, SameSite=Strict, Path=/api/nest и сроком по refresh. На HTTPS обе
+имеют Secure. Ответы BFF имеют private, no-store и no-referrer. Не записывайте
+query callback, Location с state, значения cookie и секреты в access logs и аналитику.

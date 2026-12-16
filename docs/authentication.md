@@ -303,3 +303,67 @@ node --test apps/api/test/google-integration.mjs
 Для каждого запуска сохраните оба итога TAP и проверьте логи API и тестов
 на P2028. Для повтора создайте новые сервисы и процессы с теми же тестовыми
 настройками. Наборы используют случайные UUID. Не используйте рабочий .env.
+
+## TASK-003 · GitHub OAuth для NestJS preview
+
+Обновлено 16.12.2026. По умолчанию остаётся Edge. При DCHAT_UI_BACKEND=nestjs
+настройте на сервере API отдельное GitHub OAuth App. Задайте DCHAT_NEST_GITHUB_CLIENT_ID,
+DCHAT_NEST_GITHUB_CLIENT_SECRET и DCHAT_NEST_GITHUB_CALLBACK. Не передавайте эти
+учётные данные в браузер или web-контейнер. Callback должен полностью совпадать с
+зарегистрированным URL `{DCHAT_PUBLIC_ORIGIN}/api/nest/auth/oauth/github/callback`.
+Origin должен присутствовать в APP_ORIGIN. HTTP допускается только на localhost
+и 127.0.0.1. Настройки связи BFF с API и организации те же, что для Google.
+Пустые или синтаксически неверные параметры отключают GitHub. Действительность
+секрета проверяется только при обмене кода.
+
+Внутренние POST `/api/v1/auth/oauth/github/{availability,start,callback}`
+принимают тело с HMAC по провайдеру, операции и точному JSON. Группа GitHub
+ограничена 120 запросами в минуту на клиента, тело до 8192 байт. Публичный
+контракт описан в [документе BFF](nest-browser-session.md).
+
+Start направляет браузер на https://github.com/login/oauth/authorize с
+read:user user:email и PKCE S256. В OAuthFlow хранятся хеши state и binding,
+зашифрованный AES-GCM verifier с привязкой к провайдеру, организации, хешам,
+callback, returnTo и сроку действия. Для github существующее обязательное
+поле nonceHash содержит SHA-256 от PKCE verifier в hex, сверяемый после
+расшифровки. Для google поле сохраняет прежний смысл SHA-256 от OIDC nonce.
+Схема и миграции не менялись. Условное удаление одноразовой записи предшествует
+обмену кода. Срок действия 600 секунд.
+
+API отправляет форму с code_verifier на https://github.com/login/oauth/access_token,
+затем получает /user и /user/emails от https://api.github.com с версией 2022-11-28.
+Общий таймаут 8 секунд, не более 64 КиБ на JSON, редиректы запрещены. GitHub не
+использует OIDC. Subject берётся только из положительного десятичного id, для
+чисел требуется точное представление в JavaScript. Адрес выбирается из
+подтверждённых записей, предпочтение имеет primary. Публичное поле email профиля
+не участвует. Токен провайдера применяется только для этих запросов.
+
+Действует прежняя политика DCHAT_REGISTRATION_APPROVAL. При required новый
+аккаунт остаётся INVITED без сессии даже после смены политики, пока пользователь
+не активирован явно. Активный аккаунт той же организации может иметь по одной
+идентичности Google и GitHub. Привязка, аудит auth.oauth.github.* и создание
+сессии проходят в одной транзакции. При конфликте организаций или неоднозначном
+совпадении вход отклоняется. Поля существующего профиля не импортируются.
+
+### Изолированные проверки обоих провайдеров
+
+Для TASK-003 в каждом из двух запусков integration используйте чистые PostgreSQL,
+Redis, настройки и почтовую заглушку из [.github/workflows/ci.yml](../.github/workflows/ci.yml).
+Запустите собранный API с обеими тестовыми подменами в отдельном процессе:
+
+```bash
+APP_ORIGIN=http://localhost:13300 node --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js
+```
+
+После readiness выполните по порядку:
+
+```bash
+node --test apps/api/test/integration.mjs
+node --test apps/api/test/google-integration.mjs
+node --test apps/api/test/github-integration.mjs
+```
+
+На отдельном чистом E2E-стенде с обоими web и теми же подменами выполните
+`DCHAT_E2E_EXPIRE=1 node scripts/media-e2e.mjs --bootstrap`. Локальные серверы
+фикстур слушают 127.0.0.1:3026 и 3027. Они предназначены только для одноразового
+окружения CI. Тесты не проверяют внешние аккаунты или реальную регистрацию callback.

@@ -14,20 +14,24 @@ import { RegistrationService } from "./registration.service";
 import {
   admission,
   createGoogleFlow,
+  createGitHubFlow,
+  githubConfig,
   digest,
   exchangeGoogle,
   googleConfig,
   openVerifier,
 } from "./google-protocol";
 
-type Profile = Awaited<ReturnType<typeof exchangeGoogle>>;
-const provider = "google";
+import { exchangeGitHub } from "./github-protocol";
 
-function audit(tenantId: string, requestId: string, event: string, actorId?: string) {
+type Profile = Awaited<ReturnType<typeof exchangeGoogle>>;
+type Provider = "github" | "google";
+
+function audit(provider: Provider, tenantId: string, requestId: string, event: string, actorId?: string) {
   return {
     tenantId,
     actorId,
-    action: "auth.oauth.google." + event,
+    action: "auth.oauth." + provider + "." + event,
     resourceType: "user",
     resourceId: actorId,
     metadata: { provider, requestId },
@@ -35,7 +39,7 @@ function audit(tenantId: string, requestId: string, event: string, actorId?: str
 }
 
 @Injectable()
-export class GoogleService {
+export class OAuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registration: RegistrationService,
@@ -43,11 +47,11 @@ export class GoogleService {
     private readonly config: ConfigService,
   ) {}
 
-  async handle(operation: string, body: Record<string, unknown>, proof: unknown, requestId: string) {
+  async handle(provider: Provider, operation: string, body: Record<string, unknown>, proof: unknown, requestId: string) {
     const secret = this.config.getOrThrow<string>("DCHAT_AUTH_SECRET");
     if (!body || Buffer.byteLength(JSON.stringify(body)) > 8192) throw new ForbiddenException();
     const expected = createHmac("sha256", secret)
-      .update("google:" + operation + ":" + JSON.stringify(body))
+      .update(provider + ":" + operation + ":" + JSON.stringify(body))
       .digest();
     if (
       typeof proof !== "string" ||
@@ -55,7 +59,7 @@ export class GoogleService {
       !timingSafeEqual(expected, Buffer.from(proof, "hex"))
     )
       throw new ForbiddenException();
-    const settings = googleConfig(process.env);
+    const settings = provider === "github" ? githubConfig(process.env) : googleConfig(process.env);
     const available = !!settings && settings.callback === body.callback;
     if (operation === "availability") return { available };
     if (!settings || !available) throw new ServiceUnavailableException();
@@ -64,7 +68,8 @@ export class GoogleService {
       if (slug !== undefined && (typeof slug !== "string" || !/^[\w-]{1,64}$/.test(slug)))
         throw new ForbiddenException();
       const tenant = await this.registration.resolveRegistrationTenant(slug);
-      const { row, ...start } = createGoogleFlow(settings, secret, tenant.id, body.returnTo);
+      const createFlow = provider === "github" ? createGitHubFlow : createGoogleFlow;
+      const { row, ...start } = createFlow(settings, secret, tenant.id, body.returnTo);
       await this.prisma.$transaction([
         this.prisma.oAuthFlow.deleteMany({ where: { expiresAt: { lte: new Date() } } }),
         this.prisma.oAuthFlow.create({ data: row }),
@@ -93,36 +98,40 @@ export class GoogleService {
           expiresAt: { gt: new Date() },
         },
       });
-      if (consumed.count !== 1 || typeof code !== "string" || !/^[\x21-\x7e]{1,2048}$/.test(code)) {
+      if (consumed.count !== 1 || body.error !== undefined || typeof code !== "string" || !/^[\x21-\x7e]{1,2048}$/.test(code)) {
         throw new ForbiddenException();
       }
-      const profile = await exchangeGoogle(settings, code, openVerifier(flow, secret), flow.nonceHash);
+      const verifier = openVerifier(flow, secret);
+      const profile = provider === "github"
+        ? await exchangeGitHub(settings, code, verifier)
+        : await exchangeGoogle(settings, code, verifier, flow.nonceHash);
       const result = await this.prisma.$transaction(
-        (tx) => this.admit(tx, flow.tenantId, profile, settings.policy === "required", requestId),
+        (tx) => this.admit(tx, provider, flow.tenantId, profile, settings.policy === "required", requestId),
         { timeout: 15_000 },
       );
       return { ...result, returnTo: flow.returnTo };
     } catch (error) {
-      await this.prisma.auditLog.create({ data: audit(flow.tenantId, requestId, "denied") });
+      await this.prisma.auditLog.create({ data: audit(provider, flow.tenantId, requestId, "denied") });
       if (
         error instanceof ConflictException ||
         (error instanceof Error && "code" in error && error.code === "P2002")
       ) {
-        throw new ConflictException("Google account conflict");
+        throw new ConflictException("OAuth account conflict");
       }
-      throw new ForbiddenException("Google sign-in unavailable");
+      throw new ForbiddenException("OAuth sign-in unavailable");
     }
   }
 
   private async admit(
     tx: Prisma.TransactionClient,
+    provider: Provider,
     tenantId: string,
     profile: Profile,
     required: boolean,
     requestId: string,
   ) {
     // Serialize concurrent linking without holding locks during network I/O.
-    for (const key of ["google:" + profile.sub, "email:" + profile.email]) {
+    for (const key of [provider + ":" + profile.sub, "email:" + profile.email]) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key},0))`;
     }
     const active = await tx.$queryRaw<
@@ -135,11 +144,15 @@ export class GoogleService {
     if (identity && identity.tenantId !== tenantId) throw new ConflictException();
     let user;
     if (identity) {
+      if (provider === "github" && await tx.user.findFirst({
+        where: { email: { equals: profile.email, mode: "insensitive" }, id: { not: identity.userId } },
+        select: { id: true },
+      })) throw new ConflictException();
       user = await tx.user.findUniqueOrThrow({
         where: { tenantId_id: { tenantId, id: identity.userId } },
       });
       if (user.status === "INVITED" && !identity.activatedAt) {
-        await tx.auditLog.create({ data: audit(tenantId, requestId, "access_requested", user.id) });
+        await tx.auditLog.create({ data: audit(provider, tenantId, requestId, "access_requested", user.id) });
         return { pending: true };
       }
       if (user.status !== "ACTIVE") throw new ForbiddenException();
@@ -148,7 +161,7 @@ export class GoogleService {
           where: { provider_subject: { provider, subject: profile.sub } },
           data: { activatedAt: new Date() },
         });
-        await tx.auditLog.create({ data: audit(tenantId, requestId, "access_activated", user.id) });
+        await tx.auditLog.create({ data: audit(provider, tenantId, requestId, "access_activated", user.id) });
       }
     } else {
       const matches = await tx.user.findMany({
@@ -188,6 +201,7 @@ export class GoogleService {
       });
       await tx.auditLog.create({
         data: audit(
+          provider,
           tenantId,
           requestId,
           existing ? "link" : pending ? "access_requested" : "registered",
@@ -196,7 +210,7 @@ export class GoogleService {
       });
       if (pending) return { pending: true };
     }
-    await tx.auditLog.create({ data: audit(tenantId, requestId, "login", user.id) });
+    await tx.auditLog.create({ data: audit(provider, tenantId, requestId, "login", user.id) });
     return this.auth.createSession(user, undefined, tx);
   }
 }

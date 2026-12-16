@@ -486,6 +486,15 @@ export function DChatExperience({
       </span>
     </>
   );
+  const githubLabel = (
+    <>
+      <ProviderGlyph provider="github" />
+      <span>
+        <strong>GitHub</strong>
+        <small>Войти или зарегистрироваться</small>
+      </span>
+    </>
+  );
   const isPendingAccess = Boolean(pendingAccess) && !isAuthenticatedWelcome;
 
   return (
@@ -762,16 +771,25 @@ export function DChatExperience({
                         {googleLabel}
                       </a>
                     ) : null}
-                    {providers.github ? (
+                    {providers.github && backendAdapter.startGitHub ? (
+                      <button type="button" className="welcome-provider" disabled={submitting}
+                        onClick={async () => {
+                          setSubmitting(true);
+                          try {
+                            await backendAdapter.startGitHub?.();
+                          } catch {
+                            setAuthError(getFriendlyOAuthError("OAUTH_UNAVAILABLE"));
+                            setSubmitting(false);
+                          }
+                        }}>
+                        {githubLabel}
+                      </button>
+                    ) : providers.github ? (
                       <a
                         className="welcome-provider"
                         href="/api/auth/oauth/github/start?returnTo=%2F"
                       >
-                        <ProviderGlyph provider="github" />
-                        <span>
-                          <strong>GitHub</strong>
-                          <small>Войти или зарегистрироваться</small>
-                        </span>
+                        {githubLabel}
                       </a>
                     ) : null}
                   </div>

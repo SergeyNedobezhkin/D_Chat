@@ -105,7 +105,7 @@ jobs:
           touch .env
           node apps/api/test/mail-capture.mjs &
           mail_pid=$!
-          APP_ORIGIN=http://localhost:13300 node --import ./apps/api/test/google-mock.mjs apps/api/dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          APP_ORIGIN=http://localhost:13300 node --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
           api_pid=$!
           trap 'kill "$api_pid" "$mail_pid" 2>/dev/null || true' EXIT
           for url in "$DCHAT_TEST_MAIL_BASE_URL/health" http://127.0.0.1:3001/api/v1/health/ready; do
@@ -113,6 +113,7 @@ jobs:
           done
           npm run test:integration -w @d-chat/api
           node --test apps/api/test/google-integration.mjs
+          node --test apps/api/test/github-integration.mjs
           if grep -q P2028 "$RUNNER_TEMP/api.log"; then exit 1; fi
 
   e2e:
@@ -177,7 +178,7 @@ jobs:
           export DCHAT_NEST_ORGANIZATION_SLUG="$DCHAT_REGISTRATION_TENANT_ID"
           node apps/api/test/mail-capture.mjs &
           mail_pid=$!
-          JWT_ACCESS_TTL_SECONDS=15 APP_ORIGIN=http://localhost:13300 PORT=13301 node --import ./apps/api/test/google-mock.mjs apps/api/dist/main.js &
+          JWT_ACCESS_TTL_SECONDS=15 APP_ORIGIN=http://localhost:13300 PORT=13301 node --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js &
           api_pid=$!
           trap 'kill "$api_pid" "$mail_pid" 2>/dev/null || true; docker rm -fv preview-edge preview-nestjs || true' EXIT
           for url in "$DCHAT_TEST_MAIL_BASE_URL/health" http://127.0.0.1:13301/api/v1/health/ready; do

@@ -10,15 +10,25 @@ import type { OAuthFlow } from "@prisma/client";
 
 export const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const random = () => randomBytes(32).toString("base64url");
-const callbackPath = "/api/nest/auth/oauth/google/callback";
+
 
 export function googleConfig(env: Record<string, string | undefined>) {
-  const id = env.DCHAT_NEST_GOOGLE_CLIENT_ID;
-  const secret = env.DCHAT_NEST_GOOGLE_CLIENT_SECRET;
-  const callback = env.DCHAT_NEST_GOOGLE_CALLBACK;
+  return providerConfig(env, "google");
+}
+
+export function githubConfig(env: Record<string, string | undefined>) {
+  return providerConfig(env, "github");
+}
+
+function providerConfig(env: Record<string, string | undefined>, provider: "google" | "github") {
+  const prefix = "DCHAT_NEST_" + provider.toUpperCase();
+  const callbackPath = "/api/nest/auth/oauth/" + provider + "/callback";
+  const id = env[prefix + "_CLIENT_ID"];
+  const secret = env[prefix + "_CLIENT_SECRET"];
+  const callback = env[prefix + "_CALLBACK"];
   if (
     !id ||
-    !/^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(id) ||
+    !(provider === "github" ? /^[a-zA-Z0-9_]{8,255}$/ : /^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/).test(id) ||
     id.length > 255 ||
     !secret ||
     !/^[\w.-]{8,256}$/.test(secret) ||
@@ -51,9 +61,9 @@ export function localPath(value: unknown) {
     : "/";
 }
 
-function key(secret: string) {
+function key(secret: string, provider: string) {
   return createHash("sha256")
-    .update("dchat:google:flow:v1:" + secret)
+    .update("dchat:" + provider + ":flow:v1:" + secret)
     .digest();
 }
 function context(row: Omit<OAuthFlow, "verifier">) {
@@ -72,22 +82,31 @@ function context(row: Omit<OAuthFlow, "verifier">) {
 }
 
 export function createGoogleFlow(config: Config, secret: string, tenantId: string, target: unknown) {
+  return createFlow(config, secret, tenantId, target, "google");
+}
+
+export function createGitHubFlow(config: Config, secret: string, tenantId: string, target: unknown) {
+  return createFlow(config, secret, tenantId, target, "github");
+}
+
+function createFlow(config: Config, secret: string, tenantId: string, target: unknown, provider: "google" | "github") {
   const state = random(),
     binding = random(),
-    nonce = random(),
+    nonce = provider === "google" ? random() : undefined,
     verifier = random();
   const data = {
     tenantId,
-    provider: "google",
+    provider,
     callback: config.callback,
     returnTo: localPath(target),
     stateHash: digest(state),
-    nonceHash: digest(nonce),
+    // GitHub uses this required column for the PKCE S256 digest, never an OIDC nonce.
+    nonceHash: digest(nonce ?? verifier),
     bindingHash: digest(binding),
     expiresAt: new Date(Date.now() + 600_000),
   };
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key(secret), iv);
+  const cipher = createCipheriv("aes-256-gcm", key(secret, provider), iv);
   cipher.setAAD(context(data));
   const sealed = Buffer.concat([
     iv,
@@ -95,14 +114,14 @@ export function createGoogleFlow(config: Config, secret: string, tenantId: strin
     cipher.final(),
     cipher.getAuthTag(),
   ]).toString("base64url");
-  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  const url = new URL(provider === "github" ? "https://github.com/login/oauth/authorize" : "https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: config.id,
     redirect_uri: config.callback,
     response_type: "code",
-    scope: "openid email profile",
+    scope: nonce ? "openid email profile" : "read:user user:email",
     state,
-    nonce,
+    ...(nonce ? { nonce } : {}),
     code_challenge_method: "S256",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
   }).toString();
@@ -111,10 +130,12 @@ export function createGoogleFlow(config: Config, secret: string, tenantId: strin
 
 export function openVerifier(row: OAuthFlow, secret: string) {
   const bytes = Buffer.from(row.verifier, "base64url");
-  const decipher = createDecipheriv("aes-256-gcm", key(secret), bytes.subarray(0, 12));
+  const decipher = createDecipheriv("aes-256-gcm", key(secret, row.provider), bytes.subarray(0, 12));
   decipher.setAAD(context(row));
   decipher.setAuthTag(bytes.subarray(-16));
-  return Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString();
+  const verifier = Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString();
+  if (row.provider === "github" && digest(verifier) !== row.nonceHash) throw new Error("Invalid PKCE");
+  return verifier;
 }
 
 function invalid(): never {
@@ -230,6 +251,8 @@ export async function exchangeGoogle(config: Config, code: string, verifier: str
 }
 
 export const googleLimit = { max: 120, timeWindow: 60_000, groupId: "google-preview" };
+
+export const githubLimit = { ...googleLimit, groupId: "github-preview" };
 
 export function admission(
   tenantId: string,

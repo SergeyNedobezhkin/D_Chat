@@ -73,6 +73,7 @@ export interface BackendAdapter {
   revokeAll?(): Promise<Response>;
   getProviders(): Promise<Response>;
   startGoogle?(): Promise<void>;
+  startGitHub?(): Promise<void>;
   getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
   getConversationPage?(cursor: string, limit: number): Promise<Response>;
   getMessages(
@@ -291,6 +292,27 @@ function normalizedError(payload: unknown, status: number): Response {
 
 function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
   const organizationSlug = options.organizationSlug?.trim() ?? "";
+  async function available(provider: "google" | "github") {
+    try {
+      const response = await edgeFetch(baseUrl + "/auth/oauth/" + provider + "/availability", {
+        signal: AbortSignal.timeout(6000),
+      });
+      return response.ok && (await response.json() as { available?: unknown }).available === true;
+    } catch {
+      return false;
+    }
+  }
+  async function startOAuth(provider: "google" | "github") {
+    const result = await edgeFetch(baseUrl + "/auth/oauth/" + provider + "/start?returnTo=%2F", {
+      method: "POST", headers: { "x-dchat-bff": "1" },
+    });
+    if (!result.ok) throw new Error("OAuth unavailable");
+    const { authorization } = await result.json() as { authorization: string };
+    const url = new URL(authorization);
+    const endpoint = provider === "github" ? "https://github.com/login/oauth/authorize" : "https://accounts.google.com/o/oauth2/v2/auth";
+    if (url.origin + url.pathname !== endpoint || url.username || url.password || url.hash) throw new Error("Invalid provider");
+    window.location.assign(url.href);
+  }
   const baseUrl = "/api/nest";
   let viewer: NestUser | null = null;
   let generation = 0;
@@ -588,27 +610,13 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     logout: () => endSession("/auth/logout"),
     revokeAll: () => endSession("/auth/sessions/revoke-all"),
-    async startGoogle() {
-      const result = await edgeFetch(baseUrl + "/auth/oauth/google/start?returnTo=%2F", {
-        method: "POST", headers: { "x-dchat-bff": "1" },
-      });
-      if (!result.ok) throw new Error("Google unavailable");
-      const { authorization } = await result.json() as { authorization: string };
-      const url = new URL(authorization);
-      if (url.origin + url.pathname !== "https://accounts.google.com/o/oauth2/v2/auth") throw new Error("Invalid provider");
-      window.location.assign(url.href);
-    },
+    startGoogle: () => startOAuth("google"),
+    startGitHub: () => startOAuth("github"),
     async getProviders() {
-      let google = false;
-      try {
-        const response = await edgeFetch(baseUrl + "/auth/oauth/google/availability");
-        google = response.ok && (await response.json() as { available?: unknown }).available === true;
-      } catch {
-        // A provider outage must not disable local login.
-      }
+      const [google, github] = await Promise.all([available("google"), available("github")]);
       return Response.json({
         ...nestProviders,
-        providers: { ...nestProviders.providers, google, local: Boolean(organizationSlug) },
+        providers: { ...nestProviders.providers, google, github, local: Boolean(organizationSlug) },
         emailRegistrationAvailable: Boolean(options.registrationAvailable && organizationSlug),
       });
     },

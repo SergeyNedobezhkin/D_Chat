@@ -48,7 +48,7 @@ async function sessionCodec(secret: string, scope: string) {
   };
 }
 
-const googlePath = "/api/nest/auth/oauth/google/";
+const oauthRoot = "/api/nest/auth/oauth/";
 
 type Issued = {
   user?: { id: string; tenantId: string };
@@ -69,7 +69,7 @@ async function appCookie(codec: Awaited<ReturnType<typeof sessionCodec>>, secure
   return name + "=" + sealed + "; Max-Age=" + ttl + "; HttpOnly; SameSite=Strict; Path=/api/nest" + (secure ? "; Secure" : "");
 }
 
-async function googleResponse(result: Response) {
+async function oauthResponse(result: Response) {
   const reader = result.body?.getReader();
   if (!reader) throw new Error();
   try {
@@ -89,12 +89,13 @@ async function googleResponse(result: Response) {
   } finally { void reader.cancel().catch(() => undefined); }
 }
 
-async function googleBff(request: Request, env: Config, url: URL) {
-  const op = url.pathname.slice(googlePath.length);
+async function oauthBff(request: Request, env: Config, url: URL, provider: "google" | "github") {
+  const providerPath = oauthRoot + provider + "/";
+  const op = url.pathname.slice(providerPath.length);
   const headers = new Headers({"cache-control":"private, no-store","referrer-policy":"no-referrer"});
   const secure = env.DCHAT_PUBLIC_ORIGIN?.startsWith("https:") ?? url.protocol === "https:";
-  const name = secure ? "__Secure-dchat-google" : "dchat-google-local";
-  const attrs = "; HttpOnly; SameSite=Lax; Path=" + googlePath + "callback" + (secure ? "; Secure" : "");
+  const name = secure ? "__Secure-dchat-" + provider : "dchat-" + provider + "-local";
+  const attrs = "; HttpOnly; SameSite=Lax; Path=" + providerPath + "callback" + (secure ? "; Secure" : "");
   const redirect = (location: string) => {
     headers.set("location", location);
     return new Response(null,{status:303,headers});
@@ -111,7 +112,7 @@ async function googleBff(request: Request, env: Config, url: URL) {
         /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)))) return fail(503);
     if (!["availability","start","callback"].includes(op)) return fail(404);
     if (request.method !== (op === "start" ? "POST" : "GET") || url.search.length > 4096) return fail(400);
-    const data: Record<string,unknown> = {callback:origin+googlePath+"callback"};
+    const data: Record<string,unknown> = {callback:origin+providerPath+"callback"};
     if (op === "start") {
       if (request.headers.get("origin") !== origin || request.headers.get("x-dchat-bff") !== "1" ||
           ["cross-site","same-site"].includes(request.headers.get("sec-fetch-site") ?? "")) return fail(403);
@@ -131,8 +132,8 @@ async function googleBff(request: Request, env: Config, url: URL) {
     }
     const body = JSON.stringify(data);
     const key = await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-    const proof = await crypto.subtle.sign("HMAC",key,encoder.encode("google:"+op+":"+body));
-    const response = await fetch(api.origin+"/api/v1/auth/oauth/google/"+op,{
+    const proof = await crypto.subtle.sign("HMAC",key,encoder.encode(provider+":"+op+":"+body));
+    const response = await fetch(api.origin+"/api/v1/auth/oauth/"+provider+"/"+op,{
       method:"POST",redirect:"manual",signal:AbortSignal.timeout(12000),body,
       headers:{"content-type":"application/json","x-dchat-proof":Buffer.from(proof).toString("hex")},
     });
@@ -140,18 +141,19 @@ async function googleBff(request: Request, env: Config, url: URL) {
       void response.body?.cancel();
       return redirect("/?authError=OAUTH_ACCOUNT_CONFLICT");
     }
-    const result = await googleResponse(response);
+    const result = await oauthResponse(response);
     if (op === "availability") return Response.json({available:result.available === true},{headers});
     if (op === "start") {
       const target = new URL(result.authorization ?? "");
-      if (target.origin+target.pathname !== "https://accounts.google.com/o/oauth2/v2/auth" ||
+      const endpoint = provider === "github" ? "https://github.com/login/oauth/authorize" : "https://accounts.google.com/o/oauth2/v2/auth";
+      if (target.origin+target.pathname !== endpoint || target.searchParams.getAll("state").length !== 1 ||
           target.username || target.password || target.hash || !result.state || !result.binding ||
           !/^[\w-]{43}$/.test(result.state) || !/^[\w-]{43}$/.test(result.binding) ||
           target.searchParams.get("state") !== result.state) return fail(502);
       headers.append("set-cookie",name+"="+result.state+"."+result.binding+"; Max-Age=600"+attrs);
       return Response.json({authorization:target.href},{headers});
     }
-    if (result.pending === true) return redirect("/?access=pending&provider=google");
+    if (result.pending === true) return redirect("/?access=pending&provider="+provider);
     const codec = await sessionCodec(secret,origin+"|"+api.origin);
     headers.append("set-cookie",await appCookie(codec,secure,result));
     const path = result.returnTo;
@@ -165,7 +167,11 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
   const fail = (status: number) => Response.json({ code: "BFF_" + status }, { status, headers });
   try {
     const url = new URL(request.url);
-    if (url.pathname.startsWith(googlePath)) return googleBff(request, env, url);
+    if (url.pathname.startsWith(oauthRoot + "google/")) return oauthBff(request, env, url, "google");
+    if (url.pathname.startsWith(oauthRoot + "github/")) {
+      if (url.pathname === oauthRoot + "github/start" && request.method !== "POST") return fail(404);
+      return oauthBff(request, env, url, "github");
+    }
     const path = url.pathname.slice("/api/nest".length);
     const method = request.method;
     const origin = new URL(env.DCHAT_PUBLIC_ORIGIN ?? "").origin;

@@ -2,9 +2,23 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { googleFixture } from "../apps/api/test/google-fixture.mjs";
 
+import { githubFixture } from "../apps/api/test/github-fixture.mjs";
+
 export async function googlePreview(browser) {
+  await preview(browser, "google");
+}
+
+export async function githubPreview(browser) {
+  await preview(browser, "github");
+}
+
+async function preview(browser, provider) {
+  const github = provider === "github";
+  const fixture = github ? githubFixture : googleFixture;
+  const label = github ? "GitHub" : "Google";
+  const cookieName = "dchat-" + provider + "-local";
   const origin = "http://localhost:13300";
-  const callback = origin + "/api/nest/auth/oauth/google/callback";
+  const callback = origin + "/api/nest/auth/oauth/" + provider + "/callback";
   const headersCheck = await browser.newContext();
   try {
     const bad = await headersCheck.request.get(callback, { maxRedirects: 0 });
@@ -12,15 +26,16 @@ export async function googlePreview(browser) {
     assert.equal(bad.headers().location, "/?authError=OAUTH_FLOW_INVALID");
     assert.match(
       bad.headers()["set-cookie"],
-      /^dchat-google-local=; Max-Age=0; HttpOnly; SameSite=Lax; Path=\/api\/nest\/auth\/oauth\/google\/callback/,
+      new RegExp("^" + cookieName + "=; Max-Age=0; HttpOnly; SameSite=Lax; Path=" + new URL(callback).pathname),
     );
   } finally {
     await headersCheck.close();
   }
   const person = {
+    id: BigInt("0x"+randomUUID().replaceAll("-","")).toString(),
     sub: randomUUID(),
     email: randomUUID() + "@example.test",
-    name: "Тест Google",
+    name: "Тест " + label,
     email_verified: true,
   };
   for (const mode of ["success", "repeat", "pending", "error", "disabled"]) {
@@ -31,28 +46,36 @@ export async function googlePreview(browser) {
     page.on("console", (message) => logs.push(message.text()));
     page.on("pageerror", (error) => logs.push(error.message));
     try {
-      await googleFixture({
+      await fixture({
         enabled: mode !== "disabled",
         policy: mode === "pending" ? "required" : "automatic",
       });
       let navigations = 0;
-      await page.route("https://accounts.google.com/**", async (route) => {
+      await page.route(github ? "https://github.com/**" : "https://accounts.google.com/**", async (route) => {
         navigations++;
         const url = new URL(route.request().url());
         const q = url.searchParams;
-        assert.equal(url.pathname, "/o/oauth2/v2/auth");
+        assert.equal(url.pathname, github ? "/login/oauth/authorize" : "/o/oauth2/v2/auth");
         assert.equal(q.get("redirect_uri"), callback);
-        assert.equal(q.get("scope"), "openid email profile");
+        assert.equal(q.get("scope"), github ? "read:user user:email" : "openid email profile");
         assert.equal(q.get("code_challenge_method"), "S256");
-        assert.ok(q.get("state") && q.get("nonce") && q.get("code_challenge"));
-        const temp = (await context.cookies()).find((c) => c.name === "dchat-google-local");
+        assert.ok(q.get("state") && q.get("code_challenge"));
+        if (github) assert.equal(q.has("nonce"), false);
+        else assert.ok(q.get("nonce"));
+        const temp = (await context.cookies()).find((c) => c.name === cookieName);
         assert.ok(temp?.httpOnly && temp.sameSite === "Lax" && temp.path === new URL(callback).pathname);
-        secrets.push(temp.value, q.get("state"), q.get("nonce"));
+        secrets.push(temp.value, temp.value.split(".")[1], q.get("state"));
+        if (!github) secrets.push(q.get("nonce"));
         const result = new URL(callback);
         result.searchParams.set("state", q.get("state"));
         if (mode === "error") result.searchParams.set("error", "access_denied");
         else {
-          const code = await googleFixture({
+          const address = mode === "pending" ? randomUUID()+"@example.test" : person.email;
+          const code = await fixture(github ? {
+            profile: { id: mode === "pending" ? "99"+person.id : person.id, name:person.name, email:"ignored@example.test" },
+            emails: [{email:address,verified:true,primary:true}],
+            challenge:q.get("code_challenge"),
+          } : {
             profile:
               mode === "pending"
                 ? { ...person, email: randomUUID() + "@example.test", sub: randomUUID() }
@@ -68,12 +91,13 @@ export async function googlePreview(browser) {
           body: "<script>location.replace(" + JSON.stringify(result.href) + ")</script>",
         });
       });
-      const availability = page.waitForResponse((r) => r.url().endsWith("/google/availability"));
+      const availability = page.waitForResponse((r) => r.url().endsWith("/"+provider+"/availability"));
       await page.goto(origin);
       assert.equal((await (await availability).json()).available, mode !== "disabled");
-      const button = page.getByRole("button", { name: /Google/ });
+      const button = page.getByRole("button", { name: new RegExp(label) });
       if (mode === "disabled") {
         await page.locator('input[type="email"]').waitFor();
+        await page.getByRole("button", {name: github ? /Google/ : /GitHub/}).waitFor();
         assert.equal(await button.count(), 0);
         continue;
       }
@@ -84,7 +108,7 @@ export async function googlePreview(browser) {
         (ok
           ? "/"
           : mode === "pending"
-            ? "/?access=pending&provider=google"
+            ? "/?access=pending&provider="+provider
             : "/?authError=OAUTH_FLOW_INVALID");
       const finished = page.waitForResponse(
         (r) => r.request().isNavigationRequest() && r.url() === target,
@@ -108,7 +132,7 @@ export async function googlePreview(browser) {
           .waitFor();
         assert.equal((await context.request.get(origin + "/api/nest/auth/me")).status(), 401);
       }
-      assert.ok(!(await context.cookies()).some((c) => c.name === "dchat-google-local"));
+      assert.ok(!(await context.cookies()).some((c) => c.name === cookieName));
       const trace = await page.evaluate(async () => {
         const records = [];
         for (const { name } of await indexedDB.databases()) {
@@ -144,13 +168,13 @@ export async function googlePreview(browser) {
       const observed = trace + JSON.stringify(logs);
       assert.ok(!secrets.some((s) => observed.includes(s)));
       assert.ok(
-        !/fixture-access-|accessToken|refreshToken|code_verifier|eyJ[\w-]+\.[\w-]+\./.test(observed),
+        !/fixture-access-|github-fixture-|accessToken|refreshToken|code_verifier|eyJ[\w-]+\.[\w-]+\./.test(observed),
       );
-      console.log("Google fixture", mode, "OK");
+      console.log(label, "fixture", mode, "OK");
     } finally {
       await context.close();
-      await googleFixture({ enabled: true, policy: "automatic" });
+      await fixture({ enabled: true, policy: "automatic" });
     }
   }
-  console.log("Google unavailable config OK");
+  console.log(label, "unavailable config OK");
 }

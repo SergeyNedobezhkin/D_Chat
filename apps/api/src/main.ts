@@ -26,9 +26,10 @@ async function bootstrap(): Promise<void> {
     { bufferLogs: true },
   );
 
-  // Keep errors and rate-limit responses private as well as successful Google responses.
+  // Keep errors and rate-limit responses private as well as successful OAuth responses.
   app.getHttpAdapter().getInstance().addHook("onRequest", async (request, reply) => {
-    if (request.url.split("?")[0]?.includes("/auth/oauth/google/")) {
+    if (/\/auth\/oauth\/(google|github)\//.test(request.url.split("?")[0] ?? "")) {
+      reply.header("referrer-policy", "no-referrer");
       reply.header("cache-control", "private, no-store");
       if (request.url.includes("?") || Number(request.headers["content-length"]) > 8192) {
         return reply.code(400).send({ message: "Invalid OAuth request" });

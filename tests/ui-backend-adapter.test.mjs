@@ -1233,3 +1233,29 @@ test("preview media sends purpose before file and uses the private adapter for r
   assert.throws(()=>api.mediaRequest("https://example.test/api/media/"+mediaId),/Unsupported/);
   assert.equal(createBackendAdapter("edge").mediaRequest,undefined);
 });
+
+for (const unavailable of ["google", "github"]) {
+  test("NestJS isolates availability failure of " + unavailable, async (t) => {
+    const target = "https://github.com/login/oauth/authorize?state=sample";
+    mockBrowser(t, async (url, init) => {
+      if (url === "/api/nest/auth/oauth/" + unavailable + "/availability") throw Error("offline");
+      if (url.endsWith("/availability")) return Response.json({ available: true });
+      assert.equal(url, "/api/nest/auth/oauth/github/start?returnTo=%2F");
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers["x-dchat-bff"], "1");
+      return Response.json({ authorization: target });
+    });
+    const { createBackendAdapter } = await loadBackend();
+    const api = createBackendAdapter("nestjs", { organizationSlug: "preview" });
+    const { providers } = await (await api.getProviders()).json();
+    assert.equal(providers.local, true);
+    assert.equal(providers.github, unavailable !== "github");
+    assert.equal(providers.google, unavailable !== "google");
+    if (providers.github) {
+      let visited;
+      window.location = { assign: (value) => { visited = value; } };
+      await api.startGitHub();
+      assert.equal(visited, target);
+    }
+  });
+}
