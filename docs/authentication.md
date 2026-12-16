@@ -264,3 +264,42 @@ provider и requestId. Отказ с известным flow записывае�
 `node --test apps/api/test/google-integration.mjs`. Для браузера нужна чистая
 база и оба web по образцу CI, затем `DCHAT_E2E_EXPIRE=1 node scripts/media-e2e.mjs --bootstrap`.
 Настоящий Google и публичная сеть этой проверкой не покрываются.
+
+### Регрессия миграции Google и два прогона integration
+
+Обновлено 16.12.2026 для TASK-002-FIX-01.
+
+Из корня чистой копии с Node 22 и локальным Docker выполните:
+
+```bash
+npm ci --prefer-offline --no-audit --no-fund
+npm run contracts:build
+npm run api:prisma:generate
+npm run api:build
+node --test apps/api/test/google-upgrade.mjs
+```
+
+Тест создаёт собственный контейнер PostgreSQL 16 на случайном порту loopback.
+Он передаёт Prisma URL этого контейнера независимо от внешнего DATABASE_URL.
+Во временный каталог копируются миграции 1–19, затем №20. На каждом этапе
+`prisma migrate deploy` сверяется с журналом БД. Между этапами тест заполняет
+таблицы, после обновления сравнивает все поля и количества, проверяет уникальность
+и внешние ключи AuthIdentity и OAuthFlow, затем вызывает AuthService.login для
+старого пользователя и пользователя без пароля. По завершении тест удаляет
+свой контейнер с томом и временный каталог. Откат production этим не проверяется.
+
+В [workflow](../.github/workflows/ci.yml) матрица integration выполняет два
+последовательных запуска. В первом отдельно запускается тест обновления.
+В каждом запуске используются новые сервисы PostgreSQL и Redis. На чистой БД
+сервиса выполняется `npm run prisma:migrate:deploy -w @d-chat/api`, затем
+запускаются почтовая заглушка и API с Google fixture по инструкции выше.
+В каждом окружении выполните по порядку:
+
+```bash
+node --test apps/api/test/integration.mjs
+node --test apps/api/test/google-integration.mjs
+```
+
+Для каждого запуска сохраните оба итога TAP и проверьте логи API и тестов
+на P2028. Для повтора создайте новые сервисы и процессы с теми же тестовыми
+настройками. Наборы используют случайные UUID. Не используйте рабочий .env.
