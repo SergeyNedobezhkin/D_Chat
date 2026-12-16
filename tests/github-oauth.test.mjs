@@ -124,6 +124,47 @@ test("GitHub BFF refuses arbitrary redirects and closed provider configuration",
 });
 
 
+function githubEnv(id) {
+  return {
+    APP_ORIGIN: origin,
+    DCHAT_NEST_GITHUB_CLIENT_ID: id,
+    DCHAT_NEST_GITHUB_CLIENT_SECRET: "a".repeat(40),
+    DCHAT_NEST_GITHUB_CALLBACK: callback,
+  };
+}
+
+for (const id of ["Iv1.8a61f9b3a7aba766", "Ov23li12345678901234"]) {
+  test("GitHub preserves exact client_id in authorization URL: " + id, async () => {
+    const { githubConfig, createGitHubFlow } = await load("apps/api/src/auth/google-protocol.ts");
+    const settings = githubConfig(githubEnv(id));
+    assert.ok(settings);
+    assert.equal(settings.id, id);
+    const flow = createGitHubFlow(settings, env.DCHAT_AUTH_SECRET, "tenant", "/chat");
+    assert.deepEqual(new URL(flow.authorization).searchParams.getAll("client_id"), [id]);
+  });
+}
+
+test("GitHub client ID length and separators fail closed without changing Google rules", async () => {
+  const { githubConfig, googleConfig } = await load("apps/api/src/auth/google-protocol.ts");
+  for (const id of ["Ab_c.123", "a".repeat(255)]) {
+    assert.equal(githubConfig(githubEnv(id))?.id, id);
+  }
+  for (const id of [
+    undefined, "", "1234567", "a".repeat(256), "........", "abc..def", ".abcdefgh", "abcdefgh.",
+    " abcdefgh", "abcdefgh ", "abc defgh", "abc\tdefgh", "abcdefgh\n", "a\rbcdefgh", "abc\0defgh",
+    "https://example.test", "abc%2edef", "abc/defgh", "abc\\defgh", "abc?defgh", "abc#defgh",
+    "abc&x=123", "abc:defgh", "abc@defgh", "abc+defgh", "abc\u200bdefgh", "abc。defgh",
+  ]) {
+    assert.equal(githubConfig(githubEnv(id)), null, JSON.stringify(id));
+  }
+  assert.equal(googleConfig({
+    APP_ORIGIN: origin,
+    DCHAT_NEST_GOOGLE_CLIENT_ID: "Iv1.8a61f9b3a7aba766",
+    DCHAT_NEST_GOOGLE_CLIENT_SECRET: "a".repeat(40),
+    DCHAT_NEST_GOOGLE_CALLBACK: origin + "/api/nest/auth/oauth/google/callback",
+  }), null);
+});
+
 test("GitHub configuration, PKCE and provider-specific authenticated context", async () => {
   const { githubConfig, createGitHubFlow, openVerifier, githubLimit } = await load("apps/api/src/auth/google-protocol.ts");
   const config = {

@@ -60,8 +60,10 @@ async function preview(browser, provider) {
         assert.equal(q.get("scope"), github ? "read:user user:email" : "openid email profile");
         assert.equal(q.get("code_challenge_method"), "S256");
         assert.ok(q.get("state") && q.get("code_challenge"));
-        if (github) assert.equal(q.has("nonce"), false);
-        else assert.ok(q.get("nonce"));
+        if (github) {
+          assert.deepEqual(q.getAll("client_id"), ["Iv1.8a61f9b3a7aba766"]);
+          assert.equal(q.has("nonce"), false);
+        } else assert.ok(q.get("nonce"));
         const temp = (await context.cookies()).find((c) => c.name === cookieName);
         assert.ok(temp?.httpOnly && temp.sameSite === "Lax" && temp.path === new URL(callback).pathname);
         secrets.push(temp.value, temp.value.split(".")[1], q.get("state"));

@@ -32,12 +32,13 @@ async function call(op, payload, signed = true) {
   });
   return { status: res.status, data: await res.json(), cache: res.headers.get("cache-control") };
 }
-async function start(person, mode, returnTo = "/chat") {
+async function start(person, mode, returnTo = "/chat", clientId = "Iv1.8a61f9b3a7aba766") {
   const result = await call("start", { organizationSlug: id, returnTo });
   assert.equal(result.status, 200);
   assert.match(result.cache, /no-store/);
   const { state, binding, authorization } = result.data;
   const q = new URL(authorization).searchParams;
+  assert.deepEqual(q.getAll("client_id"), [clientId]);
   const code = await githubFixture({
     profile: { id: person.sub, name: person.name, email:"ignored@example.test" },
     emails: person.emails ?? [{email:person.email,verified:person.email_verified,primary:true}],
@@ -95,6 +96,20 @@ test("GitHub preview with PostgreSQL", async (t) => {
     await githubFixture({ enabled: true });
     assert.equal((await call("availability", {})).data.available, true);
     assert.equal((await call("start", { callback: "https://other.invalid" })).status, 503);
+  });
+  await t.test("undotted Client ID still supports availability, start and callback", async () => {
+    await githubFixture({ undotted: true });
+    try {
+      assert.equal((await call("availability", {})).data.available, true);
+      const person = profile();
+      const flow = await start(person, undefined, "/chat", "Ov23li12345678901234");
+      const result = await finish(flow);
+      assert.equal(result.status, 200);
+      assert.equal(result.data.user.email, person.email);
+      assert.ok(result.data.tokens.accessToken);
+    } finally {
+      await githubFixture({ undotted: false });
+    }
   });
   const first = profile();
   await t.test("atomic consume, login, tenant constraint and null-password guard", async () => {

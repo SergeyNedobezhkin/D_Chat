@@ -9,7 +9,8 @@ if (
 ) {
   throw Error("Disposable GitHub fixture only");
 }
-const client = "Ov23li12345678901234";
+const dottedClient = "Iv1.8a61f9b3a7aba766";
+let client = dottedClient;
 const secret = "github-fixture-secret";
 const callback = "http://localhost:13300/api/nest/auth/oauth/github/callback";
 Object.assign(process.env, {
@@ -78,7 +79,11 @@ createServer(async (req, res) => {
   try {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const { policy, enabled, ...fixture } = JSON.parse(raw);
+    const { policy, enabled, undotted, ...fixture } = JSON.parse(raw);
+    if (typeof undotted === "boolean") {
+      client = undotted ? "Ov23li12345678901234" : dottedClient;
+      process.env.DCHAT_NEST_GITHUB_CLIENT_ID = client;
+    }
     if (policy) process.env.DCHAT_REGISTRATION_APPROVAL = policy;
     if (typeof enabled === "boolean") process.env.DCHAT_NEST_GITHUB_CLIENT_ID = enabled ? client : "";
     const code = randomUUID();

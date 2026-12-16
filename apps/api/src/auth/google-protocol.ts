@@ -28,8 +28,10 @@ function providerConfig(env: Record<string, string | undefined>, provider: "goog
   const callback = env[prefix + "_CALLBACK"];
   if (
     !id ||
-    !(provider === "github" ? /^[a-zA-Z0-9_]{8,255}$/ : /^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/).test(id) ||
     id.length > 255 ||
+    (provider === "github"
+      ? id.length < 8 || !/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$/.test(id)
+      : !/^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(id)) ||
     !secret ||
     !/^[\w.-]{8,256}$/.test(secret) ||
     !callback ||
