@@ -91,3 +91,24 @@ test("rotation, rejection, logout and revoke-all respect server result before co
     }
   }
 });
+
+test("denied admin PATCH drains small fixed bodies before 403 without proxying", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => Response.error());
+  const body = JSON.stringify({approve:"oauth"});
+  for (const [source, marker, length, consumed] of [
+    ["https://other.invalid", "1", body.length, true],
+    [origin, "", body.length, true],
+    [origin, "", 4097, false],
+  ]) {
+    const req = new Request(origin + "/api/nest/admin/users/" + crypto.randomUUID(), {
+      method:"PATCH", body:length > 4096 ? "x".repeat(length) : body,
+      headers:{ origin:source, "x-dchat-bff":marker, "content-type":"application/json", "content-length":String(length) },
+    });
+    const res = await nestBff(req,env);
+    assert.equal(res.status,403);
+    assert.deepEqual(await res.json(),{code:"BFF_403"});
+    assert.equal(res.headers.has("set-cookie"),false);
+    assert.equal(req.bodyUsed,consumed);
+  }
+  assert.equal(mock.mock.callCount(),0);
+});

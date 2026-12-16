@@ -132,7 +132,10 @@ export async function approvalPreview(browser,email,password) {
         await button(page,"Вернуться ко входу").click();
         step = "login";
         const finished = page.waitForResponse(r=>r.request().isNavigationRequest() && r.url()===origin+"/");
-        await Promise.all([signIn.click(),finished.then(res=>assert.equal(res.status(),200))]);
+        const authenticated = page.waitForResponse(r => r.url() === api+"/auth/me" && r.status() === 200);
+        const [, , me] = await Promise.all([signIn.click(),finished.then(res=>assert.equal(res.status(),200)),authenticated]);
+        // Wait for the redirected document to consume the new session before reloading.
+        assert.equal((await me.json()).email,address);
         step = "reload";
         const cookie = await appCookie(ctx);
         assert.ok(cookie?.httpOnly && cookie.sameSite==="Strict" && cookie.path==="/api/nest");

@@ -250,7 +250,20 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
     if (path.startsWith("/auth/") && !issue && !end && path !== "/auth/me") return fail(404);
     if ((method !== "GET" && (request.headers.get("origin") !== origin ||
         request.headers.get("x-dchat-bff") !== "1")) ||
-        ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "")) return fail(403);
+        ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "")) {
+      // Wrangler may reset a reused connection if a rejected PATCH body is left unread.
+      // Discard only small, fixed-length admin commands. Never parse or forward them.
+      const size = Number(request.headers.get("content-length"));
+      if (method === "PATCH" && /^\/admin\/users\/[a-f0-9-]+$/i.test(path) &&
+          size > 0 && size <= 4096 && !request.headers.has("content-encoding")) {
+        const deadline = AbortSignal.timeout(500);
+        await Promise.race([
+          request.arrayBuffer().catch(() => undefined),
+          new Promise(resolve => deadline.addEventListener("abort", resolve, { once: true })),
+        ]);
+      }
+      return fail(403);
+    }
 
     const name = secure ? "__Secure-dchat-nest" : "dchat-nest-local";
     const attrs = "; HttpOnly; SameSite=Strict; Path=/api/nest" + (secure ? "; Secure" : "");
