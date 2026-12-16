@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -18,6 +18,7 @@ import {
   UserRound,
   Video,
 } from "lucide-react";
+import { RecoveryForm } from "./RecoveryForm";
 import { createBackendAdapter } from "./backend";
 import { DChatShell } from "./DChatShell";
 import { detachPushSubscriptionForSignOut } from "./notification-client";
@@ -208,6 +209,8 @@ export function DChatExperience({
     useState<ProviderAvailability>(defaultProviders);
   const [providersReady, setProvidersReady] = useState(false);
   const [showWelcome, setShowWelcome] = useState(true);
+  const secret = useRef("");
+  const [recovery, setRecovery] = useState<"request" | "reset" | "invalid" | null>(null);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -233,6 +236,31 @@ export function DChatExperience({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!backendAdapter.recover) return;
+    function openLink() {
+      const hash = window.location.hash;
+      if (!hash.startsWith("#reset=")) return;
+      window.history.replaceState(null, "", window.location.pathname);
+      secret.current = /^#reset=[\w-]{43}$/.test(hash) ? hash.slice(7) : "invalid";
+      queueMicrotask(() => {
+        setPassword("");
+        setRecovery(secret.current === "invalid" ? "invalid" : "reset");
+      });
+    }
+    function forget() {
+      secret.current = "";
+      setRecovery(null);
+    }
+    openLink();
+    window.addEventListener("hashchange", openLink);
+    window.addEventListener("pagehide", forget);
+    return () => {
+      window.removeEventListener("hashchange", openLink);
+      window.removeEventListener("pagehide", forget);
+    };
+  }, [backendAdapter]);
 
   useEffect(() => {
     const currentUrl = new URL(window.location.href);
@@ -267,6 +295,7 @@ export function DChatExperience({
     let cancelled = false;
 
     async function resolveSession() {
+      if (secret.current) return;
       if (platformUser) {
         if (hasCompletedOnboarding()) {
           setShowWelcome(false);
@@ -452,7 +481,7 @@ export function DChatExperience({
     }
   }
 
-  if (auth.status === "authenticated" && !showWelcome) {
+  if (!recovery && auth.status === "authenticated" && !showWelcome) {
     return (
       <div className="dchat-experience-shell">
         <DChatShell
@@ -603,7 +632,10 @@ export function DChatExperience({
           </span>
         </div>
 
-        {auth.status === "unavailable" ? (
+        {recovery && backendAdapter.recover ? (
+          <RecoveryForm key={recovery} initial={recovery} submit={backendAdapter.recover}
+            takeSecret={() => secret.current} clear={() => { secret.current = ""; }} />
+        ) : auth.status === "unavailable" ? (
           <div role="alert">
             Не удалось проверить сессию. Проверьте соединение.
             <button type="button" onClick={() => window.location.reload()}>Повторить</button>
@@ -899,6 +931,10 @@ export function DChatExperience({
                       </>
                     )}
                   </button>
+                  {authMode === "login" && backendAdapter.recover && (
+                    <button className="welcome-secondary" type="button" disabled={submitting}
+                      onClick={() => { setPassword(""); setRecovery("request"); }}>Забыли пароль?</button>
+                  )}
                 </form>
               ) : !providersReady ? (
                 <div className="welcome-provider-loading" role="status">

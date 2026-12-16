@@ -7,7 +7,8 @@
 | Область | Текущий Edge API | NestJS API | Следующий этап |
 | --- | --- | --- | --- |
 | Вход и выход | Email/пароль, серверная cookie-сессия | Email/пароль, access JWT, refresh/logout | Идентичность |
-| Регистрация и подтверждение email | Есть | Обычная email/пароль регистрация, идемпотентность, Redis rate limits, одноразовый email-код и атомарный owner bootstrap; recovery не перенесён | Идентичность |
+| Регистрация и подтверждение email | Есть | Обычная email/пароль регистрация, идемпотентность, Redis rate limits, одноразовый email-код и атомарный owner bootstrap | Идентичность |
+| Восстановление локального пароля | Только специальный bootstrap владельца | TASK-004, NestJS preview. Одноразовая email-ссылка для ACTIVE local в ACTIVE организации, отзыв всех сессий, ручной вход. OAuth-only и pending исключены | Проверка перед переключением |
 | OAuth/OIDC | Google/GitHub, PKCE/state | Google OIDC и GitHub OAuth в preview через BFF, PKCE S256, verified email и approval | Admin approval UI не подключён |
 | Текущий пользователь и профиль | `auth/me`, расширенный профиль и avatar | `GET /auth/me`; `GET /profile` возвращает имя и avatarUrl, `PATCH /profile` меняет только displayName; расширенных полей и avatar upload нет | Идентичность |
 | Отзыв сессий | Выход текущей сессии | Logout и revoke-all с `tokenVersion` | Идентичность |

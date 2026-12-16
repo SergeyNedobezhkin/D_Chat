@@ -103,3 +103,22 @@ SameSite=Lax, Max-Age=600 и Path=/api/nest/auth/oauth/github/callback, без D
 с HttpOnly, SameSite=Strict, Path=/api/nest и сроком по refresh. На HTTPS обе
 имеют Secure. Ответы BFF имеют private, no-store и no-referrer. Не записывайте
 query callback, Location с state, значения cookie и секреты в access logs и аналитику.
+
+## Ссылка сброса пароля в NestJS preview (TASK-004)
+
+При DCHAT_UI_BACKEND=nestjs форма входа предлагает «Забыли пароль?».
+POST /api/nest/auth/recovery/request получает только email, POST
+/api/nest/auth/recovery/reset — только secret и password. BFF сверяет Origin,
+X-DChat-BFF: 1 и тип JSON, ограничивает тело 4096 байтами, сам добавляет
+настроенные организацию и origin и подписывает запрос. Вызовы выполняются
+без cookie. Ответы private, no-store и no-referrer. Допустимы только 202
+с общим подтверждением или пустой 204 для соответствующей операции.
+Заголовки upstream, cookies, редиректы и токены не передаются.
+
+Письмо содержит DCHAT_PUBLIC_ORIGIN/#reset=<secret>. Браузер не отправляет
+фрагмент серверу. Страница читает его в память и очищает адрес и history.state
+через replaceState. Обновление страницы требует повторного открытия письма.
+Успех, недействительная ссылка и выход из формы очищают секрет. После сброса
+пользователь входит вручную. Даже если старая HttpOnly-cookie ещё существует,
+её сессия отозвана в API. Доходящие до сервера URL, заголовки и тела запросов
+не должны попадать в аналитику или отладочные дампы с секретами.

@@ -16,6 +16,9 @@ import { ProfileController } from "./profile.controller";
 import { RegistrationService } from "./registration.service";
 import { VerificationMailService } from "./verification-mail.service";
 
+import { RecoveryController } from "./recovery.controller";
+import { RecoveryService } from "./recovery.service";
+
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: "jwt" }),
@@ -32,6 +35,7 @@ import { VerificationMailService } from "./verification-mail.service";
     }),
   ],
   controllers: [
+    RecoveryController,
     GoogleController,
     GitHubController,
     AuthController,
@@ -40,6 +44,7 @@ import { VerificationMailService } from "./verification-mail.service";
     AdminUsersController,
   ],
   providers: [
+    RecoveryService,
     OAuthService,
     AdminUsersService,
     AuthService,

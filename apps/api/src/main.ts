@@ -20,7 +20,11 @@ async function bootstrap(): Promise<void> {
       // The API is exposed only on loopback or through Caddy on private Docker
       // networks. Trust forwarding headers only from those ingress addresses.
       trustProxy: ["loopback", "linklocal", "uniquelocal"],
-      logger: true,
+      logger: {
+        serializers: {
+          req: (req: { method: string; url: string }) => ({ method: req.method, url: req.url.split("?")[0] }),
+        },
+      },
       bodyLimit: 2 * 1024 * 1024,
     }),
     { bufferLogs: true },
@@ -28,6 +32,14 @@ async function bootstrap(): Promise<void> {
 
   // Keep errors and rate-limit responses private as well as successful OAuth responses.
   app.getHttpAdapter().getInstance().addHook("onRequest", async (request, reply) => {
+    if (request.url.startsWith("/api/v1/auth/recovery/")) {
+      reply.header("referrer-policy", "no-referrer");
+      reply.header("cache-control", "private, no-store");
+      if (request.url.includes("?") || !(Number(request.headers["content-length"]) <= 4096) ||
+          !/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) {
+        return reply.code(400).send({ message: "Invalid recovery request" });
+      }
+    }
     if (/\/auth\/oauth\/(google|github)\//.test(request.url.split("?")[0] ?? "")) {
       reply.header("referrer-policy", "no-referrer");
       reply.header("cache-control", "private, no-store");

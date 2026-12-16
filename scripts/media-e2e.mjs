@@ -58,6 +58,7 @@ try {
     }
     await page.goto(origin);
     await page.locator('input[type="email"]').fill(email);
+    if (!nest) assert.equal(await page.getByRole("button", {name:"Забыли пароль?"}).count(), 0);
     await page.locator('input[type="password"]').fill(password);
     const rights = nest && process.argv.includes("--bootstrap")
       ? page.waitForResponse(r => r.url().endsWith("/media/access") && r.ok())
@@ -154,6 +155,8 @@ try {
     const { googlePreview, githubPreview } = await import("./google-e2e.mjs");
     await googlePreview(browser);
     await githubPreview(browser);
+    const { recoveryPreview } = await import("./recovery-e2e.mjs");
+    await recoveryPreview(browser, email, password);
   }
 } finally {
   await browser.close();

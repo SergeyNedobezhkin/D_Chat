@@ -7,6 +7,7 @@ const objects = new Map();
 let pausePut = false;
 let resumePut;
 let failDelivery = false;
+let recoveryFailure;
 
 function json(response, status, body) {
   response.writeHead(status, { "content-type": "application/json" });
@@ -87,6 +88,7 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === "PUT" && url.pathname === "/control") {
       const input = await readJson(request);
+      recoveryFailure = input.recoveryFailure;
       failDelivery = input.failDelivery === true;
       return json(response, 200, { failDelivery });
     }
@@ -98,6 +100,10 @@ const server = createServer(async (request, response) => {
         return json(response, 401, { error: "Invalid API key" });
       }
       const input = await readJson(request);
+      if (request.headers["idempotency-key"]?.startsWith("dchat-recovery-")) {
+        if (recoveryFailure === "malformed") return json(response, 200, {});
+        if (recoveryFailure === "timeout") return setTimeout(() => json(response, 200, { id: randomUUID() }), 6000);
+      }
       const message = {
         id: randomUUID(),
         idempotencyKey: request.headers["idempotency-key"],

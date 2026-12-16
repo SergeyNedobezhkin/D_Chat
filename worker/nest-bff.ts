@@ -162,6 +162,64 @@ async function oauthBff(request: Request, env: Config, url: URL, provider: "goog
   } catch { return fail(502); }
 }
 
+const recoveryRoot = "/auth/recovery/";
+
+async function recoveryJson(body: ReadableStream<Uint8Array> | null) {
+  const reader = body?.getReader();
+  if (!reader) throw new Error();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 4096) throw new Error();
+      chunks.push(value);
+    }
+    const data: unknown = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(chunks)));
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
+    return data as Record<string, unknown>;
+  } finally { void reader.cancel().catch(() => undefined); }
+}
+
+async function recoveryBff(request: Request, env: Config, url: URL, api: URL, key: string, origin: string) {
+  const headers = { "cache-control": "private, no-store", "referrer-policy": "no-referrer" };
+  const fail = (status: number) => Response.json({ code: "RECOVERY_UNAVAILABLE" }, { status, headers });
+  const op = url.pathname.slice(("/api/nest" + recoveryRoot).length);
+  if (op !== "request" && op !== "reset") return fail(404);
+  if (request.method !== "POST") return fail(405);
+  if (url.origin !== origin || request.headers.get("origin") !== origin ||
+      request.headers.get("x-dchat-bff") !== "1" ||
+      ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "")) return fail(403);
+  if (url.search || !/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")) return fail(400);
+  const organizationSlug = env.DCHAT_NEST_ORGANIZATION_SLUG?.trim().toLowerCase();
+  if (!organizationSlug) return fail(503);
+  const input = await recoveryJson(request.body).catch(() => null);
+  const fields = op === "request" ? ["email"] : ["secret", "password"];
+  if (!input || Object.keys(input).length !== fields.length ||
+      fields.some(field => typeof input[field] !== "string")) return fail(400);
+
+  try {
+    const body = JSON.stringify({ ...input, organizationSlug, origin });
+    const hmac = await crypto.subtle.importKey("raw", encoder.encode(key), {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+    const proof = await crypto.subtle.sign("HMAC", hmac, encoder.encode("recovery:" + op + ":" + body));
+    const res = await fetch(api.origin + "/api/v1" + recoveryRoot + op, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(12000), body,
+      headers: { "content-type":"application/json", "x-dchat-proof":Buffer.from(proof).toString("hex") },
+    });
+    if (op === "reset" && res.status === 204) return new Response(null, { status: 204, headers });
+    if (op === "request" && res.status === 202 && res.headers.get("content-type")?.startsWith("application/json")) {
+      const result = await recoveryJson(res.body);
+      if (result.accepted === true && Object.keys(result).length === 1)
+        return Response.json({ accepted: true }, { status: 202, headers });
+    }
+    void res.body?.cancel().catch(() => undefined);
+    return fail([400, 429, 503].includes(res.status) ? res.status : 502);
+  } catch { return fail(502); }
+}
+
+
 export async function nestBff(request: Request, env: Config): Promise<Response> {
   const headers = new Headers({ "cache-control": "private, no-store" });
   const fail = (status: number) => Response.json({ code: "BFF_" + status }, { status, headers });
@@ -182,6 +240,7 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
         api.origin === origin || (!secure && !(env.DCHAT_SECURE_COOKIES === "false" &&
         /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)))) return fail(503);
 
+    if (path.startsWith(recoveryRoot)) return recoveryBff(request, env, url, api, secret, origin);
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method) ||
         !/^\/(auth|admin|chats|contacts|users|messages|notifications|profile|invitations|conversations|media|pinned-conversations)(\/[\w-]+)*$/.test(path)) return fail(404);
     const login = publicPaths.includes(path);

@@ -64,12 +64,16 @@ export class AuthService {
   async createSession(
     user: User,
     deviceName?: string,
-    db: Prisma.TransactionClient = this.prisma,
+    db?: Prisma.TransactionClient,
   ): Promise<AuthSessionResponse> {
-    if (!await db.user.findFirst({
-      where: { id: user.id, tenantId: user.tenantId, status: "ACTIVE", tenant: { status: "ACTIVE" } },
-      select: { id: true },
-    })) throw new UnauthorizedException("Session unavailable");
+    // A login that verified the old password must not create a family after reset.
+    if (!db) return this.prisma.$transaction(tx => this.createSession(user, deviceName, tx), { timeout: 15_000 });
+    const active = await db.$queryRaw<{ id: string }[]>`
+      SELECT u.id FROM "User" u JOIN "Tenant" t ON t.id = u."tenantId"
+      WHERE u.id = ${user.id}::uuid AND t.id = ${user.tenantId}::uuid
+        AND u."tokenVersion" = ${user.tokenVersion} AND u.status = 'ACTIVE' AND t.status = 'ACTIVE'
+      FOR UPDATE OF u FOR SHARE OF t`;
+    if (!active.length) throw new UnauthorizedException("Session unavailable");
     const familyId = randomUUID();
     const refresh = this.newRefreshToken();
     await db.refreshToken.create({

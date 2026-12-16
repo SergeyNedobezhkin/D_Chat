@@ -147,6 +147,7 @@ model User {
   refreshTokens           RefreshToken[]
   authRequests            AuthRequest[]
   emailVerification       EmailVerification?
+  passwordRecovery        PasswordRecovery?
   issuedInvitations       Invitation[]                         @relation("InvitationCreator")
   acceptedInvitations     Invitation[]                         @relation("InvitationRecipient")
   auditLogs               AuditLog[]                           @relation("AuditActor")
@@ -607,5 +608,20 @@ model OAuthFlow {
   expiresAt DateTime
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@index([expiresAt])
+}
+
+model PasswordRecovery {
+  secretHash String    @id @db.Char(64)
+  tenantId   String    @db.Uuid
+  userId     String    @db.Uuid
+  purpose    String    @db.VarChar(32)
+  credential String    @db.Char(64)
+  expiresAt  DateTime
+  sentAt     DateTime?
+  consumedAt DateTime?
+  user       User      @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
   @@index([expiresAt])
 }

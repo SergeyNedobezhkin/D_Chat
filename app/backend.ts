@@ -72,6 +72,7 @@ export interface BackendAdapter {
   logout(): Promise<Response>;
   revokeAll?(): Promise<Response>;
   getProviders(): Promise<Response>;
+  recover?(body: { email: string } | { secret: string; password: string }): Promise<Response>;
   startGoogle?(): Promise<void>;
   startGitHub?(): Promise<void>;
   getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
@@ -610,6 +611,11 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     logout: () => endSession("/auth/logout"),
     revokeAll: () => endSession("/auth/sessions/revoke-all"),
+    recover: body => fetch(baseUrl + "/auth/recovery/" + ("email" in body ? "request" : "reset"), {
+      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+      headers: { "content-type": "application/json", "x-dchat-bff": "1" },
+      body: JSON.stringify(body),
+    }),
     startGoogle: () => startOAuth("google"),
     startGitHub: () => startOAuth("github"),
     async getProviders() {
