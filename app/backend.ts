@@ -32,11 +32,8 @@ type NotificationPatch = Partial<Record<
   boolean
 >>;
 
-export type BasicProfile = {
-  displayName: string;
-  email: string;
-  avatarUrl: string | null;
-};
+export type BasicProfile = import("@d-chat/contracts").ProfileView;
+type ProfilePatch = import("@d-chat/contracts").UpdateProfileRequest;
 
 export interface BackendAdapter {
   mediaRequest?(path: string, init?: RequestInit): Promise<Response>;
@@ -59,6 +56,7 @@ export interface BackendAdapter {
   }): Promise<Response>;
   admin?(path: string, init?: RequestInit): Promise<Response>;
   getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
+  updateProfile?(patch: ProfilePatch): Promise<BasicProfile>;
   updateDisplayName?(displayName: string): Promise<BasicProfile>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
   updateNotificationPreferences(patch: NotificationPatch): Promise<Response>;
@@ -576,6 +574,18 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     });
   }
 
+  async function updateProfile(patch: ProfilePatch, error = "Не удалось сохранить профиль.") {
+    const response = await request("/profile", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!response.ok) throw new Error(error);
+    const profile = (await response.json()) as BasicProfile;
+    if (viewer) viewer = { ...viewer, displayName: profile.displayName };
+    return profile;
+  }
+
   return {
     kind: "nestjs",
     async getSession() {
@@ -865,17 +875,8 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       if (!response.ok) throw new Error("Не удалось загрузить профиль.");
       return (await response.json()) as BasicProfile;
     },
-    async updateDisplayName(displayName) {
-      const response = await request("/profile", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName }),
-      });
-      if (!response.ok) throw new Error("Не удалось сохранить имя.");
-      const profile = (await response.json()) as BasicProfile;
-      if (viewer) viewer = { ...viewer, displayName: profile.displayName };
-      return profile;
-    },
+    updateProfile: patch => updateProfile(patch),
+    updateDisplayName: displayName => updateProfile({ displayName }, "Не удалось сохранить имя."),
     getTopic(id, signal) {
       return topic(id, { signal });
     },

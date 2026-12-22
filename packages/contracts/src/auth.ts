@@ -46,7 +46,18 @@ export interface SessionUser {
   roles: UserRole[];
 }
 
-export interface ProfileView extends SessionUser {
+export interface ProfileDetails {
+  jobTitle: string | null;
+  bio: string | null;
+  presenceState: "available" | "focus" | "away" | "dnd";
+  statusEmoji: string | null;
+  statusText: string | null;
+  statusExpiresAt: string | null;
+  accentColor: "sapphire" | "emerald" | "amethyst" | "coral" | "champagne";
+  profileBadge: "none" | "expert" | "leader" | "creator" | "trusted";
+}
+
+export interface ProfileView extends SessionUser, ProfileDetails {
   avatarUrl: string | null;
 }
 
@@ -110,9 +121,7 @@ export interface UpdateAdminUserResponse {
   user: AdminUserView;
 }
 
-export interface UpdateProfileRequest {
-  displayName: string;
-}
+export type UpdateProfileRequest = Partial<ProfileDetails & { displayName: string }>;
 
 export interface SessionTokens {
   accessToken: string;

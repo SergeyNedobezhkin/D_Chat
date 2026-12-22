@@ -1067,6 +1067,21 @@ test("NestJS topic preserves sender and Unicode, maps kind and removes without a
   assert.deepEqual(methods, ["PUT", "GET", "DELETE"]);
 });
 
+test("NestJS sends a partial profile via BFF without credentials in the body", async t => {
+  const { createBackendAdapter } = await loadBackend();
+  const patch = { bio: null, statusText: crypto.randomUUID() };
+  mockBrowser(t, async (url, init) => {
+    if (url.endsWith("/auth/login")) return Response.json({ user });
+    assert.equal(url, "/api/nest/profile");
+    assert.equal(init.method, "PATCH");
+    assert.deepEqual(JSON.parse(init.body), patch);
+    return Response.json({ ...user, ...patch });
+  });
+  const api = createBackendAdapter("nestjs", { organizationSlug: "sample" });
+  await api.login({ email: user.email, password: "example" });
+  assert.equal((await api.updateProfile(patch)).statusText, patch.statusText);
+});
+
 test("NestJS profile updates only displayName and propagates save errors", async (t) => {
   const { createBackendAdapter } = await loadBackend();
   const next = "Саша 李 " + crypto.randomUUID().slice(0, 6);

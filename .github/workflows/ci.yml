@@ -95,9 +95,9 @@ jobs:
       - run: npm run contracts:build
       - run: npm run api:prisma:generate
       - run: npm run api:build
-      - name: Populated PostgreSQL upgrades 19 to 20 and 20 to 21
+      - name: Populated PostgreSQL upgrades 19 to 20, 20 to 21 and 21 to 22
         if: matrix.run == 1
-        run: node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs
+        run: node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs apps/api/test/profile-upgrade.mjs
       - run: npm run prisma:migrate:deploy -w @d-chat/api
       - name: Run integration suite against the API
         run: |

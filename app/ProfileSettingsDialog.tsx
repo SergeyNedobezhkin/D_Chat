@@ -207,6 +207,35 @@ export function ProfileSettingsDialog({
   const [jobTitleExpanded, setJobTitleExpanded] = useState(
     Boolean(profile?.jobTitle),
   );
+  const original = useRef<BasicProfile | null>(null);
+  const [reload, setReload] = useState(0);
+  const pendingSave = useRef(false);
+
+  function editProfile(patch: import("@d-chat/contracts").UpdateProfileRequest) {
+    setSaved(false);
+    setError("");
+    setBasic(current => current && { ...current, ...patch });
+  }
+
+  useEffect(() => {
+    const expiry = basic?.statusExpiresAt;
+    if (!open || !expiry) return;
+    let timer: number;
+    const deadline = Date.parse(expiry);
+    function expire() {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(expire, Math.min(remaining, 86400000));
+        return;
+      }
+      const clear = { statusEmoji: null, statusText: null, statusExpiresAt: null };
+      if (original.current && original.current.statusExpiresAt === expiry) original.current = { ...original.current, ...clear };
+      setBasic(current => current && current.statusExpiresAt === expiry ? { ...current, ...clear } : current);
+    }
+    timer = window.setTimeout(expire, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, basic?.statusExpiresAt]);
+
   const dialogRef = useRef<HTMLElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
@@ -247,6 +276,7 @@ export function ProfileSettingsDialog({
         ]);
         if (controller.signal.aborted) return;
         if (basicProfile) {
+          original.current = basicProfile;
           setBasic(basicProfile);
           onNameSaved(basicProfile.displayName);
           onAvatarSaved(basicProfile.avatarUrl);
@@ -315,7 +345,7 @@ export function ProfileSettingsDialog({
     };
     void load();
     return () => controller.abort();
-  }, [backendAdapter, onAvatarSaved, onNameSaved, onSaved, open, preview]);
+  }, [backendAdapter, onAvatarSaved, onNameSaved, onSaved, open, preview, reload]);
 
   useEffect(() => {
     if (
@@ -436,18 +466,27 @@ export function ProfileSettingsDialog({
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
     if (saving || tab === "notifications") return;
-    if (preview && basic && backendAdapter.updateDisplayName) {
+    if (preview && basic && backendAdapter.updateProfile && original.current) {
+      if (pendingSave.current || avatarBusy) return;
+      const keys = ["displayName", "jobTitle", "bio", "presenceState", "statusEmoji",
+        "statusText", "statusExpiresAt", "accentColor", "profileBadge"] as const;
+      const changes = keys.filter(key => original.current?.[key] !== basic[key]);
+      if (!changes.length) return;
+      pendingSave.current = true;
       setSaving(true);
       setSaved(false);
       setError("");
       try {
-        const updated = await backendAdapter.updateDisplayName(basic.displayName.trim());
+        const patch = Object.fromEntries(changes.map(key => [key, basic[key]]));
+        const updated = await backendAdapter.updateProfile(patch);
+        original.current = updated;
         setBasic(updated);
         onNameSaved(updated.displayName);
         setSaved(true);
       } catch {
-        setError("Не удалось сохранить имя.");
+        setError("Профиль не сохранён. Повторите попытку.");
       } finally {
+        pendingSave.current = false;
         setSaving(false);
       }
       return;
@@ -766,10 +805,14 @@ export function ProfileSettingsDialog({
             </div>
           ) : (
             <div className="settings-scroll">
+              {preview && !basic && error && (
+                <button type="button" onClick={() => setReload(value => value + 1)}>Повторить загрузку</button>
+              )}
               {basic && tab === "profile" && (
+                <>
                 <div className="settings-fields profile-primary-fields">
                   <div className="profile-editor-hero">
-                    <div className="profile-avatar-preview">
+                    <div className={`profile-avatar-preview accent-${basic.accentColor}`}>
                       <PrivateMedia key={avatarVersion} src={basic.avatarUrl} fallback={basic.displayName.slice(0, 1)}>
                         {url => <Image src={url} alt="Фото профиля" width={96} height={96} unoptimized />}
                       </PrivateMedia>
@@ -781,8 +824,8 @@ export function ProfileSettingsDialog({
                           event.target.value = "";
                           if (file) void changePreviewAvatar(file);
                         }} />
-                      <button type="button" disabled={avatarBusy} onClick={() => avatarInputRef.current?.click()}>Выбрать фото</button>
-                      {basic.avatarUrl && <button type="button" disabled={avatarBusy} onClick={() => void changePreviewAvatar()}>Удалить фото</button>}
+                      <button type="button" disabled={avatarBusy || saving} onClick={() => avatarInputRef.current?.click()}>Выбрать фото</button>
+                      {basic.avatarUrl && <button type="button" disabled={avatarBusy || saving} onClick={() => void changePreviewAvatar()}>Удалить фото</button>}
                     </div>
                   </div>
                   <label>
@@ -803,7 +846,73 @@ export function ProfileSettingsDialog({
                     <span>Электронная почта</span>
                     <input value={basic.email} readOnly />
                   </label>
+                  <label>
+                    <span>Должность</span>
+                    <input maxLength={80} disabled={saving} value={basic.jobTitle ?? ""}
+                      onChange={event => editProfile({jobTitle: event.target.value})} />
+                  </label>
                 </div>
+                <label className="settings-textarea">
+                  <span>О себе</span>
+                  <textarea rows={3} maxLength={280} disabled={saving} value={basic.bio ?? ""}
+                    onChange={event => editProfile({bio: event.target.value})} />
+                </label>
+                <div className="settings-fields two-columns">
+                  <label>
+                    <span>Присутствие вручную</span>
+                    <select value={basic.presenceState} disabled={saving}
+                      onChange={event => editProfile({presenceState: event.target.value as BasicProfile["presenceState"]})}>
+                      {statusPresets.map(item => <option key={item.value} value={item.value}>{item.title}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Срок статуса</span>
+                    <select disabled={saving} value={basic.statusExpiresAt ?? "never"}
+                      onChange={event => editProfile({statusExpiresAt: statusExpiryFromPreset(event.target.value)})}>
+                      {basic.statusExpiresAt && <option value={basic.statusExpiresAt}>
+                        До {new Date(basic.statusExpiresAt).toLocaleString("ru-RU")}
+                      </option>}
+                      <option value="never">Не очищать</option>
+                      <option value="hour">Через час</option>
+                      <option value="four-hours">Через 4 часа</option>
+                      <option value="day">Через сутки</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Эмодзи</span>
+                    <input maxLength={16} disabled={saving} value={basic.statusEmoji ?? ""}
+                      onChange={event => editProfile({statusEmoji: event.target.value})} />
+                  </label>
+                  <label>
+                    <span>Персональный статус</span>
+                    <input maxLength={80} disabled={saving} value={basic.statusText ?? ""}
+                      onChange={event => editProfile({statusText: event.target.value})} />
+                  </label>
+                  <label>
+                    <span>Цвет профиля</span>
+                    <select disabled={saving} value={basic.accentColor}
+                      onChange={event => editProfile({accentColor: event.target.value as BasicProfile["accentColor"]})}>
+                      <option value="sapphire">Сапфир</option>
+                      <option value="emerald">Изумруд</option>
+                      <option value="amethyst">Аметист</option>
+                      <option value="coral">Коралл</option>
+                      <option value="champagne">Шампань</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Знак профиля</span>
+                    <select disabled={saving} value={basic.profileBadge}
+                      onChange={event => editProfile({profileBadge: event.target.value as BasicProfile["profileBadge"]})}>
+                      <option value="none">Без знака</option>
+                      <option value="expert">Эксперт</option>
+                      <option value="leader">Лидер</option>
+                      <option value="creator">Создатель</option>
+                      <option value="trusted">Доверие</option>
+                    </select>
+                    <small>Декоративный знак, не даёт прав</small>
+                  </label>
+                </div>
+                </>
               )}
               {draft && tab === "profile" && (
                 <>
@@ -1468,7 +1577,7 @@ export function ProfileSettingsDialog({
                 <button
                   type="submit"
                   className="settings-save"
-                  disabled={saving || loading || (preview ? !basic || basic.displayName.trim().length < 2 : !draft)}
+                  disabled={saving || loading || (preview ? avatarBusy || !basic || basic.displayName.trim().length < 2 : !draft)}
                 >
                   {saving ? <LoaderCircle size={16} /> : <Check size={16} />}
                   {saving ? "Сохраняем…" : "Сохранить"}

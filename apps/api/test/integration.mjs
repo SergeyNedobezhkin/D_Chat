@@ -1107,6 +1107,8 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       displayName: user.displayName,
       avatarUrl: null,
       roles: ["OWNER"],
+      jobTitle: null, bio: null, presenceState: "available", statusEmoji: null,
+      statusText: null, statusExpiresAt: null, accentColor: "sapphire", profileBadge: "none",
     });
   });
 
@@ -1150,12 +1152,65 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       orderBy: { occurredAt: "desc" },
     });
     assert.ok(audit);
-    assert.deepEqual(audit.metadata, { changedFields: ["displayName"] });
+    assert.ok(audit.metadata.requestId);
+    assert.deepEqual(audit.metadata, { changedFields: ["displayName"], requestId:audit.metadata.requestId });
 
     const unaffectedUser = await prisma.user.findUniqueOrThrow({
       where: { id: otherUser.id },
     });
     assert.equal(unaffectedUser.displayName, otherUser.displayName);
+  });
+
+  await t.test("extended self profile persists, expires and serializes partial writes", async () => {
+    const token = session.tokens.accessToken;
+    const get = async () => (await request("/profile", { token })).body;
+    const patch = body => request("/profile", { method:"PATCH", token, body });
+    const where = { tenantId:tenant.id, actorId:user.id, resourceId:user.id, action:"profile.updated" };
+    const count = () => prisma.auditLog.count({where});
+    const before = await get();
+    const read = () => prisma.user.findUniqueOrThrow({where:{id:user.id}});
+    const original = await read();
+    const sessions = () => prisma.refreshToken.findMany({where:{userId:user.id},orderBy:{id:"asc"}});
+    const tokens = await sessions();
+    const initial = await count();
+    const data = { displayName:"Автор 🌍", jobTitle:"Архитектор", bio:"Привет\n" + marker,
+      presenceState:"focus", statusEmoji:"⚡", statusText:"В работе", profileBadge:"trusted",
+      accentColor:"emerald", statusExpiresAt:new Date(Date.now()+3600000).toISOString() };
+    const result = await patch({...data, bio:"  "+data.bio+"  "});
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body, {...before,...data});
+    assert.deepEqual(await get(), result.body);
+    const audit = await prisma.auditLog.findFirstOrThrow({where,orderBy:{occurredAt:"desc"}});
+    assert.ok(audit.metadata.requestId);
+    assert.deepEqual(Object.keys(audit.metadata).sort(), ["changedFields","requestId"]);
+    assert.deepEqual(audit.metadata.changedFields.sort(), Object.keys(data).sort());
+    const saved = await read();
+    assert.equal((await patch(data)).status,200);
+    for (const invalid of [{profileBadge:"owner"}, {jobTitle:"X".repeat(81)}, {presenceState:"DND"},
+      {statusExpiresAt:new Date(0).toISOString()}, {statusExpiresAt:new Date(Date.now()+32*86400000).toISOString()},
+      {statusExpiresAt:123}, {statusExpiresAt:{}}, {accentColor:"red"}, {tenantId:otherTenant.id},
+      {userId:otherUser.id}, {status:"ACTIVE"}, {email}, {roles:["OWNER"]}, {tokenVersion:0},
+      {avatarUrl:null}, {passwordHash:"bad"}, {settings:{}}, {bio:42}]) {
+      const bad = await patch({displayName:"Not saved", ...invalid});
+      assert.equal(bad.status,400);
+      assert.doesNotMatch(JSON.stringify(bad.body), /Not saved|prisma|stack|passwordHash|postgresql/i);
+    }
+    assert.deepEqual(await read(),saved);
+    assert.equal(await count(),initial+1);
+    const changes = [{bio:"Другое"}, {presenceState:"away"}, {jobTitle:"Редактор"}];
+    for (const response of await Promise.all(changes.map(patch))) assert.equal(response.status,200);
+    assert.deepEqual(await get(), Object.assign({},result.body,...changes));
+    assert.equal(await count(),initial+4);
+    await prisma.user.update({where:{id:user.id}, data:{statusExpiresAt:new Date(0)}});
+    const clear = {statusEmoji:null,statusText:null,statusExpiresAt:null};
+    assert.deepEqual(await get(), Object.assign({},result.body,...changes,clear));
+    assert.deepEqual((await patch({statusText:"Снова"})).body, Object.assign({},result.body,...changes,clear,{statusText:"Снова"}));
+    assert.equal((await patch({displayName:before.displayName,jobTitle:"  ",bio:null,presenceState:"available",
+      statusText:"",statusExpiresAt:"",accentColor:"sapphire",profileBadge:"none"})).status,200);
+    assert.deepEqual(await get(),before);
+    const after = await read();
+    assert.deepEqual(after,{...original,updatedAt:after.updatedAt});
+    assert.deepEqual(await sessions(),tokens);
   });
 
   await t.test("owner issues and a new member accepts an invitation exactly once", async () => {
@@ -7024,6 +7079,8 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       const { accessToken, refreshToken } = login.body.tokens;
       await model.update({ where: { id }, data: { status: "SUSPENDED" } });
       try {
+        assert.equal((await request("/profile", {token:accessToken})).status,401);
+        assert.equal((await request("/profile", {token:accessToken, method:"PATCH", body:{bio:"reject"}})).status,401);
         assert.equal((await request("/auth/me", { token: accessToken })).status, 401);
         assert.equal((await request("/auth/refresh", {
           method: "POST", body: { refreshToken },

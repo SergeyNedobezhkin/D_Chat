@@ -87,7 +87,12 @@ export async function prepareUpgrade(t, previous) {
   copy("migration_lock.toml");
   names.slice(0, previous).forEach(copy);
   const url = await startDatabase(t);
-  const db = new PrismaClient({ datasourceUrl: url });
+  const db = new PrismaClient({
+    datasourceUrl: url,
+    // Preserve the full pre-22 projection during older upgrades. Test new columns separately.
+    omit: { user: { jobTitle:true, bio:true, presenceState:true, statusText:true,
+      statusEmoji:true, statusExpiresAt:true, accentColor:true, profileBadge:true } },
+  });
   t.after(async () => db.$disconnect());
   async function deploy(count) {
     execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy", "--schema", schema],

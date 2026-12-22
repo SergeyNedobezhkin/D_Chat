@@ -19,7 +19,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AuthPrincipal } from "../common/auth-principal";
 import { PrismaService } from "../database/prisma.service";
 import type { LoginDto } from "./dto/login.dto";
-import type { UpdateProfileDto } from "./dto/update-profile.dto";
+import { parseProfile, profileView } from "./dto/update-profile.dto";
 
 interface IssuedRefreshToken {
   raw: string;
@@ -230,47 +230,45 @@ export class AuthService {
     if (!user) {
       throw new UnauthorizedException("Session has been revoked");
     }
-    return this.toProfileView(user);
+    return profileView(user);
   }
 
   async updateProfile(
     principal: AuthPrincipal,
-    input: UpdateProfileDto,
+    input: unknown,
+    requestId: string,
   ): Promise<ProfileView> {
-    const user = await this.prisma.$transaction(async (transaction) => {
-      const updated = await transaction.user.update({
-        where: {
-          tenantId_id: {
-            tenantId: principal.tenantId,
-            id: principal.userId,
-          },
-        },
-        data: { displayName: input.displayName.trim() },
+    const { tenantId, userId: id } = principal;
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT u.id FROM "User" u JOIN "Tenant" t ON t.id = u."tenantId"
+        WHERE t.id = ${tenantId}::uuid AND u.id = ${id}::uuid FOR UPDATE OF u FOR SHARE OF t`;
+      const user = await tx.user.findFirst({
+        where: { tenantId, id, status: "ACTIVE", tenant: { status: "ACTIVE" } },
       });
-      await transaction.auditLog.create({
-        data: {
-          tenantId: principal.tenantId,
-          actorId: principal.userId,
-          action: "profile.updated",
-          resourceType: "user",
-          resourceId: principal.userId,
-          metadata: { changedFields: ["displayName"] },
-        },
-      });
-      return updated;
-    });
-    return this.toProfileView(user);
-  }
+      if (!user) throw new UnauthorizedException("Session has been revoked");
+      const now = Date.now();
+      const patch = parseProfile(input, now);
+      const current = profileView(user, now);
+      const changedFields = (Object.keys(patch) as (keyof typeof patch)[])
+        .filter(key => current[key] !== patch[key]);
+      if (!changedFields.length) return current;
 
-  private toProfileView(user: User): ProfileView {
-    return {
-      id: user.id,
-      tenantId: user.tenantId,
-      email: user.email,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      roles: user.roles as UserRole[],
-    };
+      // Never revive expired siblings when setting a fresh status or only its deadline.
+      if (user.statusExpiresAt && !current.statusExpiresAt &&
+          changedFields.some(key => key.startsWith("status"))) {
+        patch.statusEmoji ??= null;
+        patch.statusText ??= null;
+        patch.statusExpiresAt ??= null;
+      }
+      const updated = await tx.user.update({
+        where: { tenantId_id: { tenantId, id } }, data: patch,
+      });
+      await tx.auditLog.create({ data: {
+        tenantId, actorId: id, action: "profile.updated", resourceType: "user", resourceId: id,
+        metadata: { changedFields, requestId },
+      } });
+      return profileView(updated);
+    });
   }
 
   async logout(principal: AuthPrincipal, rawToken: string): Promise<void> {

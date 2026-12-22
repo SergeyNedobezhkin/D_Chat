@@ -472,3 +472,37 @@ target, requestId, before/after и providers. Сессия не создаётс
 стенде с переменными CI, mail capture и обоими OAuth mocks после recovery
 выполните `node --test apps/api/test/approval-integration.mjs`.
 Повторяйте все пять наборов последовательно на новых PostgreSQL и Redis.
+
+## Собственный профиль NestJS preview (TASK-006)
+
+GET и PATCH /api/v1/profile работают с активным пользователем активного tenant из сессии.
+Ответ сохраняет id, tenantId, email, roles, avatarUrl и displayName. Пустой объект, неизвестные
+ключи и попытка записать read-only поля дают 400. Имя после trim занимает 2–80 единиц UTF-16.
+Можно передать только изменённые поля.
+
+| Поле | Допустимые значения | По умолчанию |
+| --- | --- | --- |
+| jobTitle, bio | до 80 и 280, внутренние переводы строк сохраняются | null |
+| statusEmoji, statusText | до 16 и 80 | null |
+| statusExpiresAt | ISO с секундами, необязательными 1–3 цифрами долей секунды и Z или ±HH:MM | null |
+| presenceState | available, focus, away, dnd | available |
+| accentColor | sapphire, emerald, amethyst, coral, champagne | sapphire |
+| profileBadge | none, expert, leader, creator, trusted | none |
+
+Необязательный текст очищается через null или пустую строку после trim. Для срока допускаются
+null или пустая строка без пробелов. Сервер проверяет интервал (сейчас, сейчас + 31 сутки]
+и возвращает UTC ISO. После истечения три поля статуса читаются как null. Физически старые
+значения остаются до следующего изменения статуса. Новая запись не восстанавливает скрытые поля.
+Присутствие задаётся вручную. Знак декоративный и не участвует в проверках прав.
+
+В одной транзакции PostgreSQL блокирует строку пользователя для обновления и берёт разделяемую
+блокировку tenant. Сравнение идёт с текущим видимым профилем. Если изменения отсутствуют,
+возвращается 200 без записи и аудита. Иначе PATCH и profile.updated фиксируются вместе.
+Аудит хранит tenant, actor, target, requestId и changedFields без содержимого полей.
+
+Миграция 22 добавляет восемь колонок User с ограничениями длины и CHECK для списков.
+Defaults задаёт БД. Для проверки на одноразовых PostgreSQL после сборки API выполнить
+`node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs apps/api/test/profile-upgrade.mjs`.
+Проверки 19→20 и 20→21 используют все прежние поля. В 21→22 дополнительно проверяются
+новые колонки, ограничения и сохранность идентичностей, сессий, одобрений, кодов, чатов и media.
+Интеграционный сценарий входит в apps/api/test/integration.mjs.

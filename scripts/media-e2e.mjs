@@ -72,6 +72,9 @@ try {
         assert.ok(await page.getByRole("button", { name, exact: true }).first().isDisabled());
       }
     }
+    const { profileFlow } = await import("./profile-e2e.mjs");
+    await profileFlow(page, nest, urls);
+    await row.click();
     await page.locator(".composer textarea").fill(text);
     await page.getByRole("button",{name:"Отправить сообщение",exact:true}).click();
     await message.waitFor();
