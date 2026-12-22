@@ -644,12 +644,19 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       const conversationLimit = 50;
       const previewMessageLimit = 30;
       const memberPreviewLimit = 100;
-      const [chatsResponse, pinsResponse] = await Promise.all([
+      const [chatsResponse, pinsResponse, flagsResponse] = await Promise.all([
         request(`/chats/page?limit=${conversationLimit}`, { signal }),
         request("/pinned-conversations", { signal }),
+        request("/feature-flags", { signal }),
       ]);
       if (!chatsResponse.ok) return chatsResponse;
       if (!pinsResponse.ok) return pinsResponse;
+      if (!flagsResponse.ok) return flagsResponse;
+      const flags = await flagsResponse.json() as import("@d-chat/contracts").EffectiveFlags;
+      if (!flags || typeof flags.voice_messages !== "boolean" || typeof flags.video_messages !== "boolean" ||
+          typeof flags.message_forwarding !== "boolean") {
+        return normalizedError({ message: "Не удалось получить настройки функций" }, 502);
+      }
       const [chatPage, pins] = (await Promise.all([
         chatsResponse.json(),
         pinsResponse.json(),
@@ -716,9 +723,9 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         messagesByConversation,
         featureFlags: {
           calls: false,
-          voice_messages: false,
-          video_messages: false,
-          message_forwarding: true,
+          voice_messages: flags.voice_messages,
+          video_messages: flags.video_messages,
+          message_forwarding: flags.message_forwarding,
           external_guests: false,
         },
         pinnedConversationIds: pins.pinnedConversationIds,
@@ -862,7 +869,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     admin(path, init = {}) {
       const url = new URL(path, "https://admin.invalid");
       if (url.origin !== "https://admin.invalid" ||
-          !/^\/(admin\/reports(\/report_[a-f0-9-]+)?|admin\/audit|(admin\/users|invitations)(\/[a-f0-9-]+)?)$/i.test(url.pathname)) {
+          !/^\/(admin\/reports(\/report_[a-f0-9-]+)?|admin\/audit|admin\/feature-flags(\/(voice_messages|video_messages|message_forwarding))?|(admin\/users|invitations)(\/[a-f0-9-]+)?)$/i.test(url.pathname)) {
         throw new Error("Unsupported admin endpoint");
       }
       return request(url.pathname + url.search, {

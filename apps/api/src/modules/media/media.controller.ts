@@ -15,7 +15,8 @@ import { ChatService } from "../chat/chat.service";
 import { verifyContent } from "./content";
 import { mediaView } from "./view";
 import { MediaStorage } from "./storage";
-import { receiveUpload, recordingAccess } from "./receive-upload";
+import { commitFlags, enforce, recordingPermissions } from "../../feature-flags/policy";
+import { receiveUpload } from "./receive-upload";
 
 const purposes = { voice: "VOICE", "video-message": "VIDEO_MESSAGE", attachment: "ATTACHMENT" } as const;
 
@@ -31,13 +32,13 @@ export class MediaController {
 
   @Get("access")
   async access(@CurrentUser() user: AuthPrincipal, @Param("chatId", ParseUUIDPipe) chatId: string) {
-    await this.chats.assertMember(user, chatId);
-    return recordingAccess(this.config, user.tenantId);
+    const { canPost } = await this.chats.assertMember(user, chatId);
+    return recordingPermissions(this.prisma, this.config, user.tenantId, canPost);
   }
 
   @Get()
   async list(@CurrentUser() user: AuthPrincipal, @Param("chatId", ParseUUIDPipe) chatId: string) {
-    await this.chats.assertMember(user, chatId);
+    const { canPost } = await this.chats.assertMember(user, chatId);
     const where = { tenantId: user.tenantId, chatId, deletedAt: null, senderId: { not: null } };
     const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
     const [files, texts] = await Promise.all([
@@ -68,7 +69,7 @@ export class MediaController {
         if (links.length === 100) break outer;
       }
     }
-    const access = recordingAccess(this.config, user.tenantId);
+    const access = await recordingPermissions(this.prisma, this.config, user.tenantId, canPost);
     return { media, links, recordingAccess: access };
   }
 
@@ -83,7 +84,7 @@ export class MediaController {
     const dir = await mkdtemp(join(tmpdir(), "dchat-media-"));
     const path = join(dir, "upload");
     try {
-      const file = await receiveUpload(request.raw, path, recordingAccess(this.config, tenantId));
+      const file = await receiveUpload(request.raw, path, await recordingPermissions(this.prisma, this.config, tenantId, true));
       const { purpose, mimeType, size, durationMs, fileName } = file;
       await verifyContent(path, purpose, mimeType);
       const id = randomUUID();
@@ -92,6 +93,9 @@ export class MediaController {
       try {
         const row = await this.prisma.$transaction(async tx => {
           if (!(await this.chats.assertMember(user, chatId, tx)).canPost) throw new ForbiddenException("POSTING_DISABLED");
+          if (purpose !== "attachment") {
+            enforce(await commitFlags(tx, this.config, tenantId), purpose === "voice" ? "VOICE" : "VIDEO", false);
+          }
           const media = await tx.mediaObject.create({ data: {
             id, tenantId, chatId, uploaderId, objectKey, fileName, mimeType, size,
             durationMs, purpose: purposes[purpose],

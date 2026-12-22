@@ -83,6 +83,10 @@ try {
     await (await picker).setFiles({name, mimeType:"text/plain", buffer:bytes});
     await page.getByRole("button",{name:"Отправить файл",exact:true}).click();
     await attachment.waitFor();
+    if (nest && process.argv.includes("--bootstrap")) {
+      const { featureFlagsPreview } = await import("./flags-e2e.mjs");
+      await featureFlagsPreview(page, row, message, urls);
+    }
     if (nest && process.env.DCHAT_E2E_EXPIRE === "1") {
       // Stop workspace polling so it cannot renew the 15s session during the wait.
       await page.goto("about:blank");

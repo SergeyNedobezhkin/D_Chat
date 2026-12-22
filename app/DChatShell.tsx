@@ -1324,8 +1324,8 @@ export function DChatShell({
       }).catch(() => { if (!controller.signal.aborted) setRecordingAccess(null); });
     return () => controller.abort();
   }, [backendAdapter, selected.id, selected.source, hasSelectedConversation]);
-  const voiceDisabled = readOnly ? recordingAccess?.id !== selected.id || !recordingAccess.voice : featureFlags.voice_messages === false;
-  const videoDisabled = readOnly ? recordingAccess?.id !== selected.id || !recordingAccess.video : featureFlags.video_messages === false;
+  const voiceDisabled = readOnly ? !featureFlags.voice_messages || recordingAccess?.id !== selected.id || !recordingAccess.voice : featureFlags.voice_messages === false;
+  const videoDisabled = readOnly ? !featureFlags.video_messages || recordingAccess?.id !== selected.id || !recordingAccess.video : featureFlags.video_messages === false;
   const callRemoteParticipant = callParticipants.find(
     (participant) => participant.userId !== apiViewerId,
   );
@@ -9002,7 +9002,9 @@ export function DChatShell({
             <button
               type="button"
               role="menuitem"
+              title={readOnly && featureFlags.message_forwarding === false ? "Пересылка отключена администратором" : undefined}
               disabled={
+                (readOnly && featureFlags.message_forwarding === false) ||
                 !canForwardFromSelectedConversation ||
                 activeMenuMessage.id.startsWith("local-") ||
                 activeMenuMessage.status === "pending" ||

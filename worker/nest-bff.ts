@@ -242,7 +242,7 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
 
     if (path.startsWith(recoveryRoot)) return recoveryBff(request, env, url, api, secret, origin);
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method) ||
-        !/^\/(auth|admin|chats|contacts|users|messages|notifications|profile|invitations|conversations|media|pinned-conversations)(\/[\w-]+)*$/.test(path)) return fail(404);
+        !(path === "/feature-flags" && method === "GET") && !/^\/(auth|admin|chats|contacts|users|messages|notifications|profile|invitations|conversations|media|pinned-conversations)(\/[\w-]+)*$/.test(path)) return fail(404);
     const login = publicPaths.includes(path);
     const issue = login || path === refresh || path === accept;
     const end = path === logout || path === revoke;

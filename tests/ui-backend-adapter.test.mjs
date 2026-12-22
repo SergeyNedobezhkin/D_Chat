@@ -120,6 +120,9 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
         nextCursor: null,
       });
     }
+    if (url === "/api/nest/feature-flags") return Response.json({
+      voice_messages:true, video_messages:false, message_forwarding:false,
+    });
     if (url.endsWith("/pinned-conversations")) {
       return Response.json({ pinnedConversationIds: ["chat-1"] });
     }
@@ -156,7 +159,9 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
   assert.equal(workspace.conversations[0].memberRole, "owner");
   assert.deepEqual(workspace.messagesByConversation["chat-1"].map((message) => message.id), ["message-1", "message-2"]);
   assert.equal(workspace.messagesByConversation["chat-1"][0].sender.displayName, "Собеседник");
-  assert.equal(workspace.featureFlags.calls, false);
+  assert.deepEqual(workspace.featureFlags, {
+    calls:false, external_guests:false, voice_messages:true, video_messages:false, message_forwarding:false,
+  });
   assert.ok(calls.every((call) => call.url.startsWith("/api/nest/")));
 });
 
@@ -368,6 +373,9 @@ test("NestJS workspace exposes chat pagination and bounded initial history", asy
     if (url.endsWith("/chats/page?limit=50")) {
       return Response.json({ items: chats, nextCursor: "chat-page-2" });
     }
+    if (url === "/api/nest/feature-flags") return Response.json({
+      voice_messages:true, video_messages:false, message_forwarding:false,
+    });
     if (url.endsWith("/pinned-conversations")) {
       return Response.json({ pinnedConversationIds: ["chat-7"] });
     }
@@ -485,6 +493,9 @@ test("NestJS workspace hydrates missing pins and notification targets without st
     if (url.endsWith("/chats/page?limit=50")) {
       return Response.json({ items: [chat("chat-1", "Первая страница")], nextCursor: "page-2" });
     }
+    if (url === "/api/nest/feature-flags") return Response.json({
+      voice_messages:true, video_messages:false, message_forwarding:false,
+    });
     if (url.endsWith("/pinned-conversations")) {
       return Response.json({ pinnedConversationIds: ["chat-pinned", "chat-stale"] });
     }
@@ -883,7 +894,8 @@ test("NestJS text forwarding preserves the source and guarded Edge fallback", as
 
   const backend = await source("app/backend.ts");
   const shell = await source("app/DChatShell.tsx");
-  assert.match(backend, /message_forwarding: true/u);
+  assert.match(backend, /message_forwarding: flags\.message_forwarding/u);
+  assert.doesNotMatch(backend, /message_forwarding: true/u);
   assert.match(shell, /backendAdapter\.sendMessage\(conversation\.id, \{\s*text: sourceMessage\.text,\s*clientNonce,\s*forwardedFromId: sourceMessage\.id,\s*copyMedia: sourceMessage\.media \|\| sourceMessage\.attachment \? true : undefined,\s*\}\)/u);
   assert.match(shell, /forwardedFromId: sourceMessage\.id,\s*clientNonce/u);
   assert.match(shell, /readOnly && \(message\.sticker \|\| \(!backendAdapter\.mediaRequest && \(message\.media \|\| message\.attachment\)\)\)/u);

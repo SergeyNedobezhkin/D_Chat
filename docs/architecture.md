@@ -190,3 +190,31 @@ Worker выставляет `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
 - legal hold, retention policies и eDiscovery;
 - multi-region presence/fan-out;
 - E2EE для выбранных контуров с отдельной key-management моделью.
+
+## Функции организации в NestJS preview · TASK-007
+
+Миграция 23 добавляет TenantFeatureFlag. Составной ключ (tenantId, key) допускает одну запись на функцию.
+Значение enabled обязательно. updatedBy ссылается на пользователя той же организации.
+При отсутствии записи настройка включена, updatedAt и updatedBy равны null.
+
+- GET /api/v1/feature-flags возвращает три boolean по ключам voice_messages, video_messages и message_forwarding.
+  Это разрешения уровня организации с учётом среды. Членство и canPost проверяются отдельно для каждого чата.
+- GET /api/v1/admin/feature-flags возвращает OWNER или ADMIN массив flags с key, name, description, scope tenant,
+  enabled, effectiveEnabled, updatedAt и updatedBy (UUID). Идентификатор организации берётся из сессии.
+- PATCH /api/v1/admin/feature-flags/:key принимает только JSON с одним полем enabled типа boolean.
+  Ответ совпадает с формой списка. Параметры запроса запрещены. Работают прежние проверки ACTIVE и RBAC.
+
+В транзакции обновления строка Tenant блокируется FOR NO KEY UPDATE. Это сериализует изменения даже при
+отсутствии записи. Для одного ключа действует последнее по порядку блокировки значение. Идентичное значение
+не обновляет дату и не создаёт аудит. Изменение и admin.feature_flag.update атомарны. В аудит попадают
+tenant, actor, feature_flag, key, enabled и requestId. Сессии и роли не меняются.
+
+Отключённая пересылка возвращает 403 FEATURE_DISABLED до чтения источника и копирования объекта.
+Запись требует одновременного разрешения организации, списка preview, соответствующего переключателя
+окружения и чата. При фиксации записи или пересылки сервер повторно читает политику под FOR SHARE.
+При отказе используются прежние механизмы компенсации хранилища. История и скачивание остаются доступными
+по прежним правам. Отключение записи не блокирует обычные файлы и аватары.
+
+Проверки на одноразовых БД после сборки API — node --test apps/api/test/flags-upgrade.mjs и
+node --test apps/api/test/flags-integration.mjs. Второй набор запускает API на 13307 для случайного
+разрешённого tenant в окружении integration CI с mail capture. Основной API сохраняет пустой allowlist.

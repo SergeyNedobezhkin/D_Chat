@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type {
-  AdminUserView, InvitationListItem, ListAdminAuditResponse, ListAdminReportsResponse,
+  AdminFeatureFlag, FeatureFlagList, AdminUserView, InvitationListItem, ListAdminAuditResponse, ListAdminReportsResponse,
   ListAdminUsersResponse, ListInvitationsResponse, UserRole, UpdateAdminUserRequest,
 } from "@d-chat/contracts";
 import { createBackendAdapter, type BackendAdapterOptions, type BackendViewer } from "../backend";
 import { AuditSection, ReportsSection, ResolveDialog, type ResolveRequest } from "./AdminConsole";
 import styles from "./admin-console.module.css";
 
-const sections = { reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения" };
+const sections = { reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения", "feature-flags": "Функции" };
 type Section = keyof typeof sections;
 const roles: Record<UserRole, string> = {
   OWNER: "Владелец", ADMIN: "Администратор", EMPLOYEE: "Сотрудник",
@@ -67,6 +67,7 @@ function Console({ viewer, request }: {
   const [resolution, setResolution] = useState<ResolveRequest | null>(null);
   const [link, setLink] = useState("");
   const saving = useRef(false);
+  const [flags, setFlags] = useState<AdminFeatureFlag[]>([]);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -79,11 +80,15 @@ function Console({ viewer, request }: {
     if (cursor) params.set("cursor", cursor);
     const signal = controller.signal;
     const path = section === "invitations" ? "/invitations" : `/admin/${section}`;
-    void request(path + "?" + params, { signal }).then(async response => {
+    void request(section === "feature-flags" ? path : path + "?" + params, { signal }).then(async response => {
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (signal.aborted) return;
-      if (section === "invitations") {
+      if (section === "feature-flags") {
+        const page = data as FeatureFlagList;
+        setFlags(Array.isArray(page?.flags) ? page.flags : []);
+        setNext(null);
+      } else if (section === "invitations") {
         const page = data as ListInvitationsResponse;
         setInvites(old => cursor ? [...old, ...page.items] : page.items);
         setNext(page.nextCursor);
@@ -98,7 +103,13 @@ function Console({ viewer, request }: {
       }
       setLoading(false);
     }).catch(() => {
-      if (!signal.aborted) setError("Не удалось загрузить раздел. Проверьте доступ и повторите запрос.");
+      if (!signal.aborted) {
+        if (section === "feature-flags") {
+          setFlags([]);
+          setLoading(false);
+        }
+        setError("Не удалось загрузить раздел. Проверьте доступ и повторите запрос.");
+      }
     });
     return () => controller.abort();
   }, [request, section, filter, cursor]);
@@ -121,6 +132,14 @@ function Console({ viewer, request }: {
     try {
       const result = await request(path, { method, body: body && JSON.stringify(body) });
       if (!result.ok) throw new Error();
+      if (body && "enabled" in body) {
+        const { flags: updated } = await result.json() as FeatureFlagList;
+        if (updated?.length !== 3 || !updated.some(flag =>
+          path === "/admin/feature-flags/" + flag.key && flag.enabled === body.enabled)) throw new Error();
+        setFlags(updated);
+        setNotice("Настройки функций сохранены.");
+        return;
+      }
       if (body && "approve" in body) {
         const data = await result.json() as { user?: AdminUserView };
         if (data.user?.status !== "ACTIVE" || path !== "/admin/users/" + data.user.id) throw new Error();
@@ -159,6 +178,29 @@ function Console({ viewer, request }: {
       </nav>
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error} <button onClick={() => reload()}>Повторить загрузку</button></p>}
+      {section === "feature-flags" && <section aria-busy={loading || busy}>
+        <h1>Функции организации</h1>
+        {loading && <p role="status">Загружаем настройки…</p>}
+        {busy && <p role="status">Сохраняем изменения…</p>}
+        {!loading && !flags.length && !error && <p>Настройки недоступны</p>}
+        {!loading && flags.map(flag => <article key={flag.key} className={styles.previewBar}>
+          <div>
+            <strong>{flag.name}</strong>
+            <p>{flag.description}</p>
+            {flag.enabled && !flag.effectiveEnabled && <small>Запись недоступна на этом стенде</small>}
+          </div>
+          <button type="button" role="switch" aria-label={flag.name} aria-checked={flag.enabled}
+            aria-disabled={busy} onClick={() => {
+              if (saving.current) return;
+              const verb = flag.enabled ? "Отключить" : "Включить";
+              if (window.confirm(verb + " «" + flag.name + "» для организации?")) {
+                void mutate("/admin/feature-flags/" + flag.key, "PATCH", { enabled: !flag.enabled });
+              }
+            }}>
+            {flag.enabled ? "Включено" : "Выключено"}
+          </button>
+        </article>)}
+      </section>}
       {section === "reports" && <ReportsSection {...shared} reports={reports}
         status={filter.status} busyKey={busy ? "saving" : null}
         onStatus={status => reload({ status })}

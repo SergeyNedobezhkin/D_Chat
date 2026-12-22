@@ -10,6 +10,7 @@ import { AccessTokenGuard } from "./common/guards/access-token.guard";
 import { RbacGuard } from "./common/guards/rbac.guard";
 import { validateEnvironment } from "./config/environment";
 import { DatabaseModule } from "./database/database.module";
+import { FeatureFlagsController } from "./feature-flags/controller";
 import { HealthModule } from "./health/health.module";
 import { ChatModule } from "./modules/chat/chat.module";
 import { ContactsModule } from "./modules/contacts/contacts.module";
@@ -43,6 +44,7 @@ import { TenantLimitsModule } from "./tenant-limits/tenant-limits.module";
     RealtimeModule,
     HealthModule,
   ],
+  controllers: [FeatureFlagsController],
   providers: [
     {
       provide: APP_GUARD,

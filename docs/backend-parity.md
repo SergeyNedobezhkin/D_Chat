@@ -30,7 +30,7 @@
 | Tenant limits | Нет эквивалентного NestJS policy API | Redis-backed limits для owner/admin | Уже есть в NestJS |
 | CRM/outbox | Метаданные и продуктовый outbox | Transactional outbox, Redis Stream, retry | Сохранить; нужен внешний consumer |
 | Администрирование | Пользователи, чаты, приглашения, жалобы, аудит | Tenant limits, outbox retry, admin review жалоб, чтение audit и users list/update с нативными roles/status NestJS без имитации legacy accountType; RBAC, защита последнего OWNER, атомарный audit и отзыв сессий; `conversationId` в audit пока nullable; в preview доступны жалобы, аудит, список и изменение пользователей, внутренние приглашения. Общая сводка и admin chats не перенесены | После основных модулей |
-| Feature flags | Есть | Нет | Отдельный этап конфигурации |
+| Feature flags | Шесть функций | Три настройки tenant в NestAdmin, effective GET и серверные запреты записи и пересылки | Звонки, внешние гости и CRM вне TASK-007 |
 | Health | Проверка приложения и D1 | Liveness и readiness PostgreSQL/Redis | Сохранить |
 
 ## Несовместимости переходного периода
@@ -79,7 +79,7 @@
 
 ### Веха 3 · Media в preview
 
-Временное правило preview до tenant-scoped feature flags API. Сервер читает список UUID организаций из DCHAT_MEDIA_PREVIEW_TENANT_IDS. Пустой список запрещает запись всем. Внутри списка действуют независимые DCHAT_VOICE_MESSAGES_ENABLED и DCHAT_VIDEO_MESSAGES_ENABLED, по умолчанию оба включены. Вне списка или при выключенном флаге сервер отклоняет запись с 403. UI отключает кнопки до подтверждения прав API. Названия организаций в коде не используются. При появлении tenant-scoped feature flags API удалить allowlist.
+В TASK-007 настройки организации применяются вместе с ограничениями preview. Сервер читает список UUID организаций из DCHAT_MEDIA_PREVIEW_TENANT_IDS. Пустой список запрещает запись всем. Внутри списка действуют независимые DCHAT_VOICE_MESSAGES_ENABLED и DCHAT_VIDEO_MESSAGES_ENABLED, по умолчанию оба включены. Вне списка или при выключенном флаге сервер отклоняет запись с 403. UI отключает кнопки до подтверждения прав API. Названия организаций в коде не используются. Allowlist остаётся обязательным по TASK-007. Tenant flag может дополнительно отключить запись.
 
 Внутри одной организации пересылка между чатами требует явного copyMedia. Без него действует 409 MEDIA_FORWARD_REQUIRES_COPY. Preview проверяет исходное сообщение и доступ к обоим чатам. Копия получает собственный ID и ключ. До сопоставления legacy securityLevel разрешены только INTERNAL с разрешённым экспортом истории в обоих чатах.
 

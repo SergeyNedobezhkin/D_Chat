@@ -83,7 +83,20 @@ enum OutboxStatus {
   FAILED
 }
 
+model TenantFeatureFlag {
+  tenantId  String   @db.Uuid
+  key       String   @db.VarChar(32)
+  enabled   Boolean
+  updatedAt DateTime @updatedAt
+  updatedBy String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actor     User     @relation(fields: [tenantId, updatedBy], references: [tenantId, id], onDelete: NoAction)
+
+  @@id([tenantId, key])
+}
+
 model Tenant {
+  featureFlags TenantFeatureFlag[]
   oauthFlows OAuthFlow[]
   mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid
@@ -115,6 +128,7 @@ model Tenant {
 }
 
 model User {
+  updatedFlags TenantFeatureFlag[]
   identities AuthIdentity[]
   mediaObjects MediaObject[]
   id                      String                               @id @default(uuid()) @db.Uuid

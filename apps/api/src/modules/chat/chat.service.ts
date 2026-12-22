@@ -22,7 +22,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { MediaObject } from "@prisma/client";
-import { recordingAccess } from "../media/receive-upload";
+import { commitFlags, enforce, readFlags } from "../../feature-flags/policy";
 import { MediaStorage } from "../media/storage";
 import { mediaView } from "../media/view";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -799,6 +799,11 @@ export class ChatService {
       throw new BadRequestException("Message metadata must be an object");
     }
 
+    const forwarding = Boolean(input.forwardedFromMessageId);
+    const policy = forwarding || input.kind === "VOICE" || input.kind === "VIDEO"
+      ? (await readFlags(this.prisma, this.config, principal.tenantId)).effective : null;
+    if (policy) enforce(policy, input.kind ?? "TEXT", forwarding);
+
     let forwardedSource: Message | null = null;
     if (input.forwardedFromMessageId) {
       forwardedSource = await this.prisma.message.findFirst({
@@ -828,10 +833,7 @@ export class ChatService {
         (forwardedSource && (mediaId ?? null) !== forwardedSource.mediaId)) {
       throw new BadRequestException("INVALID_MEDIA");
     }
-    const access = recordingAccess(this.config, principal.tenantId);
-    if ((kind === "VIDEO" && !access.video) || (kind === "VOICE" && !access.voice)) {
-      throw new ForbiddenException("RECORDING_DISABLED");
-    }
+    if (policy) enforce(policy, kind, forwarding);
     if (forwardedSource && kind === "SYSTEM") {
       throw new BadRequestException({
         code: "INVALID_MESSAGE_KIND",
@@ -895,6 +897,7 @@ export class ChatService {
     let created: Message & { replyTo: Message | null };
     try {
       created = await this.prisma.$transaction(async (transaction) => {
+        if (policy) enforce(await commitFlags(transaction, this.config, principal.tenantId), kind, forwarding);
         if (copy && copying) {
           const source = await this.assertMember(principal, copying.chatId, transaction);
           const target = await this.assertMember(principal, chatId, transaction);
