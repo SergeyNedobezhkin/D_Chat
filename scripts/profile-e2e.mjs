@@ -77,22 +77,39 @@ export async function profileFlow(page, nest, urls) {
     assert.equal(await field(label).inputValue(),value);
   }
   await page.setViewportSize({width:390,height:844});
-  assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth+1 &&
-    el.querySelector(".settings-scroll").scrollWidth <= el.querySelector(".settings-scroll").clientWidth+1 &&
-    el.getBoundingClientRect().bottom <= innerHeight+1));
+  // A fast reload can leave settings-enter translating the dialog during resize.
+  const layout = await modal.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const scroll = el.querySelector(".settings-scroll");
+    return {
+      dialogOverflow: el.scrollWidth - el.clientWidth,
+      contentOverflow: scroll.scrollWidth - scroll.clientWidth,
+      bottomOverflow: el.getBoundingClientRect().bottom - innerHeight,
+    };
+  });
+  for (const [dimension, pixels] of Object.entries(layout)) {
+    assert.ok(pixels <= 1, dimension + " = " + pixels + "px at 390x844");
+  }
   for (const label of Object.keys(values).slice(1)) await field(label).fill("");
   await field("Срок статуса").selectOption("never");
   const cleared = await submit();
   for (const key of ["bio","jobTitle","statusText","statusEmoji","statusExpiresAt"]) assert.equal(cleared[key],null);
   await page.setViewportSize({width:1400,height:940});
-  const origin = new URL(page.url()).origin;
-  const temporary = await page.context().request.patch(origin + path, {
-    headers:{origin,"x-dchat-bff":"1"},
-    data:{statusText:"Временно",statusExpiresAt:new Date(Date.now()+6500).toISOString()},
+  // Use the real UI/BFF retry path. Set a short server deadline only for this fixture.
+  await page.route("**"+path, async route => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const data = route.request().postDataJSON();
+    assert.equal(data.statusText,"Временно");
+    assert.ok(data.statusExpiresAt);
+    await route.continue({postData: JSON.stringify({...data,
+      statusExpiresAt:new Date(Date.now()+20000).toISOString()})});
   });
-  assert.equal(temporary.status(),200);
-  await page.reload();
-  await open();
+  await field("Персональный статус").fill("Временно");
+  await field("Срок статуса").selectOption("hour");
+  const temporary = await submit();
+  assert.equal(temporary.statusText,"Временно");
+  assert.equal(await field("Срок статуса").inputValue(),temporary.statusExpiresAt);
   assert.equal(await field("Персональный статус").inputValue(),"Временно");
   await page.waitForFunction(() => !Array.from(document.querySelectorAll(".settings-dialog input"))
     .some(input=>input.value==="Временно"));
