@@ -3,6 +3,7 @@ import { ConfigModule } from "@nestjs/config";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 
+import { AdminOverviewController } from "./admin-overview.controller";
 import { AuditInterceptor } from "./audit/audit.interceptor";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
@@ -44,7 +45,7 @@ import { TenantLimitsModule } from "./tenant-limits/tenant-limits.module";
     RealtimeModule,
     HealthModule,
   ],
-  controllers: [FeatureFlagsController],
+  controllers: [FeatureFlagsController, AdminOverviewController],
   providers: [
     {
       provide: APP_GUARD,

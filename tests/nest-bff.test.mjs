@@ -112,3 +112,21 @@ test("denied admin PATCH drains small fixed bodies before 403 without proxying",
   }
   assert.equal(mock.mock.callCount(),0);
 });
+
+test("overview uses authenticated GET and strips upstream headers", async t => {
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    if(url.endsWith("/login")) return issue();
+    assert.equal(url,"https://api.test/api/v1/admin/overview");
+    assert.equal(init.headers.get("authorization"),"Bearer sample-access");
+    return Response.json({overview:{}},{headers:{
+      "set-cookie":"test=unsafe","access-control-allow-origin":"*",location:"https://api.test",
+    }});
+  });
+  const result = await nestBff(new Request(origin+"/api/nest/admin/overview",{
+    headers:{origin,cookie:await login(),"x-dchat-bff":"1"},
+  }),env);
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(),{overview:{}});
+  assert.match(result.headers.get("cache-control"),/no-store/);
+  for(const name of ["set-cookie","access-control-allow-origin","location"]) assert.equal(result.headers.has(name),false);
+});

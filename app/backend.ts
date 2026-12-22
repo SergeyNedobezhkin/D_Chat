@@ -868,6 +868,9 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     admin(path, init = {}) {
       const url = new URL(path, "https://admin.invalid");
+      if (path === "/admin/overview" && (init.method ?? "GET") === "GET" && !init.body) {
+        return request(path, init);
+      }
       if (url.origin !== "https://admin.invalid" ||
           !/^\/(admin\/reports(\/report_[a-f0-9-]+)?|admin\/audit|admin\/feature-flags(\/(voice_messages|video_messages|message_forwarding))?|(admin\/users|invitations)(\/[a-f0-9-]+)?)$/i.test(url.pathname)) {
         throw new Error("Unsupported admin endpoint");

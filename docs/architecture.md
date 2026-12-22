@@ -218,3 +218,24 @@ tenant, actor, feature_flag, key, enabled и requestId. Сессии и роли
 Проверки на одноразовых БД после сборки API — node --test apps/api/test/flags-upgrade.mjs и
 node --test apps/api/test/flags-integration.mjs. Второй набор запускает API на 13307 для случайного
 разрешённого tenant в окружении integration CI с mail capture. Основной API сохраняет пустой allowlist.
+
+## TASK-008 · Обзор организации · 2026-12-23
+
+В NestJS preview GET /api/v1/admin/overview доступен OWNER и ADMIN активной организации.
+Организация определяется сессией. Запрос не принимает параметры и тело. В ответе поле
+`overview` соответствует AdminOverview из packages/contracts/src/admin-overview.ts.
+
+- generatedAt задаёт единое серверное время в ISO. В counts пользователи ACTIVE, INVITED,
+  SUSPENDED и REVOKED подсчитываются отдельно. chatsTotal включает все чаты организации.
+- invitesPending считает PENDING со сроком строго позже generatedAt. reportsOpen включает
+  open и reviewing. messages24h считает все сохранённые Message с createdAt начиная с
+  generatedAt минус 24 часа включительно, в том числе системные и помеченные удалёнными.
+- featureFlags содержит три настройки TASK-007 с enabled и effectiveEnabled. recentAudit
+  ограничен шестью событиями по убыванию occurredAt и id. Доступны только id, action,
+  actorName и occurredAt. Без автора actorName равен null.
+
+Запросы выполняются параллельно без общей транзакции. При одновременных изменениях
+цифры могут относиться к немного разным состояниям БД. Для биллинга, мониторинга
+production и юридически значимых отчётов сводка не предназначена. Новых миграций нет.
+В изолированной среде integration CI после сборки и deploy проверка запускается командой
+`node --test apps/api/test/overview-integration.mjs`.

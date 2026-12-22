@@ -1216,11 +1216,16 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
     method: "PATCH", body: JSON.stringify({ roles: ["EMPLOYEE", "SUPPORT"] }),
   });
   assert.equal(response.status, 403);
-  assert.throws(() => api.admin("/admin/overview"), /Unsupported/);
+  await api.admin("/admin/overview");
+  for (const path of ["/admin/chats","/admin/overview/users","/admin/overview?limit=1"]) {
+    assert.throws(() => api.admin(path), /Unsupported/);
+  }
+  assert.throws(() => api.admin("/admin/overview",{method:"POST"}), /Unsupported/);
   assert.deepEqual(sent, [
     "/api/nest/admin/audit?cursor=a%2Bb",
     "/api/nest/admin/reports/report_" + id,
     "/api/nest/admin/users/" + id,
+    "/api/nest/admin/overview",
   ]);
 });
 

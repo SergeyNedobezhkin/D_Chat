@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type {
-  AdminFeatureFlag, FeatureFlagList, AdminUserView, InvitationListItem, ListAdminAuditResponse, ListAdminReportsResponse,
+  AdminOverview, AdminOverviewResponse, AdminFeatureFlag, FeatureFlagList, AdminUserView, InvitationListItem, ListAdminAuditResponse, ListAdminReportsResponse,
   ListAdminUsersResponse, ListInvitationsResponse, UserRole, UpdateAdminUserRequest,
 } from "@d-chat/contracts";
 import { createBackendAdapter, type BackendAdapterOptions, type BackendViewer } from "../backend";
 import { AuditSection, ReportsSection, ResolveDialog, type ResolveRequest } from "./AdminConsole";
 import styles from "./admin-console.module.css";
 
-const sections = { reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения", "feature-flags": "Функции" };
+const sections = { overview: "Обзор", reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения", "feature-flags": "Функции" };
 type Section = keyof typeof sections;
 const roles: Record<UserRole, string> = {
   OWNER: "Владелец", ADMIN: "Администратор", EMPLOYEE: "Сотрудник",
@@ -52,7 +52,8 @@ function Console({ viewer, request }: {
   viewer: BackendViewer;
   request: (path: string, init?: RequestInit) => Promise<Response>;
 }) {
-  const [section, setSection] = useState<Section>("reports");
+  const [section, setSection] = useState<Section>("overview");
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [filter, setFilter] = useState(defaults);
   const [draft, setDraft] = useState("");
   const [reports, setReports] = useState<ListAdminReportsResponse["reports"]>([]);
@@ -80,11 +81,15 @@ function Console({ viewer, request }: {
     if (cursor) params.set("cursor", cursor);
     const signal = controller.signal;
     const path = section === "invitations" ? "/invitations" : `/admin/${section}`;
-    void request(section === "feature-flags" ? path : path + "?" + params, { signal }).then(async response => {
+    void request(section === "overview" || section === "feature-flags" ? path : path + "?" + params, { signal }).then(async response => {
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (signal.aborted) return;
-      if (section === "feature-flags") {
+      if (section === "overview") {
+        const page = data as AdminOverviewResponse;
+        if (!page?.overview?.counts || !Array.isArray(page.overview.featureFlags) || !Array.isArray(page.overview.recentAudit)) throw new Error();
+        setOverview(page.overview);
+      } else if (section === "feature-flags") {
         const page = data as FeatureFlagList;
         setFlags(Array.isArray(page?.flags) ? page.flags : []);
         setNext(null);
@@ -104,6 +109,7 @@ function Console({ viewer, request }: {
       setLoading(false);
     }).catch(() => {
       if (!signal.aborted) {
+        if (section === "overview") setLoading(false);
         if (section === "feature-flags") {
           setFlags([]);
           setLoading(false);
@@ -118,6 +124,7 @@ function Console({ viewer, request }: {
     setNotice("");
     setError("");
     setLoading(true);
+    setOverview(null);
     setCursor("");
     setNext(null);
     setFilter(old => ({ ...old, ...changes }));
@@ -169,6 +176,7 @@ function Console({ viewer, request }: {
         {(Object.keys(sections) as Section[]).map(key => (
           <button key={key} disabled={busy} aria-current={section === key ? "page" : undefined}
             onClick={() => {
+              if (key === "overview" && section === key) return;
               setLink("");
               setSection(key);
               setDraft("");
@@ -176,6 +184,15 @@ function Console({ viewer, request }: {
             }}>{sections[key]}</button>
         ))}
       </nav>
+      {section === "overview" && <section aria-busy={loading} className={styles.summary}>
+        <div className={styles.previewBar}>
+          <h1>Обзор</h1>
+          {overview && <time dateTime={overview.generatedAt}>{new Date(overview.generatedAt).toLocaleString("ru-RU")}</time>}
+          <button aria-disabled={loading} onClick={() => { if (!loading) reload(); }}>Обновить</button>
+        </div>
+        {loading && <p role="status">Загружаем сводку…</p>}
+        {overview && <Overview data={overview} />}
+      </section>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error} <button onClick={() => reload()}>Повторить загрузку</button></p>}
       {section === "feature-flags" && <section aria-busy={loading || busy}>
@@ -303,4 +320,51 @@ function UserRow({ user, owner, disabled, save }: {
       if (window.confirm("Сохранить изменения для " + user.email + "? Активные сессии будут отозваны.")) save(patch);
     }}>Сохранить</button>}
   </article>;
+}
+
+const number = new Intl.NumberFormat("ru-RU");
+
+function Overview({ data }: { data: AdminOverview }) {
+  const { counts, featureFlags, recentAudit } = data;
+  const groups = [
+    { title: "Пользователи", rows: [
+      ["Активные", counts.usersActive], ["Приглашены", counts.usersInvited],
+      ["Приостановлены", counts.usersSuspended], ["Доступ отозван", counts.usersRevoked],
+    ] },
+    { title: "Общение", rows: [["Всего чатов", counts.chatsTotal], ["Сообщений за 24 часа", counts.messages24h]] },
+    { title: "Приглашения", rows: [["Ожидают ответа", counts.invitesPending]] },
+    { title: "Жалобы", rows: [["Открыты или на проверке", counts.reportsOpen]] },
+  ] as const;
+  return <>
+    <div className={styles.metricGrid}>
+      {groups.map(group => <article key={group.title} className={styles.metricCard}>
+        <h2>{group.title}</h2>
+        <dl>{group.rows.map(([label, count]) => <div key={label}>
+          <dt>{label}</dt><dd>{number.format(count)}</dd>
+        </div>)}</dl>
+      </article>)}
+    </div>
+    <div className={styles.overviewSplit}>
+      <section>
+        <h2>Функции организации</h2>
+        {!featureFlags.length && <p>Настройки недоступны</p>}
+        {featureFlags.map(flag => <div key={flag.key} className={styles.auditPreview}>
+          <div><strong>{flag.name}</strong>
+            <small>{flag.enabled ? "Включено" : "Выключено"}
+              {flag.enabled && !flag.effectiveEnabled && " · Запись недоступна на этом стенде"}
+            </small>
+          </div>
+        </div>)}
+      </section>
+      <section>
+        <h2>Последние события</h2>
+        {!recentAudit.length && <p>Событий пока нет</p>}
+        {recentAudit.map(entry => <div key={entry.id} className={styles.auditPreview}>
+          <div><strong>{entry.action}</strong>
+            <small>{entry.actorName ?? "Система"} · {new Date(entry.occurredAt).toLocaleString("ru-RU")}</small>
+          </div>
+        </div>)}
+      </section>
+    </div>
+  </>;
 }

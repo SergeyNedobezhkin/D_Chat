@@ -13,6 +13,10 @@ import {
 } from "../modules/chat/chat-cursor";
 import type { ListAdminAuditQueryDto } from "./dto/list-admin-audit.dto";
 
+export const adminAuditOrder: Prisma.AuditLogOrderByWithRelationInput[] = [
+  { occurredAt: "desc" }, { id: "desc" },
+];
+
 export interface AuditRecord {
   principal: AuthPrincipal;
   action: string;
@@ -76,7 +80,7 @@ export class AuditService {
       include: {
         actor: { select: { displayName: true, email: true } },
       },
-      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      orderBy: adminAuditOrder,
       take: input.limit + 1,
     });
     const page = rows.slice(0, input.limit);

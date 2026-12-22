@@ -419,3 +419,28 @@
 .previewBar details label { display: block; padding: 5px 0; }
 .previewBar summary { cursor: pointer; }
 .previewBar input[readonly] { flex: 1 1 260px; }
+
+.summary { overflow-wrap: anywhere; }
+.summary h2 { font-size: 16px; }
+.summary time, .summary dt { color: var(--ui-muted); font-size: 13px; }
+.summary .previewBar button { margin-left: auto; }
+.summary .overviewSplit > section {
+  padding: 20px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 16px;
+}
+.summary dl { width: 100%; margin-top: 12px; }
+.summary dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+.summary dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
+@media (max-width: 540px) {
+  .summary .metricGrid { grid-template-columns: minmax(0, 1fr); }
+  .summary .metricCard { min-height: auto; }
+}
