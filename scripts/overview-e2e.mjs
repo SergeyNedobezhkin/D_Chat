@@ -31,6 +31,7 @@ export async function overviewPreview(browser,ownerEmail,password) {
         assert.equal(login.status(),200);
         if(role==="EMPLOYEE"){
           assert.equal((await ctx.request.get(path)).status(),403);
+          assert.equal((await ctx.request.get(api+"/admin/chats")).status(),403);
           await page.goto(origin+"/admin");
           await page.waitForURL(origin+"/");
           assert.ok(!requests.includes(path));
@@ -58,7 +59,7 @@ export async function overviewPreview(browser,ownerEmail,password) {
         for(const flag of overview.featureFlags) await page.getByText(flag.name,{exact:true}).waitFor();
         for(const event of overview.recentAudit) await page.getByText(event.action,{exact:true}).first().waitFor();
         assert.equal(await page.getByText(/Запись недоступна на этом стенде/).count(),2);
-        assert.equal(await button(page,"Чаты").count(),0);
+        assert.equal(await button(page,"Чаты").count(),1);
         const fits=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&
           [...document.querySelectorAll("dd,dt,h2")].every(el=>el.scrollWidth<=el.clientWidth+1));
         assert.ok(await fits());
@@ -126,6 +127,9 @@ export async function overviewPreview(browser,ownerEmail,password) {
           await target;
         }
         assert.ok(!requests.some(url=>url.includes("/api/admin/overview")||url.includes("/admin/chats")));
+        const { adminChatsPreview } = await import("./admin-chats-e2e.mjs");
+        await adminChatsPreview(page,db,tenantId,email);
+        assert.ok(!requests.some(url=>url.includes("/api/admin/chats")));
       } finally {await ctx.close();}
     }
     console.log("NestJS overview OWNER, ADMIN, denied employee, refresh, stale, navigation and mobile OK");

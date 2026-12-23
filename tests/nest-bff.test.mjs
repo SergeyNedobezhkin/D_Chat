@@ -130,3 +130,30 @@ test("overview uses authenticated GET and strips upstream headers", async t => {
   assert.match(result.headers.get("cache-control"),/no-store/);
   for(const name of ["set-cookie","access-control-allow-origin","location"]) assert.equal(result.headers.has(name),false);
 });
+
+test("admin chat catalog only proxies authenticated list GET with allowlisted parameters",async t=>{
+  const list=origin+"/api/nest/admin/chats";
+  const query="?q=test&type=DIRECT&scope=INTERNAL&limit=2";
+  let reads=0;
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    if(url.endsWith("/login")) return issue();
+    reads++;
+    assert.equal(url,"https://api.test/api/v1/admin/chats"+query);
+    assert.equal(init.headers.get("authorization"),"Bearer sample-access");
+    return Response.json({chats:[],cursor:null},{headers:{location:"https://api.test",
+      "set-cookie":"x=1","access-control-allow-origin":"*"}});
+  });
+  const headers={origin,cookie:await login(),"x-dchat-bff":"1"};
+  const get=(suffix,init={})=>nestBff(new Request(list+suffix,{headers,...init}),env);
+  assert.equal((await get("",{headers:{origin}})).status,401);
+  for(const suffix of ["?offset=1","?q=x&q=y","?scope=internal","?type=TEST","?limit=101","?cursor="]){
+    assert.equal((await get(suffix)).status,400);
+  }
+  assert.equal((await get("/id")).status,404);
+  assert.equal((await get("",{method:"POST"})).status,405);
+  const response=await get(query);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  for(const key of ["location","set-cookie","access-control-allow-origin"]) assert.equal(response.headers.get(key),null);
+  assert.equal(reads,1);
+});

@@ -35,6 +35,23 @@ type NotificationPatch = Partial<Record<
 export type BasicProfile = import("@d-chat/contracts").ProfileView;
 type ProfilePatch = import("@d-chat/contracts").UpdateProfileRequest;
 
+function validCatalogQuery(params: URLSearchParams) {
+  const keys = new Set<string>();
+  for (const [key, value] of params) {
+    if (keys.has(key)) return false;
+    keys.add(key);
+    switch (key) {
+      case "q": if (value.trim().length > 100 || value.includes("\0")) return false; break;
+      case "scope": if (!["INTERNAL", "EXTERNAL"].includes(value)) return false; break;
+      case "type": if (!["DIRECT", "GROUP", "CHANNEL", "CLIENT"].includes(value)) return false; break;
+      case "limit": if (!/^(?:[1-9]\d?|100)$/.test(value)) return false; break;
+      case "cursor": if (!/^[\w-]{1,512}$/.test(value)) return false; break;
+      default: return false;
+    }
+  }
+  return true;
+}
+
 export interface BackendAdapter {
   mediaRequest?(path: string, init?: RequestInit): Promise<Response>;
   createChat?(title: string, type: "DIRECT" | "GROUP", memberIds: string[], clientNonce: string): Promise<Response>;
@@ -868,6 +885,11 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     },
     admin(path, init = {}) {
       const url = new URL(path, "https://admin.invalid");
+      if (url.pathname === "/admin/chats" && path.startsWith("/admin/chats") && !url.hash &&
+          url.origin === "https://admin.invalid" && (init.method ?? "GET") === "GET" &&
+          init.body == null && validCatalogQuery(url.searchParams)) {
+        return request(url.pathname + url.search, init);
+      }
       if (path === "/admin/overview" && (init.method ?? "GET") === "GET" && !init.body) {
         return request(path, init);
       }

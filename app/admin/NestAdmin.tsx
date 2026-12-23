@@ -8,9 +8,10 @@ import type {
 } from "@d-chat/contracts";
 import { createBackendAdapter, type BackendAdapterOptions, type BackendViewer } from "../backend";
 import { AuditSection, ReportsSection, ResolveDialog, type ResolveRequest } from "./AdminConsole";
+import { AdminChats } from "./AdminChats";
 import styles from "./admin-console.module.css";
 
-const sections = { overview: "Обзор", reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения", "feature-flags": "Функции" };
+const sections = { overview: "Обзор", chats: "Чаты", reports: "Жалобы", audit: "Аудит", users: "Пользователи", invitations: "Приглашения", "feature-flags": "Функции" };
 type Section = keyof typeof sections;
 const roles: Record<UserRole, string> = {
   OWNER: "Владелец", ADMIN: "Администратор", EMPLOYEE: "Сотрудник",
@@ -72,6 +73,7 @@ function Console({ viewer, request }: {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    if (section === "chats") return;
     const controller = new AbortController();
     const params = new URLSearchParams({ limit: "30" });
     if (filter.query) params.set(section === "audit" ? "action" : "q", filter.query);
@@ -184,6 +186,7 @@ function Console({ viewer, request }: {
             }}>{sections[key]}</button>
         ))}
       </nav>
+      {section === "chats" && <AdminChats request={request} />}
       {section === "overview" && <section aria-busy={loading} className={styles.summary}>
         <div className={styles.previewBar}>
           <h1>Обзор</h1>

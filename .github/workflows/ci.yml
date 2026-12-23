@@ -118,6 +118,7 @@ jobs:
           node --test apps/api/test/approval-integration.mjs
           node --test apps/api/test/flags-integration.mjs
           node --test apps/api/test/overview-integration.mjs
+          node --test apps/api/test/admin-chats-integration.mjs
           if grep -q P2028 "$RUNNER_TEMP/api.log"; then exit 1; fi
 
   e2e:

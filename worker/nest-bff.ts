@@ -220,6 +220,23 @@ async function recoveryBff(request: Request, env: Config, url: URL, api: URL, ke
 }
 
 
+function validCatalogQuery(params: URLSearchParams) {
+  const keys = new Set<string>();
+  for (const [key, value] of params) {
+    if (keys.has(key)) return false;
+    keys.add(key);
+    switch (key) {
+      case "q": if (value.trim().length > 100 || value.includes("\0")) return false; break;
+      case "scope": if (!["INTERNAL", "EXTERNAL"].includes(value)) return false; break;
+      case "type": if (!["DIRECT", "GROUP", "CHANNEL", "CLIENT"].includes(value)) return false; break;
+      case "limit": if (!/^(?:[1-9]\d?|100)$/.test(value)) return false; break;
+      case "cursor": if (!/^[\w-]{1,512}$/.test(value)) return false; break;
+      default: return false;
+    }
+  }
+  return true;
+}
+
 export async function nestBff(request: Request, env: Config): Promise<Response> {
   const headers = new Headers({ "cache-control": "private, no-store" });
   const fail = (status: number) => Response.json({ code: "BFF_" + status }, { status, headers });
@@ -240,6 +257,12 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
         api.origin === origin || (!secure && !(env.DCHAT_SECURE_COOKIES === "false" &&
         /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)))) return fail(503);
 
+    if (path.startsWith("/admin/chats/")) return fail(404);
+    if (path === "/admin/chats") {
+      if (method !== "GET") return fail(405);
+      if (request.body || request.headers.has("transfer-encoding") ||
+          Number(request.headers.get("content-length")) !== 0 || !validCatalogQuery(url.searchParams)) return fail(400);
+    }
     if (path.startsWith(recoveryRoot)) return recoveryBff(request, env, url, api, secret, origin);
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method) ||
         !(path === "/feature-flags" && method === "GET") && !/^\/(auth|admin|chats|contacts|users|messages|notifications|profile|invitations|conversations|media|pinned-conversations)(\/[\w-]+)*$/.test(path)) return fail(404);

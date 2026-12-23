@@ -1217,7 +1217,10 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
   });
   assert.equal(response.status, 403);
   await api.admin("/admin/overview");
-  for (const path of ["/admin/chats","/admin/overview/users","/admin/overview?limit=1"]) {
+  await api.admin("/admin/chats");
+  await api.admin("/admin/chats?type=GROUP&q=test&limit=1&scope=INTERNAL");
+  for (const init of [{method:"PATCH"},{body:""}]) assert.throws(()=>api.admin("/admin/chats",init),/Unsupported/);
+  for (const path of ["/admin/chats/"+id,"/admin/chats?tenantId=x","/admin/chats?q=a&q=b","/admin/chats?limit=0","/admin/overview/users","/admin/overview?limit=1"]) {
     assert.throws(() => api.admin(path), /Unsupported/);
   }
   assert.throws(() => api.admin("/admin/overview",{method:"POST"}), /Unsupported/);
@@ -1226,6 +1229,8 @@ test("admin preview preserves native roles, pagination and HTTP failures and rej
     "/api/nest/admin/reports/report_" + id,
     "/api/nest/admin/users/" + id,
     "/api/nest/admin/overview",
+    "/api/nest/admin/chats",
+    "/api/nest/admin/chats?type=GROUP&q=test&limit=1&scope=INTERNAL",
   ]);
 });
 

@@ -8,3 +8,4 @@ export * from "./feature-flags.js";
 export * from "./notifications.js";
 export * from "./realtime.js";
 export * from "./admin-overview.js";
+export * from "./admin-chats.js";

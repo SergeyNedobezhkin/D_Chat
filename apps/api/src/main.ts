@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
   // Keep errors and rate-limit responses private as well as successful OAuth responses.
   app.getHttpAdapter().getInstance().addHook("onRequest", async (request, reply) => {
     if (request.routeOptions.url?.endsWith("/profile") || request.routeOptions.url?.includes("/feature-flags") ||
-        request.routeOptions.url?.endsWith("/admin/overview")) {
+        request.routeOptions.url?.endsWith("/admin/chats") || request.routeOptions.url?.endsWith("/admin/overview")) {
       reply.header("cache-control", "private, no-store");
     }
     if (request.url.startsWith("/api/v1/auth/recovery/")) {
