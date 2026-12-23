@@ -121,7 +121,7 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
       });
     }
     if (url === "/api/nest/feature-flags") return Response.json({
-      voice_messages:true, video_messages:false, message_forwarding:false,
+      external_guests:true, voice_messages:true, video_messages:false, message_forwarding:false,
     });
     if (url.endsWith("/pinned-conversations")) {
       return Response.json({ pinnedConversationIds: ["chat-1"] });
@@ -160,7 +160,7 @@ test("NestJS login sends organization slug and normalizes a read-only workspace"
   assert.deepEqual(workspace.messagesByConversation["chat-1"].map((message) => message.id), ["message-1", "message-2"]);
   assert.equal(workspace.messagesByConversation["chat-1"][0].sender.displayName, "Собеседник");
   assert.deepEqual(workspace.featureFlags, {
-    calls:false, external_guests:false, voice_messages:true, video_messages:false, message_forwarding:false,
+    calls:false, external_guests:true, voice_messages:true, video_messages:false, message_forwarding:false,
   });
   assert.ok(calls.every((call) => call.url.startsWith("/api/nest/")));
 });
@@ -374,7 +374,7 @@ test("NestJS workspace exposes chat pagination and bounded initial history", asy
       return Response.json({ items: chats, nextCursor: "chat-page-2" });
     }
     if (url === "/api/nest/feature-flags") return Response.json({
-      voice_messages:true, video_messages:false, message_forwarding:false,
+      external_guests:true, voice_messages:true, video_messages:false, message_forwarding:false,
     });
     if (url.endsWith("/pinned-conversations")) {
       return Response.json({ pinnedConversationIds: ["chat-7"] });
@@ -494,7 +494,7 @@ test("NestJS workspace hydrates missing pins and notification targets without st
       return Response.json({ items: [chat("chat-1", "Первая страница")], nextCursor: "page-2" });
     }
     if (url === "/api/nest/feature-flags") return Response.json({
-      voice_messages:true, video_messages:false, message_forwarding:false,
+      external_guests:true, voice_messages:true, video_messages:false, message_forwarding:false,
     });
     if (url.endsWith("/pinned-conversations")) {
       return Response.json({ pinnedConversationIds: ["chat-pinned", "chat-stale"] });
@@ -1317,3 +1317,18 @@ for (const unavailable of ["google", "github"]) {
     }
   });
 }
+test("CLIENT adapter sends no role or scope and retains native external scope",async t=>{
+  const { createBackendAdapter }=await loadBackend();
+  const id=crypto.randomUUID(),clientNonce=crypto.randomUUID(),title="Клиент 👋";
+  mockBrowser(t,async(url,init)=>{
+    assert.equal(url,"/api/nest/chats");
+    assert.equal(init.headers["x-dchat-bff"],"1");
+    assert.deepEqual(JSON.parse(init.body),{title,type:"CLIENT",memberIds:[],clientNonce});
+    return Response.json({chat:{id,type:"CLIENT",scope:"EXTERNAL",title,participants:[]}});
+  });
+  const api=createBackendAdapter("nestjs",{organizationSlug:"sample"});
+  const {conversation}=await (await api.createChat(title,"CLIENT",[],clientNonce)).json();
+  assert.equal(conversation.scope,"EXTERNAL");
+  assert.equal(conversation.kind,"customer");
+  for(const field of ["securityLevel","roomType","accountType"]) assert.ok(!(field in conversation));
+});

@@ -8,6 +8,7 @@ const definitions = [
   { key: "voice_messages", name: "Голосовые сообщения", description: "Запись и отправка голосовых сообщений" },
   { key: "video_messages", name: "Видеосообщения", description: "Запись и отправка видеозаметок" },
   { key: "message_forwarding", name: "Пересылка сообщений", description: "Пересылка текста и вложений в доступные чаты" },
+  { key: "external_guests", name: "Внешние участники", description: "Выдача и принятие приглашений в клиентские чаты. Доступ действующих участников сохраняется." },
 ] as const;
 
 export function parseFlag(key: string, body: unknown): UpdateFeatureFlag & {key: FeatureKey} {
@@ -22,7 +23,7 @@ export function parseFlag(key: string, body: unknown): UpdateFeatureFlag & {key:
 export function projectFlags(rows: TenantFeatureFlag[], config: ConfigService, tenantId: string) {
   const preview = recordingAccess(config, tenantId);
   const effective: EffectiveFlags = {
-    voice_messages: preview.voice, video_messages: preview.video, message_forwarding: true,
+    voice_messages: preview.voice, video_messages: preview.video, message_forwarding: true, external_guests: true,
   };
   const flags = definitions.map(({ key, name, description }): AdminFeatureFlag => {
     const row = rows.find(item => item.key === key);

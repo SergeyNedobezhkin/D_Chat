@@ -54,7 +54,7 @@ function validCatalogQuery(params: URLSearchParams) {
 
 export interface BackendAdapter {
   mediaRequest?(path: string, init?: RequestInit): Promise<Response>;
-  createChat?(title: string, type: "DIRECT" | "GROUP", memberIds: string[], clientNonce: string): Promise<Response>;
+  createChat?(title: string, type: "DIRECT" | "GROUP" | "CLIENT", memberIds: string[], clientNonce: string): Promise<Response>;
   deleteChat?(id: string): Promise<Response>;
   addMember?(chatId: string, userId: string): Promise<Response>;
   removeMember?(chatId: string, userId: string): Promise<Response>;
@@ -186,6 +186,7 @@ type NestMessage = {
 type NestChat = {
   id: string;
   type: "DIRECT" | "GROUP" | "CHANNEL" | "CLIENT";
+  scope: "INTERNAL" | "EXTERNAL";
   title: string | null;
   avatarUrl: string | null;
   unreadCount: number;
@@ -485,7 +486,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     return {
       id: chat.id,
       kind,
-      roomType: "chat",
+      scope: chat.scope,
       title:
         chat.title ??
         (chat.type === "DIRECT" ? other?.displayName : undefined) ??
@@ -499,7 +500,6 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
             (chat.lastMessage.kind === "SYSTEM" ? "Системное сообщение" : "Вложение"))
         : null,
       unreadCount: chat.unreadCount,
-      securityLevel: "standard",
       memberRole: membership?.role.toLowerCase() ?? "member",
       canPost: membership?.canPost === true,
       crm: chat.crmLink
@@ -671,7 +671,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
       if (!flagsResponse.ok) return flagsResponse;
       const flags = await flagsResponse.json() as import("@d-chat/contracts").EffectiveFlags;
       if (!flags || typeof flags.voice_messages !== "boolean" || typeof flags.video_messages !== "boolean" ||
-          typeof flags.message_forwarding !== "boolean") {
+          typeof flags.message_forwarding !== "boolean" || typeof flags.external_guests !== "boolean") {
         return normalizedError({ message: "Не удалось получить настройки функций" }, 502);
       }
       const [chatPage, pins] = (await Promise.all([
@@ -743,7 +743,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
           voice_messages: flags.voice_messages,
           video_messages: flags.video_messages,
           message_forwarding: flags.message_forwarding,
-          external_guests: false,
+          external_guests: flags.external_guests,
         },
         pinnedConversationIds: pins.pinnedConversationIds,
         cursor: chatPage.nextCursor,
@@ -894,7 +894,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         return request(path, init);
       }
       if (url.origin !== "https://admin.invalid" ||
-          !/^\/(admin\/reports(\/report_[a-f0-9-]+)?|admin\/audit|admin\/feature-flags(\/(voice_messages|video_messages|message_forwarding))?|(admin\/users|invitations)(\/[a-f0-9-]+)?)$/i.test(url.pathname)) {
+          !/^\/(admin\/reports(\/report_[a-f0-9-]+)?|admin\/audit|admin\/feature-flags(\/(voice_messages|video_messages|message_forwarding|external_guests))?|(admin\/users|invitations)(\/[a-f0-9-]+)?)$/i.test(url.pathname)) {
         throw new Error("Unsupported admin endpoint");
       }
       return request(url.pathname + url.search, {

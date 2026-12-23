@@ -268,3 +268,39 @@ packages/contracts/src/admin-chats.ts. Активным OWNER и ADMIN акти�
 Специального индекса (tenantId, createdAt, id) нет. Нагрузочный предел не проверялся.
 Схема и миграции не менялись. Для одноразовой БД и API в окружении integration CI
 используется `node --test apps/api/test/admin-chats-integration.mjs`.
+## TASK-010 · CLIENT в NestJS preview
+
+POST /chats принимает type CLIENT, title, clientNonce и необязательные memberIds.
+Сервер назначает EXTERNAL. Создатель получает OWNER и canPost. Начальный состав и
+POST /chats/:id/members допускают только активных внутренних пользователей организации.
+Действуют прежние пределы размера, контроль clientNonce, audit и outbox.
+Для управления составом и выдачи внешнего приглашения требуется членство и роль
+OWNER/ADMIN в чате или организации. DELETE /chats/:id/members/:userId снимает одно
+членство. Удалять чат может владелец или администратор организации с доступом к чату.
+
+CUSTOMER читает список, страницу, чат, историю, личные закрепы и настройки только
+при членстве GUEST в CLIENT/EXTERNAL. Отправка текста, ответа, реакции и загрузка
+файла требуют canPost. Применяются прежние проверки записи, выдачи и доступности media.
+Между разными чатами с участием CLIENT запрещены пересылка и копирование вложений.
+У клиента нет каталога сотрудников, контактов и административных API.
+
+### Проверка изменения схемы TASK-010-CHANGE-01
+
+Миграция 24 одним ALTER TABLE заменяет CHECK TenantFeatureFlag_key_check.
+К прежним voice_messages, video_messages и message_forwarding добавлен external_guests.
+Таблицы, индексы и Prisma schema прежние. При отсутствии строки значение true.
+GET /feature-flags отдаёт эффективные права. GET /admin/feature-flags и
+PATCH /admin/feature-flags/external_guests требуют OWNER/ADMIN и используют прежние
+правила аудита, записи только при изменении и блокировки tenant.
+
+После сборки API на одноразовых сервисах CI запустите
+`node --test apps/api/test/external-upgrade.mjs` и
+`node --test apps/api/test/client-external-integration.mjs`.
+Первый тест поднимает собственный PostgreSQL и сравнивает заполненное состояние
+до и после 23 → 24. Второй использует свежий deploy 24 миграций, API, Redis
+и тестовое хранилище из CI. Проверки Chrome входят в scripts/media-e2e.mjs --bootstrap.
+Для повторения создаётся чистая тестовая БД. Обратная миграция и работа с реальными
+данными в этот срез не входят.
+
+Socket.IO не принимает CUSTOMER в preview. В комнатах нет повторной проверки
+членства перед рассылкой, поэтому внешний доступ ограничен HTTP через BFF.

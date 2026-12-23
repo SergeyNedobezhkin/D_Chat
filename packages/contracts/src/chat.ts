@@ -164,7 +164,7 @@ export interface ChatSummary {
 
 export interface CreateChatRequest {
   clientNonce: string;
-  type: "GROUP" | "DIRECT" | "CHANNEL";
+  type: "GROUP" | "DIRECT" | "CHANNEL" | "CLIENT";
   title: string;
   memberIds?: string[];
 }

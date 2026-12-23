@@ -159,7 +159,7 @@ export interface InvitationView {
   email: string;
   displayName: string | null;
   chatId: string | null;
-  role: "EMPLOYEE";
+  role: "EMPLOYEE" | "CUSTOMER";
   status: InvitationStatus;
   expiresAt: string;
   acceptedAt: string | null;

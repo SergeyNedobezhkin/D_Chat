@@ -1,3 +1,4 @@
+import { guestAccess, isClient, lockChat } from "./client-access";
 import {
   DOMAIN_EVENT_TYPES,
   MESSAGE_KINDS,
@@ -71,6 +72,7 @@ export class ChatService {
     input: CreateChatDto,
     correlationId = randomUUID(),
   ): Promise<CreateChatResponse> {
+    if (principal.roles.includes("CUSTOMER")) throw new ForbiddenException();
     const title = input.title.trim();
     const memberIds = [
       ...new Set(
@@ -122,11 +124,20 @@ export class ChatService {
     let result: { chat: Chat; deduplicated: boolean };
     try {
       result = await this.prisma.$transaction(async (transaction) => {
+        if (input.type === "CLIENT") {
+          const creator = await transaction.user.findFirst({
+            where: { id: principal.userId, tenantId: principal.tenantId, status: "ACTIVE",
+              tenant: { status: "ACTIVE" }, NOT: { roles: { has: "CUSTOMER" } } },
+            select: { id: true },
+          });
+          if (!creator) throw new ForbiddenException();
+        }
         const participants = memberIds.length
           ? await transaction.user.findMany({
               where: {
                 tenantId: principal.tenantId,
                 id: { in: memberIds },
+                NOT: { roles: { has: "CUSTOMER" } },
                 status: "ACTIVE",
               },
               select: { id: true },
@@ -159,7 +170,7 @@ export class ChatService {
             clientRequestHash,
             directKey,
             type: input.type,
-            scope: "INTERNAL",
+            scope: input.type === "CLIENT" ? "EXTERNAL" : "INTERNAL",
             title,
           },
         });
@@ -263,6 +274,8 @@ export class ChatService {
     correlationId = randomUUID(),
   ): Promise<AddChatMemberResponse> {
     const result = await this.prisma.$transaction(async (transaction) => {
+      if (principal.roles.includes("CUSTOMER")) throw new ForbiddenException();
+      await lockChat(transaction, principal.tenantId, chatId);
       const access = await this.assertMember(principal, chatId, transaction);
       this.assertCanManageMembers(principal, access);
       this.assertMutableMembershipChat(access.chat);
@@ -274,7 +287,7 @@ export class ChatService {
       }
 
       const target = await transaction.user.findFirst({
-        where: { id: userId, tenantId: principal.tenantId, status: "ACTIVE" },
+        where: { id: userId, tenantId: principal.tenantId, status: "ACTIVE", NOT: { roles: { has: "CUSTOMER" } } },
         select: { id: true, displayName: true, avatarUrl: true },
       });
       if (!target) {
@@ -358,6 +371,8 @@ export class ChatService {
     correlationId = randomUUID(),
   ): Promise<RemoveChatMemberResponse> {
     await this.prisma.$transaction(async (transaction) => {
+      if (principal.roles.includes("CUSTOMER")) throw new ForbiddenException();
+      await lockChat(transaction, principal.tenantId, chatId);
       const access = await this.assertMember(principal, chatId, transaction);
       this.assertCanManageMembers(principal, access);
       this.assertMutableMembershipChat(access.chat);
@@ -426,10 +441,13 @@ export class ChatService {
     correlationId = randomUUID(),
   ): Promise<DeleteChatResponse> {
     await this.prisma.$transaction(async (transaction) => {
+      if (principal.roles.includes("CUSTOMER")) throw new ForbiddenException();
+      await lockChat(transaction, principal.tenantId, chatId);
       const access = await this.assertMember(principal, chatId, transaction);
       if (
-        access.role !== "OWNER" &&
-        !principal.roles.some((role) => role === "OWNER" || role === "ADMIN")
+        access.role === "GUEST" ||
+        (access.role !== "OWNER" &&
+        !principal.roles.some((role) => role === "OWNER" || role === "ADMIN"))
       ) {
         throw new ForbiddenException({
           code: "CHAT_DELETE_FORBIDDEN",
@@ -474,9 +492,10 @@ export class ChatService {
     membership: Pick<ChatParticipant, "role">,
   ): void {
     if (
-      membership.role !== "OWNER" &&
+      membership.role === "GUEST" ||
+      (membership.role !== "OWNER" &&
       membership.role !== "ADMIN" &&
-      !principal.roles.some((role) => role === "OWNER" || role === "ADMIN")
+      !principal.roles.some((role) => role === "OWNER" || role === "ADMIN"))
     ) {
       throw new ForbiddenException({
         code: "MEMBERSHIP_FORBIDDEN",
@@ -488,6 +507,7 @@ export class ChatService {
   private assertMutableMembershipChat(
     chat: Pick<Chat, "type" | "scope">,
   ): void {
+    if (isClient(chat)) return;
     if (chat.type === "DIRECT") {
       throw new ConflictException({
         code: "DIRECT_MEMBERSHIP_FIXED",
@@ -500,7 +520,7 @@ export class ChatService {
     ) {
       throw new ConflictException({
         code: "CHAT_MEMBERSHIP_UNSUPPORTED",
-        message: "Only internal groups and channels support participant management.",
+        message: "Only groups, channels and client chats support participant management.",
       });
     }
   }
@@ -580,7 +600,7 @@ export class ChatService {
     const chats = await this.prisma.chat.findMany({
       where: {
         tenantId: principal.tenantId,
-        members: { some: { userId: principal.userId } },
+        members: { some: { userId: principal.userId, ...guestAccess(principal) } },
         ...(cursor
           ? {
               OR: [
@@ -679,7 +699,7 @@ export class ChatService {
           participantCount: chat._count.members,
           participantsTruncated:
             chat._count.members > chat.members.length,
-          crmLink: this.toCrmLink(chat),
+          crmLink: principal.roles.includes("CUSTOMER") ? null : this.toCrmLink(chat),
           updatedAt: chat.updatedAt.toISOString(),
         }),
     );
@@ -819,7 +839,8 @@ export class ChatService {
           message: "Forwarded message is unavailable.",
         });
       }
-      await this.assertMember(principal, forwardedSource.chatId);
+      const source = await this.assertMember(principal, forwardedSource.chatId);
+      if (forwardedSource.chatId !== chatId) this.checkCopy(source.chat, membership.chat);
     }
 
     const kind: MessageKind = input.kind ?? forwardedSource?.kind ?? "TEXT";
@@ -898,6 +919,15 @@ export class ChatService {
     try {
       created = await this.prisma.$transaction(async (transaction) => {
         if (policy) enforce(await commitFlags(transaction, this.config, principal.tenantId), kind, forwarding);
+        if (isClient(membership.chat)) await lockChat(transaction, principal.tenantId, chatId);
+        if (!mediaId) {
+          const target = await this.assertMember(principal, chatId, transaction);
+          if (!target.canPost) throw new ForbiddenException();
+          if (forwardedSource && forwardedSource.chatId !== chatId) {
+            const source = await this.assertMember(principal, forwardedSource.chatId, transaction);
+            this.checkCopy(source.chat, target.chat);
+          }
+        }
         if (copy && copying) {
           const source = await this.assertMember(principal, copying.chatId, transaction);
           const target = await this.assertMember(principal, chatId, transaction);
@@ -1029,7 +1059,7 @@ export class ChatService {
   }
 
   private checkCopy(source: Chat, target: Chat) {
-    if (source.scope !== "INTERNAL" || target.scope !== "INTERNAL" ||
+    if (source.type === "CLIENT" || target.type === "CLIENT" || source.scope !== "INTERNAL" || target.scope !== "INTERNAL" ||
         source.historyExportDisabled || target.historyExportDisabled) {
       throw new ForbiddenException({ code: "FORWARD_FORBIDDEN", message: "Media forwarding is disabled." });
     }
@@ -1142,6 +1172,10 @@ export class ChatService {
 
     const readAt = new Date();
     await this.prisma.$transaction(async (transaction) => {
+      if (principal.roles.includes("CUSTOMER")) {
+        await lockChat(transaction, principal.tenantId, chatId);
+        await this.assertMember(principal, chatId, transaction);
+      }
       await transaction.messageRead.upsert({
         where: {
           tenantId_messageId_userId: {
@@ -1236,7 +1270,7 @@ export class ChatService {
 
   private chatCreationPayloadHash(
     title: string,
-    type: "GROUP" | "DIRECT" | "CHANNEL",
+    type: "GROUP" | "DIRECT" | "CHANNEL" | "CLIENT",
     memberIds: string[],
   ): string {
     return createHash("sha256")
@@ -1255,7 +1289,7 @@ export class ChatService {
       where: {
         id: chatId,
         tenantId: principal.tenantId,
-        members: { some: { userId: principal.userId } },
+        members: { some: { userId: principal.userId, ...guestAccess(principal) } },
       },
       include: {
         members: {
@@ -1321,7 +1355,7 @@ export class ChatService {
       })),
       participantCount: chat._count.members,
       participantsTruncated: chat._count.members > chat.members.length,
-      crmLink: this.toCrmLink(chat),
+      crmLink: principal.roles.includes("CUSTOMER") ? null : this.toCrmLink(chat),
       updatedAt: chat.updatedAt.toISOString(),
     };
   }
@@ -1344,6 +1378,7 @@ export class ChatService {
     if (
       !membership ||
       membership.tenantId !== principal.tenantId ||
+      (principal.roles.includes("CUSTOMER") && (membership.role !== "GUEST" || !isClient(membership.chat))) ||
       membership.chat.tenantId !== principal.tenantId
     ) {
       throw new ForbiddenException("Chat membership required");

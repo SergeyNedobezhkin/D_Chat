@@ -27,6 +27,14 @@ export class AvatarController {
   @Get("users/:id/avatar")
   async get(@CurrentUser() user: AuthPrincipal, @Param("id", ParseUUIDPipe) id: string,
     @Res({passthrough: true}) reply: FastifyReply) {
+    if (user.roles.includes("CUSTOMER") && id !== user.userId) {
+      const shared = await this.prisma.chatMember.findFirst({
+        where: { userId: user.userId, tenantId: user.tenantId, role: "GUEST",
+          chat: { type: "CLIENT", scope: "EXTERNAL", members: { some: { userId: id } } } },
+        select: { chatId: true },
+      });
+      if (!shared) throw new NotFoundException("AVATAR_NOT_FOUND");
+    }
     const row = await this.prisma.mediaObject.findFirst({
       where: { tenantId: user.tenantId, uploaderId: id, purpose: "AVATAR", status: "AVAILABLE" },
     });

@@ -1,3 +1,4 @@
+import { guestAccess } from "./client-access";
 import type {
   ConversationNotificationPreferences,
   ConversationNotificationPreferencesResponse,
@@ -162,6 +163,7 @@ export class NotificationPreferencesService {
   ): Promise<void> {
     const membership = await client.chatMember.findUnique({
       where: {
+        ...guestAccess(principal),
         tenantId_chatId_userId: {
           tenantId: principal.tenantId,
           chatId: conversationId,

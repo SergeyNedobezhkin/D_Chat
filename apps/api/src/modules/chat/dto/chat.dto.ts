@@ -40,8 +40,8 @@ export class CreateChatDto implements CreateChatRequest {
   @Matches(/^[A-Za-z0-9._:-]+$/)
   clientNonce!: string;
 
-  @IsIn(["GROUP", "DIRECT", "CHANNEL"])
-  type!: "GROUP" | "DIRECT" | "CHANNEL";
+  @IsIn(["GROUP", "DIRECT", "CHANNEL", "CLIENT"])
+  type!: "GROUP" | "DIRECT" | "CHANNEL" | "CLIENT";
 
   @Transform(trim)
   @IsString()

@@ -54,7 +54,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       },
     });
 
-    if (!user || user.tokenVersion !== payload.ver) {
+    if (!user || !user.roles.length || (user.roles.includes("CUSTOMER") && user.roles.length !== 1) || user.tokenVersion !== payload.ver) {
       throw new UnauthorizedException("Session has been revoked");
     }
 

@@ -241,6 +241,11 @@ export function InviteOnboarding({ backend, organizationSlug }: BackendAdapterOp
       }
 
       const code = payload.error?.code;
+      if (code === "FEATURE_DISABLED") {
+        setError("Приглашения клиентов отключены администратором. Повторите после включения.");
+        setScreen("ready");
+        return;
+      }
       if (
         mode === "existing" &&
         (code === "INVITATION_ACCOUNT_EXISTS" ||

@@ -1,4 +1,4 @@
-export type FeatureKey = "voice_messages" | "video_messages" | "message_forwarding";
+export type FeatureKey = "voice_messages" | "video_messages" | "message_forwarding" | "external_guests";
 export type EffectiveFlags = Record<FeatureKey, boolean>;
 export interface AdminFeatureFlag {
   key: FeatureKey;

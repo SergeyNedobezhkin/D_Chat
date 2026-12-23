@@ -1,3 +1,4 @@
+import { Roles } from "../../common/decorators/roles.decorator";
 import type {
   AddContactResponse,
   ListContactsResponse,
@@ -19,6 +20,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ContactsService } from "./contacts.service";
 import { AddContactDto, ListContactsQueryDto } from "./dto/contacts.dto";
 
+@Roles("OWNER", "ADMIN", "EMPLOYEE", "SUPPORT", "SECURITY_ADMIN")
 @Controller("contacts")
 export class ContactsController {
   constructor(private readonly contacts: ContactsService) {}

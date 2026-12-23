@@ -30,7 +30,7 @@ test("overview projects native counts, safe audit and actual runtime restriction
   assert.deepEqual(data.counts,{usersActive:3,usersInvited:0,usersSuspended:0,usersRevoked:0,
     chatsTotal:0,invitesPending:1,reportsOpen:2,messages24h:4});
   assert.deepEqual(data.recentAudit,[{id:"id",action:"test",actorName:null,occurredAt:now.toISOString()}]);
-  assert.deepEqual(data.featureFlags.map(f=>f.effectiveEnabled),[false,false,true]);
+  assert.deepEqual(data.featureFlags.map(f=>f.effectiveEnabled),[false,false,true,true]);
   for(const count of [-1,1.5,Number.MAX_SAFE_INTEGER+1]){
     await assert.rejects(readOverview({...db,chat:{count:async()=>count}},config,tenantId,now));
   }

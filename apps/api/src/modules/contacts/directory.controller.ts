@@ -1,3 +1,4 @@
+import { Roles } from "../../common/decorators/roles.decorator";
 import type { SearchUsersResponse } from "@d-chat/contracts";
 import { Controller, Get, Query } from "@nestjs/common";
 
@@ -6,6 +7,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { ContactsService } from "./contacts.service";
 import { SearchUsersQueryDto } from "./dto/contacts.dto";
 
+@Roles("OWNER", "ADMIN", "EMPLOYEE", "SUPPORT", "SECURITY_ADMIN")
 @Controller("users")
 export class DirectoryController {
   constructor(private readonly contacts: ContactsService) {}

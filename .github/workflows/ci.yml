@@ -95,9 +95,9 @@ jobs:
       - run: npm run contracts:build
       - run: npm run api:prisma:generate
       - run: npm run api:build
-      - name: Populated PostgreSQL upgrades 19 to 20, 20 to 21 and 21 to 22 and 22 to 23
+      - name: Populated PostgreSQL upgrades 19 to 20, 20 to 21 and 21 to 22 and 22 to 23, 23 to 24
         if: matrix.run == 1
-        run: node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs apps/api/test/profile-upgrade.mjs apps/api/test/flags-upgrade.mjs
+        run: node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs apps/api/test/profile-upgrade.mjs apps/api/test/flags-upgrade.mjs apps/api/test/external-upgrade.mjs
       - run: npm run prisma:migrate:deploy -w @d-chat/api
       - name: Run integration suite against the API
         run: |
@@ -119,6 +119,7 @@ jobs:
           node --test apps/api/test/flags-integration.mjs
           node --test apps/api/test/overview-integration.mjs
           node --test apps/api/test/admin-chats-integration.mjs
+          node --test apps/api/test/client-external-integration.mjs
           if grep -q P2028 "$RUNNER_TEMP/api.log"; then exit 1; fi
 
   e2e:

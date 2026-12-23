@@ -43,8 +43,8 @@ export class InvitationController {
     return this.invitations.list(principal, query);
   }
 
+  // The target determines whether workspace or client management is required.
   @Post()
-  @Roles("OWNER", "ADMIN")
   @AtomicAudit()
   @HttpCode(HttpStatus.CREATED)
   issue(

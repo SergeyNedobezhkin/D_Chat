@@ -143,7 +143,7 @@ function Console({ viewer, request }: {
       if (!result.ok) throw new Error();
       if (body && "enabled" in body) {
         const { flags: updated } = await result.json() as FeatureFlagList;
-        if (updated?.length !== 3 || !updated.some(flag =>
+        if (updated?.length !== 4 || !updated.some(flag =>
           path === "/admin/feature-flags/" + flag.key && flag.enabled === body.enabled)) throw new Error();
         setFlags(updated);
         setNotice("Настройки функций сохранены.");
@@ -262,7 +262,7 @@ function Console({ viewer, request }: {
         ))}
         {!loading && section === "invitations" && invites.map(invite => (
           <article key={invite.id} className={styles.previewBar}>
-            <strong>{invite.email}</strong><span>{invitationStates[invite.status]}</span>
+            <strong>{invite.email}</strong><span>{roles[invite.role]} · {invite.role}</span><span>{invitationStates[invite.status]}</span>
             <span>До {new Date(invite.expiresAt).toLocaleString("ru-RU")}</span>
             {invite.status === "PENDING" && <button disabled={busy} onClick={() => {
               if (window.confirm("Отозвать приглашение для " + invite.email + "?")) void mutate(`/invitations/${invite.id}`, "DELETE");
@@ -308,9 +308,9 @@ function UserRow({ user, owner, disabled, save }: {
       onChange={event => setStatus(event.target.value as AdminUserView["status"])}>
       {Object.entries(statuses).map(([code, label]) => <option key={code} value={code} disabled={code === "INVITED"}>{label}</option>)}
     </select>
-    {owner && !disabled ? <details>
+    {owner && !disabled && !user.roles.includes("CUSTOMER") ? <details>
       <summary>{selected.map(role => roles[role]).join(", ") || "Роли"}</summary>
-      {(Object.keys(roles) as UserRole[]).map(role => <label key={role}>
+      {(Object.keys(roles) as UserRole[]).filter(role => role !== "CUSTOMER").map(role => <label key={role}>
         <input type="checkbox" checked={selected.includes(role)} onChange={event =>
           setSelected(event.target.checked ? [...selected, role] : selected.filter(item => item !== role))} />
         {roles[role]}

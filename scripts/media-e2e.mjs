@@ -7,7 +7,11 @@ import { join } from "node:path";
 const { chromium, request } = createRequire(join(process.env.DCHAT_BROWSER_DIR, "package.json"))("playwright-core");
 const email = "bootstrap-owner@example.test";
 const password = "Integration-bootstrap-owner-password";
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({
+  channel: "chrome", headless: true,
+  // Keep the Windows headless runner independent of desktop GPU contention.
+  args: process.platform === "win32" ? ["--disable-gpu"] : [],
+});
 try {
   for (const nest of [true, false]) {
     const origin = "http://localhost:" + (nest ? 13300 : 13310);
@@ -161,6 +165,8 @@ try {
   if (process.argv.includes("--bootstrap")) {
     const { overviewPreview } = await import("./overview-e2e.mjs");
     await overviewPreview(browser, email, password);
+    const { clientPreview } = await import("./client-e2e.mjs");
+    await clientPreview(browser,email,password);
     const { approvalPreview } = await import("./approval-e2e.mjs");
     await approvalPreview(browser, email, password);
     const { googlePreview, githubPreview } = await import("./google-e2e.mjs");

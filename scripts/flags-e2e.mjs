@@ -15,8 +15,8 @@ export async function featureFlagsPreview(page, row, message, urls) {
     const res = await loaded;
     assert.equal(res.status(),200);
     const {flags} = await res.json();
-    assert.deepEqual(flags.map(f=>f.key),["voice_messages","video_messages","message_forwarding"]);
-    assert.equal(await page.getByRole("switch").count(),3);
+    assert.deepEqual(flags.map(f=>f.key),["voice_messages","video_messages","message_forwarding","external_guests"]);
+    assert.equal(await page.getByRole("switch").count(),4);
     return flags;
   };
   const messenger = async enabled=>{
@@ -25,7 +25,7 @@ export async function featureFlagsPreview(page, row, message, urls) {
     await row.click();
     await message.waitFor();
     assert.deepEqual(await (await loaded).json(),{
-      voice_messages:false,video_messages:false,message_forwarding:enabled,
+      voice_messages:false,video_messages:false,message_forwarding:enabled,external_guests:true,
     });
     for (const name of ["Записать голосовое сообщение","Записать видеосообщение"]) {
       assert.ok(await page.getByRole("button",{name,exact:true}).first().isDisabled());
@@ -39,7 +39,7 @@ export async function featureFlagsPreview(page, row, message, urls) {
   await page.goto(origin+"/admin");
   const baseline = await open();
   assert.ok(baseline.every(f=>f.enabled));
-  assert.deepEqual(baseline.map(f=>f.effectiveEnabled),[false,false,true]);
+  assert.deepEqual(baseline.map(f=>f.effectiveEnabled),[false,false,true,true]);
   await toggle.focus();
   assert.ok(await toggle.evaluate(el=>document.activeElement===el));
   let confirmations = 0;

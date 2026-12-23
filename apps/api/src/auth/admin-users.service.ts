@@ -187,6 +187,9 @@ export class AdminUsersService {
       }
       const decision = approvalDecision(target.status, input, pending);
       if (decision === "deny") throw new ConflictException("Approval unavailable");
+      if (input.roles && (target.roles.includes("CUSTOMER") || input.roles.includes("CUSTOMER"))) {
+        throw new ForbiddenException("Customer access requires an invitation");
+      }
       const roles = input.roles ?? target.roles;
       const status = decision === "approve" ? "ACTIVE" : input.status ?? target.status;
       const targetIsActiveOwner =

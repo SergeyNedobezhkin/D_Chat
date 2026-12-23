@@ -322,7 +322,8 @@ export class ChatGateway implements OnGatewayConnection {
         roles: true,
       },
     });
-    if (!user || user.tokenVersion !== payload.ver) {
+    // Preview rooms do not revalidate membership on broadcast after removal.
+    if (!user || user.roles.includes("CUSTOMER") || user.tokenVersion !== payload.ver) {
       throw new UnauthorizedException("Session has been revoked");
     }
     return {

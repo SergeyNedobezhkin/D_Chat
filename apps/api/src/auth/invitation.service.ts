@@ -16,6 +16,8 @@ import type { Chat, Invitation, Prisma } from "@prisma/client";
 import * as argon2 from "argon2";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 
+import { isClient, lockChat } from "../modules/chat/client-access";
+import { commitFlags } from "../feature-flags/policy";
 import type { AuthPrincipal } from "../common/auth-principal";
 import { PrismaService } from "../database/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -23,6 +25,9 @@ import { AuthService } from "./auth.service";
 import type { AcceptInvitationDto } from "./dto/accept-invitation.dto";
 import type { IssueInvitationDto } from "./dto/issue-invitation.dto";
 import type { ListInvitationsQueryDto } from "./dto/list-invitations.dto";
+
+const chatTarget = { select: { type: true, scope: true } } as const;
+type WithTarget = Invitation & { chat: Pick<Chat, "type" | "scope"> | null };
 
 const INVITATION_AUTH_SCOPE = "invitation.accept";
 const AUTH_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -109,7 +114,7 @@ export class InvitationService {
 
     const rows = await this.prisma.invitation.findMany({
       where: { AND: conditions },
-      include: { invitedBy: { select: { displayName: true } } },
+      include: { chat: chatTarget, invitedBy: { select: { displayName: true } } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: input.limit + 1,
     });
@@ -151,7 +156,7 @@ export class InvitationService {
       const revoked = await transaction.invitation.update({
         where: { id: current.id },
         data: { status: "REVOKED", revokedAt: new Date() },
-        include: { invitedBy: { select: { displayName: true } } },
+        include: { chat: chatTarget, invitedBy: { select: { displayName: true } } },
       });
       await transaction.auditLog.create({
         data: {
@@ -173,34 +178,39 @@ export class InvitationService {
     input: IssueInvitationDto,
   ): Promise<IssueInvitationResponse> {
     const email = input.email.trim().toLowerCase();
-    const existing = await this.prisma.user.findUnique({
-      where: { tenantId_email: { tenantId: principal.tenantId, email } },
-      select: { status: true },
-    });
-    if (
-      existing &&
-      (existing.status === "SUSPENDED" || existing.status === "REVOKED")
-    ) {
-      throw this.error(
-        409,
-        "ACCOUNT_DISABLED",
-        "A disabled account cannot be reactivated by an invitation.",
-      );
-    }
-
     const token = randomBytes(32).toString("base64url");
     const tokenHash = this.hashToken(token);
     const expiresAt = new Date(
       Date.now() + (input.expiresInHours ?? 72) * 60 * 60 * 1000,
     );
     const invitation = await this.prisma.$transaction(async (transaction) => {
-      if (input.chatId) {
-        const chat = await transaction.chat.findFirst({
-          where: { id: input.chatId, tenantId: principal.tenantId },
-          select: { type: true, scope: true },
+      const { tenantId, userId } = principal;
+      const flags = await commitFlags(transaction, this.config, tenantId);
+      if (input.chatId) await lockChat(transaction, tenantId, input.chatId);
+      const actor = await transaction.user.findFirst({
+        where: { id: userId, tenantId, status: "ACTIVE", tenant: { status: "ACTIVE" } },
+        select: { roles: true },
+      });
+      if (!actor || actor.roles.includes("CUSTOMER")) throw this.denied();
+      const admin = actor.roles.some(role => role === "OWNER" || role === "ADMIN");
+      const chat = input.chatId ? await transaction.chat.findFirst({
+        where: { id: input.chatId, tenantId }, ...chatTarget,
+      }) : null;
+      const external = isClient(chat);
+      if (external && input.chatId) {
+        const member = await transaction.chatMember.findFirst({
+          where: { tenantId, userId, chatId: input.chatId }, select: { role: true },
         });
-        this.assertInvitableChat(chat, 409);
-      }
+        if (!member || member.role === "GUEST" ||
+            (!admin && member.role !== "OWNER" && member.role !== "ADMIN")) throw this.denied();
+        if (!flags.external_guests) throw this.disabled();
+      } else if (!admin) throw this.denied();
+      if (input.chatId) this.assertInvitableChat(chat, 409);
+
+      const account = await this.account(transaction, tenantId, email, external);
+      if (external && account && await transaction.chatMember.findFirst({
+        where: { tenantId, chatId: input.chatId, userId: account.id }, select: { userId: true },
+      })) throw this.unavailable();
       await transaction.invitation.updateMany({
         where: {
           tenantId: principal.tenantId,
@@ -211,6 +221,7 @@ export class InvitationService {
         data: { status: "REVOKED", revokedAt: new Date() },
       });
       const created = await transaction.invitation.create({
+        include: { chat: chatTarget },
         data: {
           tenantId: principal.tenantId,
           chatId: input.chatId,
@@ -294,7 +305,7 @@ export class InvitationService {
 
     const invitation = await this.prisma.invitation.findUnique({
       where: { tokenHash },
-      include: { tenant: true },
+      include: { tenant: true, chat: chatTarget },
     });
     if (!invitation) {
       throw this.error(
@@ -318,6 +329,8 @@ export class InvitationService {
           await transaction.$executeRaw`
             SELECT pg_advisory_xact_lock(18348, hashtext(${nonceHash}))
           `;
+          const flags = await commitFlags(transaction, this.config, invitation.tenantId);
+          if (invitation.chatId) await lockChat(transaction, invitation.tenantId, invitation.chatId);
           await transaction.$queryRaw`
             SELECT id FROM "Invitation" WHERE id = ${invitation.id}::uuid FOR UPDATE
           `;
@@ -339,6 +352,10 @@ export class InvitationService {
             this.assertInvitableChat(current.chat, 410);
           }
 
+          const external = isClient(current.chat);
+          if (external && !flags.external_guests) throw this.disabled();
+          if (principal && ((external && principal.tenantId !== current.tenantId) ||
+              principal.roles.includes("CUSTOMER") !== external)) throw this.unavailable();
           const existingRequest = await transaction.authRequest.findUnique({
             where: {
               scope_nonceHash: { scope: INVITATION_AUTH_SCOPE, nonceHash },
@@ -352,6 +369,8 @@ export class InvitationService {
                 "clientNonce was already used with a different invitation request.",
               );
             }
+            // An external token can never mint a second session, including after removal.
+            if (external) throw this.unavailable();
             if (
               !existingRequest.resultUserId ||
               current.status !== "ACCEPTED" ||
@@ -407,24 +426,9 @@ export class InvitationService {
               "Invitation has expired.",
             );
           }
-          const existingUser = await transaction.user.findUnique({
-            where: {
-              tenantId_email: {
-                tenantId: current.tenantId,
-                email: current.email,
-              },
-            },
-          });
-          if (
-            existingUser &&
-            (existingUser.status === "SUSPENDED" ||
-              existingUser.status === "REVOKED")
-          ) {
-            throw this.error(
-              409,
-              "ACCOUNT_DISABLED",
-              "A disabled account cannot be reactivated by an invitation.",
-            );
+          const existingUser = await this.account(transaction, current.tenantId, current.email, external);
+          if (external && mode === "existing" && (!existingUser || principal?.userId !== existingUser.id)) {
+            throw this.unavailable();
           }
           if (
             existingUser &&
@@ -454,13 +458,13 @@ export class InvitationService {
                 email: current.email,
                 displayName: displayName!,
                 passwordHash: await argon2.hash(password!),
-                roles: ["EMPLOYEE"],
+                roles: external ? ["CUSTOMER"] : ["EMPLOYEE"],
                 status: "ACTIVE",
                 lastSeenAt: new Date(),
               },
             }));
           if (current.chatId) {
-            await transaction.chatMember.upsert({
+            const membership = await transaction.chatMember.upsert({
               where: {
                 tenantId_chatId_userId: {
                   tenantId: current.tenantId,
@@ -472,14 +476,17 @@ export class InvitationService {
                 tenantId: current.tenantId,
                 chatId: current.chatId,
                 userId: user.id,
-                role: "MEMBER",
+                role: external ? "GUEST" : "MEMBER",
                 canPost: current.chat?.type !== "CHANNEL",
               },
               update: {},
             });
+            if (external && membership.role !== "GUEST") throw this.unavailable();
           }
           const acceptedAt = new Date();
+          if (acceptedAt >= current.expiresAt) throw this.unavailable();
           const accepted = await transaction.invitation.update({
+            include: { chat: chatTarget },
             where: { id: current.id },
             data: {
               status: "ACCEPTED",
@@ -511,15 +518,20 @@ export class InvitationService {
             },
           });
           return {
+            session: external ? await this.auth.createSession(user, undefined, transaction) : undefined,
             invitation: accepted,
             user,
             deduplicated: false,
             provisioned: !existingUser,
           };
         },
-        { isolationLevel: "ReadCommitted" },
+        { isolationLevel: "ReadCommitted", timeout: 15_000 },
       );
     } catch (error) {
+      if (isClient(invitation.chat)) {
+        if (error instanceof Error && "code" in error && error.code === "P2002") throw this.unavailable();
+        throw error;
+      }
       const response = error instanceof HttpException ? error.getResponse() : null;
       if (
         typeof response !== "object" ||
@@ -533,7 +545,7 @@ export class InvitationService {
       const [latest, completedRequest] = await Promise.all([
         this.prisma.invitation.findUnique({
           where: { id: invitation.id },
-          include: { tenant: true },
+          include: { tenant: true, chat: chatTarget },
         }),
         this.prisma.authRequest.findUnique({
           where: {
@@ -577,7 +589,7 @@ export class InvitationService {
     }
 
     return {
-      ...(await this.auth.createSession(result.user)),
+      ...("session" in result && result.session ? result.session : await this.auth.createSession(result.user)),
       invitation: this.view(result.invitation),
       deduplicated: result.deduplicated,
       provisioned: result.provisioned,
@@ -585,7 +597,7 @@ export class InvitationService {
   }
 
   private listItem(
-    invitation: Invitation & { invitedBy: { displayName: string } },
+    invitation: WithTarget & { invitedBy: { displayName: string } },
   ): InvitationListItem {
     return {
       ...this.view(invitation),
@@ -593,13 +605,13 @@ export class InvitationService {
     };
   }
 
-  private view(invitation: Invitation): InvitationView {
+  private view(invitation: WithTarget): InvitationView {
     return {
       id: invitation.id,
       email: invitation.email,
       displayName: invitation.displayName,
       chatId: invitation.chatId,
-      role: "EMPLOYEE",
+      role: isClient(invitation.chat) ? "CUSTOMER" : "EMPLOYEE",
       status: invitation.status,
       expiresAt: invitation.expiresAt.toISOString(),
       acceptedAt: invitation.acceptedAt?.toISOString() ?? null,
@@ -608,10 +620,38 @@ export class InvitationService {
     };
   }
 
+  private denied() {
+    return this.error(403, "INVITATION_FORBIDDEN", "Invitation not permitted.");
+  }
+
+  private disabled() {
+    return this.error(403, "FEATURE_DISABLED", "External invitations are disabled.");
+  }
+
+  private unavailable() {
+    return this.error(409, "INVITATION_UNAVAILABLE", "Invitation unavailable.");
+  }
+
+  private async account(tx: Prisma.TransactionClient, tenantId: string, email: string, external: boolean) {
+    // Two different chats can target the same new account at the same time.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(18349, hashtext(${tenantId + ":" + email}))`;
+    const matches = await tx.user.findMany({
+      where: { tenantId, email: { equals: email, mode: "insensitive" } }, take: 2,
+    });
+    const user = matches[0];
+    if (matches.length > 1 || (user && ((external && user.status !== "ACTIVE") ||
+        user.status === "REVOKED" || user.status === "SUSPENDED" ||
+        user.roles.includes("CUSTOMER") !== external || (external && user.roles.length !== 1)))) {
+      throw this.unavailable();
+    }
+    return user;
+  }
+
   private assertInvitableChat(
     chat: Pick<Chat, "type" | "scope"> | null,
     status: 409 | 410,
   ): void {
+    if (isClient(chat)) return;
     if (
       !chat ||
       chat.scope !== "INTERNAL" ||
@@ -620,7 +660,7 @@ export class InvitationService {
       throw this.error(
         status,
         "INVITATION_TARGET_UNAVAILABLE",
-        "Only available internal group chats and channels can accept invitation-based membership.",
+        "Invitation target unavailable.",
       );
     }
   }

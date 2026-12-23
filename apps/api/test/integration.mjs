@@ -2023,7 +2023,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     for (const body of [
       {},
       { clientNonce: `type-${randomUUID()}`, type: "DIRECT", title: "Direct" },
-      { clientNonce: `type-${randomUUID()}`, type: "CLIENT", title: "Client" },
+      { clientNonce: `type-${randomUUID()}`, type: "CLIENT", scope: "INTERNAL", title: "Client" },
       { clientNonce: `title-${randomUUID()}`, type: "GROUP", title: "x" },
       {
         clientNonce: `title-${randomUUID()}`,

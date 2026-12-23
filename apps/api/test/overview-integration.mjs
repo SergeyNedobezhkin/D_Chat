@@ -62,7 +62,7 @@ test("overview on disposable tenants",async t=>{
     const result=await get(owner.token);
     assert.deepEqual(result.counts,empty);
     assert.deepEqual(result.featureFlags.map(f=>[f.key,f.enabled,f.effectiveEnabled]),[
-      ["voice_messages",true,false],["video_messages",true,false],["message_forwarding",true,true],
+      ["voice_messages",true,false],["video_messages",true,false],["message_forwarding",true,true],["external_guests",true,true],
     ]);
     const blank = randomUUID();
     await db.tenant.create({data:{id:blank,slug:blank,name:"Empty"}});

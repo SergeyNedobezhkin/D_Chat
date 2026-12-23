@@ -1,3 +1,4 @@
+import { guestAccess } from "./client-access";
 import type { PinnedConversationsResponse } from "@d-chat/contracts";
 import {
   BadRequestException,
@@ -25,6 +26,7 @@ export class PinnedConversationsService {
         chat: {
           members: {
             some: {
+              ...guestAccess(principal),
               tenantId: principal.tenantId,
               userId: principal.userId,
             },
@@ -65,6 +67,7 @@ export class PinnedConversationsService {
             where: {
               tenantId: principal.tenantId,
               userId: principal.userId,
+              ...guestAccess(principal),
               chatId: { in: conversationIds },
             },
             select: { chatId: true },

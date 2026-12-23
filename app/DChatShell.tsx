@@ -231,13 +231,14 @@ type ApiConversationMember = ApiUser & {
 type ApiConversation = {
   id: string;
   kind: "direct" | "group" | "channel" | "customer";
-  roomType: "chat" | "meeting";
+  scope?: "INTERNAL" | "EXTERNAL";
+  roomType?: "chat" | "meeting";
   title: string;
   avatarUrl?: string | null;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
   unreadCount: number;
-  securityLevel: "standard" | "confidential" | "restricted";
+  securityLevel?: "standard" | "confidential" | "restricted";
   memberRole: ApiConversationMember["conversationRole"];
   canPost: boolean;
   crm: { entityType: string; entityId: string } | null;
@@ -373,6 +374,7 @@ type ConversationLinkResource = {
 type CreatedInvitation = {
   email: string;
   inviteUrl: string;
+  role?: "EMPLOYEE" | "CUSTOMER";
 };
 
 type MessageMenuState = {
@@ -803,7 +805,7 @@ function mapApiConversation(
       : (conversation.lastMessagePreview ?? "Рабочая переписка"),
     time: formatMessageTime(conversation.lastMessageAt),
     unread: conversation.unreadCount,
-    contour: "internal",
+    contour: conversation.scope === "EXTERNAL" ? "external" : "internal",
     kind: conversation.kind === "customer" ? "group" : conversation.kind,
     apiKind: conversation.kind,
     roomType: "chat",
@@ -1075,6 +1077,7 @@ export function DChatShell({
   const [memberTargetConversationId, setMemberTargetConversationId] = useState<
     string | null
   >(null);
+  const [clientChat, setClientChat] = useState(false);
   const [newChatTitle, setNewChatTitle] = useState("");
   const [creatingChat, setCreatingChat] = useState(false);
   const [newChatUserQuery, setNewChatUserQuery] = useState("");
@@ -1166,6 +1169,7 @@ export function DChatShell({
     ConversationLinkResource[]
   >([]);
   const [apiViewerId, setApiViewerId] = useState<string | null>(null);
+  const [customer, setCustomer] = useState(readOnly && String(currentUser.role) === "customer");
   const [viewerIsAdmin, setViewerIsAdmin] = useState(() =>
     ["owner", "admin"].includes(currentUser.role ?? ""),
   );
@@ -1254,14 +1258,19 @@ export function DChatShell({
   const selectedViewerMembership = selected.members?.find(
     (member) => member.id === apiViewerId,
   );
-  const canManageSelectedConversation =
+  const selectedClient = readOnly && selected.apiKind === "customer" && selected.contour === "external";
+  const canManageSelectedConversation = !customer &&
     (!readOnly || (Boolean(backendAdapter.addMember && backendAdapter.removeMember) &&
-      (selected.apiKind === "group" || selected.apiKind === "channel"))) &&
+      (selected.apiKind === "group" || selected.apiKind === "channel" || selectedClient))) &&
     (viewerIsAdmin ||
       selectedViewerMembership?.conversationRole === "owner" ||
       selectedViewerMembership?.conversationRole === "admin");
-  const canDeleteSelectedConversation =
-    (!readOnly || (Boolean(backendAdapter.deleteChat) && selected.apiKind !== "customer")) &&
+  const externalInvite = readOnly && (memberTargetConversationId ? selectedClient : clientChat);
+  const canInvite = externalInvite
+    ? featureFlags.external_guests && (memberTargetConversationId ? canManageSelectedConversation : !customer)
+    : !readOnly || viewerIsAdmin;
+  const canDeleteSelectedConversation = !customer &&
+    (!readOnly || (Boolean(backendAdapter.deleteChat))) &&
     (viewerIsAdmin || selectedViewerMembership?.conversationRole === "owner");
   const regularMemberCanManageSelectedPin =
     (selected.apiKind === "direct" || selected.apiKind === "group") &&
@@ -2292,6 +2301,7 @@ export function DChatShell({
         );
         setApiViewerId(workspace.viewer.id);
         if (workspace.profile) setViewerProfile(workspace.profile);
+        setCustomer(backendAdapter.kind === "nestjs" && workspace.viewer.roles?.includes("customer") === true);
         setViewerIsAdmin(
           workspace.viewer.isAdmin === true ||
             workspace.viewer.role === "admin" ||
@@ -4810,6 +4820,7 @@ export function DChatShell({
   };
 
   const resetConversationDialog = () => {
+    setClientChat(false);
     setNewChatTitle("");
     setNewChatUserQuery("");
     setUserSearchResults([]);
@@ -4826,6 +4837,7 @@ export function DChatShell({
   };
 
   const openNewConversationDialog = () => {
+    if (customer) return;
     if (readOnly && !backendAdapter.createChat) return;
     resetConversationDialog();
     setMemberTargetConversationId(null);
@@ -4833,6 +4845,7 @@ export function DChatShell({
   };
 
   const openDirectory = () => {
+    if (customer) return;
     if (readOnly && !backendAdapter.getContacts) return;
     setDirectoryQuery("");
     setDirectoryError("");
@@ -5127,6 +5140,7 @@ export function DChatShell({
 
   const createConversation = async (event: FormEvent) => {
     event.preventDefault();
+    if (customer || (inviteEmails.length && !canInvite)) return;
     if (memberTargetConversationId) {
       if (
         creatingChat ||
@@ -5205,13 +5219,13 @@ export function DChatShell({
                 throw new Error(`Invitation API returned ${response.status}`);
               }
               const payload = (await response.json()) as {
-                invitation?: { inviteUrl?: string };
+                invitation?: { inviteUrl?: string; role?: CreatedInvitation["role"] };
                 inviteUrl?: string;
               };
               const inviteUrl =
                 payload.inviteUrl ?? payload.invitation?.inviteUrl;
               if (!inviteUrl) throw new Error("Invitation URL is missing");
-              return { email, inviteUrl } satisfies CreatedInvitation;
+              return { email, inviteUrl, role: payload.invitation?.role } satisfies CreatedInvitation;
             }),
           );
           const invitationLinks = inviteResults.flatMap((result) =>
@@ -5270,7 +5284,7 @@ export function DChatShell({
     }
     const participantCount = selectedNewChatUsers.length + inviteEmails.length;
     const createsDirectConversation =
-      participantCount === 1 && selectedNewChatUsers.length === 1;
+      !clientChat && participantCount === 1 && selectedNewChatUsers.length === 1;
     const fallbackTitle =
       createsDirectConversation
         ? selectedNewChatUsers[0]!.displayName
@@ -5289,7 +5303,7 @@ export function DChatShell({
           const response = backendAdapter.createChat
             ? await backendAdapter.createChat(
                 title,
-                createsDirectConversation ? "DIRECT" : "GROUP",
+                clientChat ? "CLIENT" : createsDirectConversation ? "DIRECT" : "GROUP",
                 selectedNewChatUsers.map((user) => user.id),
                 crypto.randomUUID(),
               )
@@ -5368,7 +5382,7 @@ export function DChatShell({
               );
             }
             const payload = (await inviteResponse.json()) as {
-              invitation?: { inviteUrl?: string };
+              invitation?: { inviteUrl?: string; role?: CreatedInvitation["role"] };
               inviteUrl?: string;
             };
             const inviteUrl =
@@ -5376,7 +5390,7 @@ export function DChatShell({
             if (!inviteUrl) {
               throw new Error("Invitation API did not return a one-time URL");
             }
-            return { email, inviteUrl } satisfies CreatedInvitation;
+            return { email, inviteUrl, role: payload.invitation?.role } satisfies CreatedInvitation;
           }),
         );
         const invitationLinks = inviteResults.flatMap((result) =>
@@ -5789,7 +5803,7 @@ export function DChatShell({
                 <small>на связи</small>
               </span>
             </div>
-            <div className={contactDirectoryStyles.brandActions}>
+            {!customer && <div className={contactDirectoryStyles.brandActions}>
               <IconButton
                 label="Новый чат"
                 onClick={openNewConversationDialog}
@@ -5797,16 +5811,16 @@ export function DChatShell({
               >
                 <CirclePlus size={19} />
               </IconButton>
-            </div>
+            </div>}
           </header>
 
           <nav className="section-nav" aria-label="Разделы DChat">
             <button type="button" className={!callHistoryOpen && !directoryOpen && !settingsOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(false); setDirectoryOpen(false); setMobileView("list"); }}>
               <MessageCircleMore size={20} /><span>Чаты</span>
             </button>
-            <button type="button" disabled={readOnly && !backendAdapter.getContacts} className={directoryOpen ? "active" : ""} onClick={openDirectory}>
+            {!customer && <button type="button" disabled={readOnly && !backendAdapter.getContacts} className={directoryOpen ? "active" : ""} onClick={openDirectory}>
               <Users size={20} /><span>Контакты</span>
-            </button>
+            </button>}
             <button type="button" disabled={readOnly} title="История звонков" className={callHistoryOpen ? "active" : ""} onClick={() => { setCallHistoryOpen(true); setDirectoryOpen(false); setDetailsOpen(false); setMobileView("chat"); }}>
               <Phone size={20} /><span>Звонки</span>
             </button>
@@ -6164,7 +6178,7 @@ export function DChatShell({
                 <strong>{selected.title}</strong>
               </span>
               <small>
-                {selected.kind === "group"
+                {selectedClient ? "CLIENT · EXTERNAL" : selected.kind === "group"
                   ? `${selectedMembers.length} участника`
                   : selected.statusEmoji && selected.statusEmoji.trim()
                     ? `${selected.statusEmoji} ${selected.online ? "в сети" : "недавно"}`
@@ -6359,11 +6373,11 @@ export function DChatShell({
                 <span className="brand-mark" aria-hidden="true">
                   D
                 </span>
-                <strong>Начните первый разговор</strong>
+                <strong>{customer ? "Пока нет доступных клиентских чатов" : "Начните первый разговор"}</strong>
                 <small>
-                  Создайте личный диалог или группу и добавьте участников.
+                  {customer ? "Откройте ссылку приглашения." : "Создайте личный диалог или группу и добавьте участников."}
                 </small>
-                <button
+                {!customer && <button
                   type="button"
                   className="primary-action"
                   disabled={readOnly && !backendAdapter.createChat}
@@ -6371,7 +6385,7 @@ export function DChatShell({
                 >
                   <CirclePlus size={18} />
                   Создать чат
-                </button>
+                </button>}
               </div>
             ) : (
               (messageCursorsByChat[selected.id] ||
@@ -7342,7 +7356,7 @@ export function DChatShell({
                     : workspaceError
                       ? workspaceError.title
                       : conversationItems.length === 0
-                        ? "Начните первый разговор"
+                        ? customer ? "Нет доступных клиентских чатов" : "Начните первый разговор"
                         : "Выберите чат"}
                 </strong>
                 <small>
@@ -7351,7 +7365,7 @@ export function DChatShell({
                     : workspaceError
                       ? workspaceError.message
                       : conversationItems.length === 0
-                        ? "Создайте личный диалог или группу и добавьте участников."
+                        ? customer ? "Откройте ссылку приглашения." : "Создайте личный диалог или группу и добавьте участников."
                         : "Откройте нужный разговор из списка слева — DChat не выбирает его за вас."}
                 </small>
                 {workspaceError ? (
@@ -7377,7 +7391,7 @@ export function DChatShell({
                         </button>
                       )}
                   </div>
-                ) : (!readOnly || backendAdapter.createChat) && !workspaceLoading && conversationItems.length === 0 ? (
+                ) : !customer && (!readOnly || backendAdapter.createChat) && !workspaceLoading && conversationItems.length === 0 ? (
                   <button
                     type="button"
                     className="primary-action"
@@ -7497,7 +7511,7 @@ export function DChatShell({
                   name: member.displayName,
                   id: member.id,
                   member,
-                  role: conversationRoleLabel[member.conversationRole],
+                  role: selectedClient && member.conversationRole === "guest" ? "Клиент · GUEST" : conversationRoleLabel[member.conversationRole],
                   color: colorFor(member.id),
                   avatarUrl: member.avatarUrl,
                   presenceState: member.presenceState,
@@ -7620,7 +7634,7 @@ export function DChatShell({
             <span>
               <strong>Контроль доступа активен</strong>
               <small>
-                {`Уровень: ${selected.securityLevel ?? "standard"} · аудит включён`}
+                {readOnly ? selectedClient ? "CLIENT · EXTERNAL" : "Доступ по участию в чате" : `Уровень: ${selected.securityLevel ?? "standard"} · аудит включён`}
               </small>
             </span>
           </footer>
@@ -8042,6 +8056,12 @@ export function DChatShell({
               </IconButton>
             </header>
             <form onSubmit={createConversation}>
+              {readOnly && !customer && !memberTargetConversationId && (
+                <label className="new-chat-field-label">
+                  <input type="checkbox" checked={clientChat} disabled={creatingChat || inviteEmails.length > 0}
+                    onChange={event => setClientChat(event.target.checked)} /> Клиентский чат · CLIENT
+                </label>
+              )}
               {!memberTargetConversationId && (
                 <label className="new-chat-title-field" htmlFor="new-chat-name">
                   <span className="new-chat-field-label">Название чата</span>
@@ -8059,7 +8079,7 @@ export function DChatShell({
                     />
                   </span>
                   <small id="new-chat-name-hint">
-                    Для личного диалога название можно не указывать
+                    {clientChat ? "Внешний чат · EXTERNAL. Клиенты входят по приглашению." : "Для личного диалога название можно не указывать"}
                   </small>
                 </label>
               )}
@@ -8185,12 +8205,13 @@ export function DChatShell({
                   userSearchResults.length === 0 &&
                   !newChatSearchError && (
                     <span className="directory-empty">
-                      Пользователь не найден.{(!readOnly || viewerIsAdmin) && " Отправьте приглашение по email."}
+                      Пользователь не найден.{canInvite && " Отправьте приглашение по email."}
                     </span>
                   )}
-                {(!readOnly || viewerIsAdmin) && <div className="invite-field">
+                {externalInvite && !featureFlags.external_guests && <p role="status">Приглашения клиентов отключены администратором</p>}
+                {canInvite && <div className="invite-field">
                   <span className="new-chat-field-label" id="new-chat-invite-label">
-                    Пригласить по email
+                    {externalInvite ? "Пригласить клиента по email" : "Пригласить по email"}
                   </span>
                   <div
                     className="invite-entry"
@@ -8237,7 +8258,7 @@ export function DChatShell({
                 type="submit"
                 className="primary-action"
                 disabled={
-                  creatingChat ||
+                  creatingChat || (clientChat && !newChatTitle.trim()) ||
                   (memberTargetConversationId
                     ? selectedNewChatUsers.length === 0 &&
                       inviteEmails.length === 0
@@ -8296,7 +8317,7 @@ export function DChatShell({
             <div className="invite-result-list">
               {createdInvitations.map((invitation) => (
                 <label key={invitation.email}>
-                  <span>{invitation.email}</span>
+                  <span>{invitation.email}{readOnly && invitation.role ? " · " + invitation.role : ""}</span>
                   <div>
                     <input
                       readOnly
@@ -9004,7 +9025,7 @@ export function DChatShell({
               role="menuitem"
               title={readOnly && featureFlags.message_forwarding === false ? "Пересылка отключена администратором" : undefined}
               disabled={
-                (readOnly && featureFlags.message_forwarding === false) ||
+                selectedClient || (readOnly && featureFlags.message_forwarding === false) ||
                 !canForwardFromSelectedConversation ||
                 activeMenuMessage.id.startsWith("local-") ||
                 activeMenuMessage.status === "pending" ||
@@ -9061,7 +9082,7 @@ export function DChatShell({
           <MessageCircleMore size={20} />
           <span>Чаты</span>
         </button>
-        <button
+        {!customer && <button
           type="button"
           disabled={readOnly && !backendAdapter.getContacts}
           className={directoryOpen ? "active" : ""}
@@ -9069,7 +9090,7 @@ export function DChatShell({
         >
           <Users size={20} />
           <span>Контакты</span>
-        </button>
+        </button>}
         <button
           type="button"
           disabled={readOnly}

@@ -13,7 +13,7 @@ const tenantId = randomUUID(), foreign = randomUUID();
 const password = randomUUID();
 const base = "http://127.0.0.1:13307/api/v1";
 const admin = "/admin/feature-flags";
-const keys = ["voice_messages","video_messages","message_forwarding"];
+const keys = ["voice_messages","video_messages","message_forwarding","external_guests"];
 const [voice,video,forward] = keys;
 
 async function request(path, token, body) {
@@ -80,7 +80,7 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
   const {user,token} = await actor("OWNER");
   const outside = await actor("ADMIN",foreign);
   const employee = await actor("EMPLOYEE");
-  const defaults = {voice_messages:true,video_messages:true,message_forwarding:true};
+  const defaults = {voice_messages:true,video_messages:true,message_forwarding:true,external_guests:true};
 
   await t.test("defaults, admin scope, effective allowlist and isolation",async()=>{
     assert.deepEqual(await get(employee.token),defaults);
@@ -97,7 +97,7 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
   });
 
   await t.test("RBAC, ACTIVE state, strict key, value and tenant rejection",async()=>{
-    for (const key of ["calls","external_guests","crm_sync","voice_messages%20","VIDEO_MESSAGES","x".repeat(90)]) {
+    for (const key of ["calls","external_guests%20","crm_sync","voice_messages%20","VIDEO_MESSAGES","x".repeat(90)]) {
       assert.equal((await patch(token,key,false)).status,400);
     }
     for (const body of [null,{},[],{enabled:null},{enabled:"true"},{enabled:1},{enabled:false,tenantId:foreign},
@@ -130,7 +130,7 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
     assert.equal((await audit()).length,0);
     for(const result of await Promise.all([voice,video,voice].map(k=>patch(token,k,false)))) assert.equal(result.status,200);
     const state = await list(token);
-    assert.deepEqual(state.map(f=>f.enabled),[false,false,true]);
+    assert.deepEqual(state.map(f=>f.enabled),[false,false,true,true]);
     assert.ok(state.slice(0,2).every(f=>f.updatedBy===user.id && Date.parse(f.updatedAt)));
     await patch(token,voice,false);
     assert.deepEqual(await list(token),state);

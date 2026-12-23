@@ -7,13 +7,13 @@ import { parseFlag, projectFlags, enforce } from "../apps/api/dist/feature-flags
 const tenant = "tenant";
 const config = new ConfigService({DCHAT_MEDIA_PREVIEW_TENANT_IDS:tenant,DCHAT_VIDEO_MESSAGES_ENABLED:false,
   DCHAT_VOICE_MESSAGES_ENABLED:true});
-const keys = ["voice_messages","video_messages","message_forwarding"];
+const keys = ["voice_messages","video_messages","message_forwarding","external_guests"];
 
 test("only exact supported keys and strict booleans are accepted", () => {
   for (const key of keys) for (const enabled of [true,false]) {
     assert.deepEqual(parseFlag(key,{enabled}), {key,enabled});
   }
-  for (const key of ["", "calls","crm_sync","external_guests","VOICE_MESSAGES","voice_messages ",
+  for (const key of ["", "calls","crm_sync","external_guests ","VOICE_MESSAGES","voice_messages ",
     "voice_messages\n","x".repeat(300),"constructor"]) {
     assert.throws(()=>parseFlag(key,{enabled:true}),{status:400});
   }
@@ -27,7 +27,7 @@ test("projection keeps preference separate from preview and never leaks other fi
   const view = projectFlags([],config,tenant);
   assert.deepEqual(view.flags.map(f=>f.key),keys);
   assert.ok(view.flags.every(f=>f.enabled && f.scope==="tenant" && f.updatedAt===null && f.updatedBy===null));
-  assert.deepEqual(view.effective,{voice_messages:true,video_messages:false,message_forwarding:true});
+  assert.deepEqual(view.effective,{voice_messages:true,video_messages:false,message_forwarding:true,external_guests:true});
   assert.equal(projectFlags([],config,"other").effective.voice_messages,false);
   const hidden = projectFlags([{key:keys[0],enabled:false,email:"hidden",updatedAt:new Date(),updatedBy:"user"}],config,tenant);
   assert.equal(hidden.effective.voice_messages,false);

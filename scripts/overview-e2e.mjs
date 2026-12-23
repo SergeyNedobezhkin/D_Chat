@@ -54,7 +54,7 @@ export async function overviewPreview(browser,ownerEmail,password) {
         assert.deepEqual(await page.locator("dd").allTextContents(),
           ["usersActive","usersInvited","usersSuspended","usersRevoked","chatsTotal","messages24h","invitesPending","reportsOpen"]
             .map(key=>overview.counts[key].toLocaleString("ru-RU")));
-        assert.equal(overview.featureFlags.length,3);
+        assert.equal(overview.featureFlags.length,4);
         assert.ok(overview.recentAudit.length>0&&overview.recentAudit.length<=6);
         for(const flag of overview.featureFlags) await page.getByText(flag.name,{exact:true}).waitFor();
         for(const event of overview.recentAudit) await page.getByText(event.action,{exact:true}).first().waitFor();
