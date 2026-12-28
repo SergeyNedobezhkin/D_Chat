@@ -70,6 +70,8 @@ export class NotificationPreferencesService {
         FOR UPDATE
       `;
       if (!membership.length) this.throwNotFound();
+      // Reuse GET/reset policy while the membership is locked against removal.
+      await this.assertMember(transaction, principal, conversationId);
 
       const currentRow =
         await transaction.conversationNotificationPreference.findUnique({

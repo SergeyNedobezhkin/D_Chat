@@ -19,6 +19,31 @@ async function api(path,token,body,expected=200,method=body?"POST":"GET"){
   assert.doesNotMatch(JSON.stringify(data),/passwordHash|tokenVersion|tokenHash|objectKey|PrismaClient|stackTrace/);
   return {data,status:res.status};
 }
+const preferences=id=>"/conversations/"+id+"/notification-preferences";
+
+// Compare all fields in both fixtures without printing session hashes on failure.
+async function state(client=db){
+  const where={tenantId:{in:[tenantId,foreign]}};
+  const snapshot={};
+  for(const name of ["conversationNotificationPreference","chatMember","auditLog","outboxEvent","refreshToken","user"]){
+    const rows=await client[name].findMany({where});
+    const sorted=rows.map(row=>JSON.stringify(row)).sort();
+    snapshot[name]=createHash("sha256").update(JSON.stringify(sorted)).digest("hex");
+  }
+  return snapshot;
+}
+
+async function denied(id,token,status=404){
+  const before=await state();
+  for(const method of ["GET","PATCH","DELETE"]){
+    const body=method==="PATCH"?{mode:"all"}:undefined;
+    const {data}=await api(preferences(id),token,body,status,method);
+    if(status===404) assert.equal(data.code,"CONVERSATION_NOT_FOUND");
+    assert.ok(!("preferences" in data));
+    assert.deepEqual(await state(),before);
+  }
+}
+
 const key="external_guests";
 const chat=id=>"/chats/"+id;
 const invite="/invitations";
@@ -134,6 +159,11 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
       "/admin/chats","/admin/overview","/admin/feature-flags","/admin/reports","/admin/users","/admin/audit",
       "/conversations/"+internal.id+"/media/access"]) await api(path,guest,undefined,403);
     await api("/conversations/"+internal.id+"/notification-preferences",guest,undefined,404);
+    await denied(internal.id,guest);
+    await db.conversationNotificationPreference.create({data:{
+      tenantId,userId,chatId:internal.id,mode:"muted",callNotifications:false,
+    }});
+    await denied(internal.id,guest);
     await api("/pinned-conversations",guest,{conversationIds:[internal.id]},404,"PUT");
     await api(chat(a.id),other.token,undefined,403);
     await api(chat(a.id),guest,undefined,403,"DELETE");
@@ -144,6 +174,7 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
     await db.chatMember.deleteMany({where:{tenantId,userId,chatId:internal.id}});
     await db.user.update({where:{id:userId},data:{roles:["CUSTOMER","OWNER"]}});
     try {
+      await denied(a.id,guest,401);
       for(const path of [chat(a.id),"/admin/users","/contacts"]) await api(path,guest,undefined,401);
     } finally {await db.user.update({where:{id:userId},data:{roles:["CUSTOMER"]}});}
     const mixed=address();
@@ -152,6 +183,71 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
     }))});
     await issue(a.id,mixed,manager.token,409);
   });
+  await t.test("guest preferences require the right tenant, user, role and CLIENT scope",async()=>{
+    await denied(a.id,other.token);
+    await denied(a.id,wrong.token);
+    const key={tenantId,userId,chatId:a.id};
+    const where={tenantId_chatId_userId:key};
+    await db.chatMember.update({where,data:{role:"MEMBER"}});
+    try {await denied(a.id,guest);}
+    finally {await db.chatMember.update({where,data:{role:"GUEST"}});}
+  });
+
+  await t.test("guest PATCH persists partial changes with one audit each and resets to defaults",async()=>{
+    const path=preferences(a.id);
+    const where={tenantId,chatId:a.id,userId};
+    const defaults={preferences:{conversationId:a.id,mode:"all",callNotifications:true,mutedUntil:null,updatedAt:null}};
+    assert.deepEqual((await api(path,guest)).data,defaults);
+    const resourceId=a.id+":"+userId;
+    const expected={mode:"all",callNotifications:true,mutedUntil:null};
+    for(const body of [{mode:"muted",mutedUntil:new Date(Date.now()+3600000).toISOString()},{callNotifications:false}]){
+      const before=await db.auditLog.findMany({where:{tenantId},select:{id:true}});
+      const {data}=await api(path,guest,body,200,"PATCH");
+      Object.assign(expected,body);
+      const row=await db.conversationNotificationPreference.findFirstOrThrow({where});
+      assert.deepEqual(row,{...where,...expected,mutedUntil:new Date(expected.mutedUntil),updatedAt:row.updatedAt});
+      assert.deepEqual(data,{preferences:{conversationId:a.id,...expected,updatedAt:row.updatedAt.toISOString()}});
+      assert.deepEqual((await api(path,guest)).data,data);
+      const logs=await db.auditLog.findMany({where:{tenantId,id:{notIn:before.map(r=>r.id)}}});
+      assert.equal(logs.length,1);
+      const [log]=logs;
+      assert.equal(log.action,"notification.conversation_preferences.updated");
+      assert.equal(log.actorId,userId);
+      assert.equal(log.resourceType,"conversation_notification_preferences");
+      assert.equal(log.resourceId,resourceId);
+      assert.deepEqual(log.metadata.changedFields,Object.keys(body));
+      assert.ok(log.metadata.correlationId);
+    }
+    assert.deepEqual((await api(path,guest,undefined,200,"DELETE")).data,defaults);
+    assert.equal(await db.conversationNotificationPreference.count({where}),0);
+    assert.equal(await audit("notification.conversation_preferences.reset",resourceId),1);
+    assert.deepEqual((await api(path,guest)).data,defaults);
+  });
+
+  await t.test("PATCH blocked by a concurrent membership deletion cannot write after commit",async()=>{
+    const key={tenantId,userId:wrong.id,chatId:a.id};
+    await db.chatMember.create({data:{...key,role:"GUEST"}});
+    let pending;
+    const before=await db.$transaction(async tx=>{
+      await tx.chatMember.delete({where:{tenantId_chatId_userId:key}});
+      const snapshot=await state(tx);
+      pending=api(preferences(a.id),wrong.token,{mode:"muted"},[200,404],"PATCH");
+      // Confirm a real lock wait before committing, without relying on fixed delays.
+      for(let i=0;i<100;i++){
+        const [row]=await tx.$queryRaw`SELECT EXISTS (
+          SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+        ) AS waiting`;
+        if(row.waiting) return snapshot;
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+      assert.fail("PATCH did not wait for membership deletion");
+    });
+    const result=await pending;
+    assert.equal(result.status,404);
+    assert.equal(result.data.code,"CONVERSATION_NOT_FOUND");
+    assert.deepEqual(await state(),before);
+  });
+
   const sessions=()=>db.refreshToken.count({where:{tenantId,userId,revokedAt:null}});
   await t.test("existing account, same normalized email and immutable credentials",async()=>{
     const row=await issue(b.id,email.toUpperCase());
@@ -233,13 +329,14 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
   await t.test("inactive account, tenant suspension, scoped parallel removal and surviving session",async()=>{
     for(const [model,id,status] of [[db.user,userId,"REVOKED"],[db.tenant,tenantId,"SUSPENDED"]]){
       await model.update({where:{id},data:{status}});
-      try {await api(chat(a.id),guest,undefined,401);}
+      try {await api(chat(a.id),guest,undefined,401);await denied(a.id,guest,401);}
       finally {await model.update({where:{id},data:{status:"ACTIVE"}});}
     }
     const remove=()=>api(chat(a.id)+"/members/"+userId,manager.token,undefined,[200,404],"DELETE");
     assert.deepEqual((await Promise.all([remove(),remove()])).map(r=>r.status).sort(),[200,404]);
     assert.equal(await audit("chat.member.remove",a.id+":"+userId),1);
     await api(chat(a.id),guest,undefined,403);
+    await denied(a.id,guest);
     await api("/media/"+file,guest,undefined,403);
     await send(guest,a.id,{},403);
     await send(guest,b.id);
