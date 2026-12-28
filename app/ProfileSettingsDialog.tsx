@@ -39,7 +39,7 @@ import type { BackendAdapter, BasicProfile } from "./backend";
 import styles from "./ProfileSettingsDialog.module.css";
 import {
   getNotificationCapability,
-  installPushSubscriptionResync,
+
   requestNotificationPermissionFromUserGesture,
   subscribeToPushNotifications,
   unsubscribeFromPushNotifications,
@@ -201,6 +201,7 @@ export function ProfileSettingsDialog({
     configured: false,
     publicKey: null,
   });
+  const [pushError, setPushError] = useState(false);
   const [browserSubscribed, setBrowserSubscribed] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -247,6 +248,9 @@ export function ProfileSettingsDialog({
       setError("");
       setLoading(true);
       setPreferencesReady(false);
+      setPushError(false);
+      setBrowserSubscribed(false);
+      setWebPush({configured:false,publicKey:null});
       setBasic(null);
       try {
         const [
@@ -268,11 +272,7 @@ export function ProfileSettingsDialog({
             signal: controller.signal,
           }),
           backendAdapter.getNotificationPreferences(controller.signal),
-          preview ? null : fetch("/api/notifications/subscriptions", {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal: controller.signal,
-          }),
+          backendAdapter.pushRequest({signal:controller.signal}).catch(()=>null),
         ]);
         if (controller.signal.aborted) return;
         if (basicProfile) {
@@ -309,16 +309,17 @@ export function ProfileSettingsDialog({
             throw new Error("Missing notification preferences");
           }
         }
-        if (preview) {
-          if (!notificationResponse.ok) throw new Error("Failed to load notification preferences");
-          return;
-        }
+        if (preview && !notificationResponse.ok) throw new Error("Failed to load notification preferences");
+        let registered=false;
         if (subscriptionResponse?.ok) {
           const payload = (await subscriptionResponse.json()) as {
             webPush?: WebPushConfiguration;
+            subscriptions?: unknown[];
           };
+          registered=Boolean(payload.subscriptions?.length);
           if (payload.webPush) setWebPush(payload.webPush);
-        }
+          else setPushError(true);
+        } else setPushError(true);
 
         const capability = getNotificationCapability();
         setNotificationCapability(capability);
@@ -330,8 +331,10 @@ export function ProfileSettingsDialog({
           void navigator.serviceWorker
             .getRegistration("/")
             .then((registration) => registration?.pushManager.getSubscription())
-            .then((subscription) => setBrowserSubscribed(Boolean(subscription)))
-            .catch(() => setBrowserSubscribed(false));
+            .then((subscription) => {
+              if (!controller.signal.aborted && subscription && registered) setBrowserSubscribed(true);
+            })
+            .catch(() => { if (!controller.signal.aborted) setPushError(true); });
         }
       } catch (loadError) {
         if (
@@ -347,24 +350,6 @@ export function ProfileSettingsDialog({
     return () => controller.abort();
   }, [backendAdapter, onAvatarSaved, onNameSaved, onSaved, open, preview, reload]);
 
-  useEffect(() => {
-    if (
-      !open ||
-      !webPush.publicKey ||
-      !browserSubscribed ||
-      !notificationPreferences.pushEnabled
-    ) {
-      return;
-    }
-    return installPushSubscriptionResync(webPush.publicKey, () => {
-      setError("Не удалось обновить подписку этого устройства.");
-    });
-  }, [
-    browserSubscribed,
-    notificationPreferences.pushEnabled,
-    open,
-    webPush.publicKey,
-  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -582,7 +567,7 @@ export function ProfileSettingsDialog({
             : "Разрешение на уведомления не выдано.",
         );
       }
-      await subscribeToPushNotifications(webPush.publicKey);
+      await subscribeToPushNotifications(webPush.publicKey, backendAdapter.pushRequest);
       await patchNotificationPreferences({ pushEnabled: true });
       setBrowserSubscribed(true);
     } catch (notificationError) {
@@ -602,7 +587,7 @@ export function ProfileSettingsDialog({
     setSaved(false);
     setError("");
     try {
-      await unsubscribeFromPushNotifications();
+      await unsubscribeFromPushNotifications(backendAdapter.pushRequest);
       setBrowserSubscribed(false);
       setSaved(true);
     } catch (notificationError) {
@@ -1286,18 +1271,20 @@ export function ProfileSettingsDialog({
 
               {tab === "notifications" && (
                 <>
-                  {!preview && <section className="notification-settings-hero">
+                  <section className="notification-settings-hero">
                     <span className="notification-settings-icon">
                       <Bell size={24} />
                     </span>
                     <div>
-                      <strong>{notificationStatus}</strong>
+                      <strong role="status">{pushError ? "Не удалось загрузить подписки" : notificationStatus}</strong>
                       <small>
                         Разрешение запрашивается только после вашего нажатия и
                         действует отдельно на каждом устройстве.
                       </small>
                     </div>
-                    {browserSubscribed ? (
+                    {pushError ? (
+                      <button type="button" className="notification-device-action" onClick={()=>setReload(value=>value+1)}>Повторить</button>
+                    ) : browserSubscribed ? (
                       <button
                         type="button"
                         className="notification-device-action is-secondary"
@@ -1320,7 +1307,7 @@ export function ProfileSettingsDialog({
                         {notificationBusy ? "Подключаем…" : "Включить"}
                       </button>
                     )}
-                  </section>}
+                  </section>
 
                   <section className="settings-section">
                     <div className="settings-section-title">

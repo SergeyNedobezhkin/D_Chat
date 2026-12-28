@@ -167,6 +167,8 @@ try {
     await overviewPreview(browser, email, password);
     const { clientPreview } = await import("./client-e2e.mjs");
     await clientPreview(browser,email,password);
+    const { pushPreview } = await import("./push-e2e.mjs");
+    await pushPreview(browser,email,password);
     const { approvalPreview } = await import("./approval-e2e.mjs");
     await approvalPreview(browser, email, password);
     const { googlePreview, githubPreview } = await import("./google-e2e.mjs");

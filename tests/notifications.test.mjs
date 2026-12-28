@@ -19,7 +19,7 @@ const VAPID_PRIVATE =
 
 async function loadWebPushModule() {
   const source = await readFile(
-    new URL("lib/server/web-push.ts", root),
+    new URL("apps/api/src/modules/notifications/web-push.ts", root),
     "utf8",
   );
   const javascript = ts.transpileModule(source, {

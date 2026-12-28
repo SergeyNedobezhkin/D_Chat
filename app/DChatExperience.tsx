@@ -21,7 +21,7 @@ import {
 import { RecoveryForm } from "./RecoveryForm";
 import { createBackendAdapter } from "./backend";
 import { DChatShell } from "./DChatShell";
-import { detachPushSubscriptionForSignOut } from "./notification-client";
+import { detachPushSubscriptionForSignOut, installPushSubscriptionResync } from "./notification-client";
 import "./auth-premium.css";
 
 type ViewerIdentity = {
@@ -453,11 +453,24 @@ export function DChatExperience({
     }
   }
 
+  const stopPush = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (auth.status !== "authenticated") return;
+    const stop = installPushSubscriptionResync(backendAdapter.pushRequest);
+    stopPush.current = stop;
+    return stop;
+  }, [auth.status, backendAdapter]);
+
   async function signOut() {
     if (auth.status !== "authenticated") return;
-    if (backendAdapter.kind === "edge") {
-      await detachPushSubscriptionForSignOut();
-    }
+    stopPush.current?.();
+    try {
+      if (backendAdapter.kind === "edge") {
+        await detachPushSubscriptionForSignOut();
+      } else {
+        await detachPushSubscriptionForSignOut(backendAdapter.pushRequest);
+      }
+    } catch { /* Session revocation always takes priority. */ }
     if (auth.method === "sites") {
       window.location.assign(platformSignOutPath);
       return;

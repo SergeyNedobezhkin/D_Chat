@@ -18,3 +18,15 @@ export interface UpdateNotificationPreferencesRequest {
 export interface NotificationPreferencesResponse {
   preferences: NotificationPreferences;
 }
+
+export interface PushDeviceView {
+  id: string;
+  expirationTime: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PushSubscriptionsResponse {
+  webPush: { configured: boolean; publicKey: string | null };
+  subscriptions: PushDeviceView[];
+}

@@ -75,6 +75,7 @@ export interface BackendAdapter {
   getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
   updateProfile?(patch: ProfilePatch): Promise<BasicProfile>;
   updateDisplayName?(displayName: string): Promise<BasicProfile>;
+  pushRequest(init: RequestInit): Promise<Response>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
   updateNotificationPreferences(patch: NotificationPatch): Promise<Response>;
   readonly kind: UiBackend;
@@ -231,6 +232,7 @@ function notificationPatch(patch: NotificationPatch): RequestInit {
 }
 
 const edgeAdapter: BackendAdapter = {
+  pushRequest: init => edgeFetch("/api/notifications/subscriptions", init),
   getNotificationPreferences(signal) {
     return edgeFetch("/api/notifications/preferences", { signal });
   },
@@ -823,6 +825,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     setChatMuted(id, muted) {
       return request(chatNotifications(id), muteRequest(muted));
     },
+    pushRequest: init => request("/notifications/subscriptions", init),
     getNotificationPreferences(signal) {
       return request("/notifications/preferences", { signal });
     },

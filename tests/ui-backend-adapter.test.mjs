@@ -1332,3 +1332,20 @@ test("CLIENT adapter sends no role or scope and retains native external scope",a
   assert.equal(conversation.kind,"customer");
   for(const field of ["securityLevel","roomType","accountType"]) assert.ok(!(field in conversation));
 });
+
+test("device lifecycle stays on the selected same-origin backend",async t=>{
+  const {createBackendAdapter}=await loadBackend();
+  const calls=[];
+  mockBrowser(t,async(path,init)=>{
+    calls.push([path,init.method??"GET",init.credentials,init.cache]);
+    return Response.json({});
+  });
+  for(const kind of ["edge","nestjs"]){
+    const adapter=createBackendAdapter(kind,{organizationSlug:"team"});
+    for(const method of ["GET","POST","DELETE"]) {
+      await adapter.pushRequest({method});
+      assert.deepEqual(calls.pop(),[kind==="edge"?"/api/notifications/subscriptions":"/api/nest/notifications/subscriptions",
+        method,"same-origin","no-store"]);
+    }
+  }
+});

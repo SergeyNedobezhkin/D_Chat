@@ -314,7 +314,11 @@ function safeNotificationUrl(value) {
       return "/";
     }
 
-    return `${url.pathname}${url.search}${url.hash}`;
+    const chat = url.searchParams.get("conversation");
+    if (url.pathname !== "/" || url.hash || url.username || url.password ||
+        url.searchParams.get("source") !== "notification" || !chat ||
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(chat)) return "/";
+    return "/?source=notification&conversation=" + chat;
   } catch {
     return "/";
   }
@@ -322,7 +326,8 @@ function safeNotificationUrl(value) {
 
 self.addEventListener("push", (event) => {
   const payload = readPushPayload(event);
-  const showPreview = payload.preview === true;
+  const showPreview = payload.preview === true && safeNotificationUrl(payload.url) !== "/" &&
+    ["message","call","system"].includes(payload.type);
   const isIncomingCall = payload.type === "call";
   const title = showPreview
     ? safeText(payload.title, "D_Chat", 80)

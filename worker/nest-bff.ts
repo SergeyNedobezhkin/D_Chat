@@ -288,6 +288,10 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
       return fail(403);
     }
 
+    if (path === "/notifications/subscriptions" &&
+        (url.search || !["GET","POST","DELETE"].includes(method) ||
+         Number(request.headers.get("content-length")) > 4096)) return fail(400);
+
     const name = secure ? "__Secure-dchat-nest" : "dchat-nest-local";
     const attrs = "; HttpOnly; SameSite=Strict; Path=/api/nest" + (secure ? "; Secure" : "");
     const clear = () => headers.set("set-cookie", name + "=; Max-Age=0" + attrs);

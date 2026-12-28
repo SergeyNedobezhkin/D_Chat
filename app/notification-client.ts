@@ -2,6 +2,9 @@
 
 import { PWA_PUSH_SUBSCRIPTION_CHANGED_EVENT } from "./pwa-register";
 
+type PushRequest = (init: RequestInit) => Promise<Response>;
+const edgeRequest: PushRequest = init => fetch("/api/notifications/subscriptions",init);
+
 export type NotificationCapability =
   | "unsupported"
   | "insecure"
@@ -43,11 +46,13 @@ export async function requestNotificationPermissionFromUserGesture(): Promise<
 
 export async function subscribeToPushNotifications(
   vapidPublicKey: string,
+  request: PushRequest = edgeRequest,
 ): Promise<PushSubscription> {
   if (getNotificationCapability() !== "granted") {
     throw new Error("Notification permission must be granted first.");
   }
-  const registration = await navigator.serviceWorker.ready;
+  const registration = await settleWithin(navigator.serviceWorker.ready, 8000, null);
+  if (!registration) throw new Error("Служба уведомлений не готова. Повторите попытку.");
   const applicationServerKey = base64UrlToUint8Array(vapidPublicKey);
   const existing = await registration.pushManager.getSubscription();
   let subscription =
@@ -56,23 +61,23 @@ export async function subscribeToPushNotifications(
       userVisibleOnly: true,
       applicationServerKey,
     }));
-  const upsertResult = await upsertPushSubscription(subscription);
+  const upsertResult = await upsertPushSubscription(subscription,request);
   if (upsertResult === "ownership-conflict") {
     if (!(await subscription.unsubscribe())) {
-      throw new Error("The previous push subscription could not be replaced.");
+      throw new Error("Не удалось заменить предыдущую подписку. Повторите попытку.");
     }
     subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey,
     });
-    if ((await upsertPushSubscription(subscription)) !== "saved") {
-      throw new Error("The fresh push subscription is already registered.");
+    if ((await upsertPushSubscription(subscription,request)) !== "saved") {
+      throw new Error("Новая подписка уже используется. Повторите попытку.");
     }
   }
   return subscription;
 }
 
-export async function unsubscribeFromPushNotifications(): Promise<boolean> {
+export async function unsubscribeFromPushNotifications(request: PushRequest = edgeRequest): Promise<boolean> {
   if (
     typeof window === "undefined" ||
     !("serviceWorker" in navigator) ||
@@ -80,12 +85,13 @@ export async function unsubscribeFromPushNotifications(): Promise<boolean> {
   ) {
     return false;
   }
-  const registration = await navigator.serviceWorker.ready;
+  const registration = await settleWithin(navigator.serviceWorker.ready, 8000, null);
+  if (!registration) throw new Error("Служба уведомлений не готова. Повторите попытку.");
   const subscription = await registration.pushManager.getSubscription();
   if (!subscription) return false;
 
   const [serverRemoval, browserRemoval] = await Promise.allSettled([
-    removeServerPushSubscription(subscription.endpoint),
+    removeServerPushSubscription(subscription.endpoint,request),
     subscription.unsubscribe(),
   ]);
   if (
@@ -93,7 +99,7 @@ export async function unsubscribeFromPushNotifications(): Promise<boolean> {
     browserRemoval.status === "rejected" ||
     !browserRemoval.value
   ) {
-    throw new Error("The server could not remove the push subscription.");
+    throw new Error("Не удалось полностью отключить устройство. Повторите попытку.");
   }
   return true;
 }
@@ -104,7 +110,7 @@ export async function unsubscribeFromPushNotifications(): Promise<boolean> {
  * even when the server request fails. Every wait is bounded so sign-out cannot
  * be held hostage by a stuck service worker or push service.
  */
-export async function detachPushSubscriptionForSignOut(): Promise<void> {
+export async function detachPushSubscriptionForSignOut(request: PushRequest = edgeRequest): Promise<void> {
   if (
     typeof window === "undefined" ||
     !("serviceWorker" in navigator) ||
@@ -127,10 +133,10 @@ export async function detachPushSubscriptionForSignOut(): Promise<void> {
     : null;
   if (!subscription) return;
 
-  await removeServerPushSubscription(subscription.endpoint, {
+  await settleWithin(removeServerPushSubscription(subscription.endpoint, request, {
     keepalive: true,
     signal: createClientTimeoutSignal(1_200),
-  }).catch(() => undefined);
+  }), 1200, undefined);
   await settleWithin(
     subscription.unsubscribe().catch(() => false),
     300,
@@ -138,30 +144,38 @@ export async function detachPushSubscriptionForSignOut(): Promise<void> {
   );
 }
 
-/** Resyncs an already-authorized browser without prompting for permission. */
-export async function resyncPushSubscription(
-  vapidPublicKey: string,
-): Promise<PushSubscription | null> {
-  if (getNotificationCapability() !== "granted") return null;
-  return subscribeToPushNotifications(vapidPublicKey);
-}
-
-export function installPushSubscriptionResync(
-  vapidPublicKey: string,
-  onError?: (error: unknown) => void,
-): () => void {
-  if (typeof window === "undefined") return () => undefined;
-  const resync = () => {
-    void resyncPushSubscription(vapidPublicKey).catch((error) => {
-      onError?.(error);
-    });
+// Only renew a missing subscription on a browser change event. Opening the
+// application or going online must respect a previous explicit unsubscribe.
+export function installPushSubscriptionResync(request: PushRequest): () => void {
+  let stopped=false;
+  let active=false;
+  const sync = async (event?: Event) => {
+    if (stopped || active || getNotificationCapability() !== "granted") return;
+    active=true;
+    try {
+      const registration = await settleWithin(navigator.serviceWorker.ready, 8000, null);
+      const existing = await registration?.pushManager.getSubscription();
+      if (stopped || (!existing && event?.type !== PWA_PUSH_SUBSCRIPTION_CHANGED_EVENT)) return;
+      const response = await request({signal:createClientTimeoutSignal(5000)});
+      if (!response.ok || stopped) return;
+      const {webPush} = await response.json() as import("@d-chat/contracts").PushSubscriptionsResponse;
+      if (!stopped && webPush?.configured && webPush.publicKey) {
+        await subscribeToPushNotifications(webPush.publicKey,init=>{
+          if (stopped) throw new Error("Сессия завершена.");
+          return request(init);
+        });
+      }
+    } catch { /* Retry only on the next explicit browser event. */ }
+    finally {active=false;}
   };
+  const resync = () => { void sync(); };
   resync();
-  window.addEventListener(PWA_PUSH_SUBSCRIPTION_CHANGED_EVENT, resync);
-  window.addEventListener("online", resync);
-  return () => {
-    window.removeEventListener(PWA_PUSH_SUBSCRIPTION_CHANGED_EVENT, resync);
-    window.removeEventListener("online", resync);
+  window.addEventListener(PWA_PUSH_SUBSCRIPTION_CHANGED_EVENT,sync);
+  window.addEventListener("online",resync);
+  return ()=>{
+    stopped=true;
+    window.removeEventListener(PWA_PUSH_SUBSCRIPTION_CHANGED_EVENT,sync);
+    window.removeEventListener("online",resync);
   };
 }
 
@@ -183,9 +197,11 @@ export function base64UrlToUint8Array(value: string): Uint8Array<ArrayBuffer> {
 
 async function upsertPushSubscription(
   subscription: PushSubscription,
+  request: PushRequest,
 ): Promise<"saved" | "ownership-conflict"> {
-  const response = await fetch("/api/notifications/subscriptions", {
+  const response = await request({
     method: "POST",
+    signal: createClientTimeoutSignal(8000),
     cache: "no-store",
     credentials: "same-origin",
     headers: {
@@ -201,21 +217,22 @@ async function upsertPushSubscription(
     }
   }
   if (!response.ok) {
-    throw new Error("The server could not save the push subscription.");
+    throw new Error("Не удалось сохранить подписку на сервере. Повторите попытку.");
   }
   return "saved";
 }
 
 async function removeServerPushSubscription(
   endpoint: string,
+  request: PushRequest,
   options: { keepalive?: boolean; signal?: AbortSignal } = {},
 ): Promise<void> {
-  const response = await fetch("/api/notifications/subscriptions", {
+  const response = await request({
     method: "DELETE",
     cache: "no-store",
     credentials: "same-origin",
     keepalive: options.keepalive,
-    signal: options.signal,
+    signal: options.signal ?? createClientTimeoutSignal(8000),
     headers: {
       accept: "application/json",
       "content-type": "application/json",
@@ -223,7 +240,7 @@ async function removeServerPushSubscription(
     body: JSON.stringify({ endpoint }),
   });
   if (!response.ok) {
-    throw new Error("The server could not remove the push subscription.");
+    throw new Error("Не удалось полностью отключить устройство. Повторите попытку.");
   }
 }
 
@@ -251,7 +268,7 @@ function createClientTimeoutSignal(timeoutMs: number): AbortSignal {
 
 function readApiErrorCode(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const error = (value as Record<string, unknown>).error;
+  const error = (value as Record<string, unknown>).error ?? value;
   if (!error || typeof error !== "object" || Array.isArray(error)) return null;
   const code = (error as Record<string, unknown>).code;
   return typeof code === "string" ? code : null;

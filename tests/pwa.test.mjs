@@ -442,3 +442,20 @@ test("a focused same-origin client suppresses the OS notification and receives m
   assert.equal("title" in foregroundMessages[0].notification, false);
   assert.equal("body" in foregroundMessages[0].notification, false);
 });
+
+test("message click focuses the same origin and accepts only a conversation deep link",async()=>{
+  const visited=[];
+  const sw=await loadServiceWorker({windowClients:[
+    {url:"https://other.invalid/",focus(){assert.fail("cross-origin");}},
+    {url:"https://dchat.test/",async navigate(url){visited.push(url);return this;},async focus(){visited.push("focused");}},
+  ]});
+  for(const [url,expected] of [
+    ["/?source=notification&conversation=conv_123","/?source=notification&conversation=conv_123"],
+    ["//evil.invalid/","/"],["/admin","/"],["/?source=notification&conversation=../admin","/"],
+  ]){
+    let task;
+    sw.listeners.get("notificationclick")({notification:{close(){},data:{url}},waitUntil(p){task=p;}});
+    await task;
+    assert.deepEqual(visited.splice(0),[expected,"focused"]);
+  }
+});

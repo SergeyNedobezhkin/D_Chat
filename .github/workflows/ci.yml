@@ -95,9 +95,9 @@ jobs:
       - run: npm run contracts:build
       - run: npm run api:prisma:generate
       - run: npm run api:build
-      - name: Populated PostgreSQL upgrades 19 to 20, 20 to 21 and 21 to 22 and 22 to 23, 23 to 24
+      - name: Populated PostgreSQL upgrades 19 to 20, 20 to 21 and 21 to 22 and 22 to 23, 23 to 24 and 24 to 25
         if: matrix.run == 1
-        run: node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs apps/api/test/profile-upgrade.mjs apps/api/test/flags-upgrade.mjs apps/api/test/external-upgrade.mjs
+        run: node --test apps/api/test/google-upgrade.mjs apps/api/test/recovery-upgrade.mjs apps/api/test/profile-upgrade.mjs apps/api/test/flags-upgrade.mjs apps/api/test/external-upgrade.mjs apps/api/test/push-upgrade.mjs
       - run: npm run prisma:migrate:deploy -w @d-chat/api
       - name: Run integration suite against the API
         run: |
@@ -105,7 +105,7 @@ jobs:
           touch .env
           node apps/api/test/mail-capture.mjs &
           mail_pid=$!
-          APP_ORIGIN=http://localhost:13300 node --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          APP_ORIGIN=http://localhost:13300 node --import ./apps/api/test/push-mock.mjs --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
           api_pid=$!
           trap 'kill "$api_pid" "$mail_pid" 2>/dev/null || true' EXIT
           for url in "$DCHAT_TEST_MAIL_BASE_URL/health" http://127.0.0.1:3001/api/v1/health/ready; do
@@ -120,6 +120,7 @@ jobs:
           node --test apps/api/test/overview-integration.mjs
           node --test apps/api/test/admin-chats-integration.mjs
           node --test apps/api/test/client-external-integration.mjs
+          node --test apps/api/test/push-integration.mjs
           if grep -q P2028 "$RUNNER_TEMP/api.log"; then exit 1; fi
 
   e2e:
@@ -184,7 +185,7 @@ jobs:
           export DCHAT_NEST_ORGANIZATION_SLUG="$DCHAT_REGISTRATION_TENANT_ID"
           node apps/api/test/mail-capture.mjs &
           mail_pid=$!
-          JWT_ACCESS_TTL_SECONDS=15 APP_ORIGIN=http://localhost:13300 PORT=13301 node --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js &
+          JWT_ACCESS_TTL_SECONDS=15 APP_ORIGIN=http://localhost:13300 PORT=13301 node --import ./apps/api/test/push-mock.mjs --import ./apps/api/test/google-mock.mjs --import ./apps/api/test/github-mock.mjs apps/api/dist/main.js &
           api_pid=$!
           trap 'kill "$api_pid" "$mail_pid" 2>/dev/null || true; docker rm -fv preview-edge preview-nestjs || true' EXIT
           for url in "$DCHAT_TEST_MAIL_BASE_URL/health" http://127.0.0.1:13301/api/v1/health/ready; do

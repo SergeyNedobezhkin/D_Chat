@@ -73,7 +73,7 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
   assert.deepEqual(await db.$queryRaw`SELECT conname::text AS name FROM pg_constraint
     WHERE conrelid='"TenantFeatureFlag"'::regclass AND contype='c' AND convalidated`,
     [{name:"TenantFeatureFlag_key_check"}]);
-  assert.equal(await db.$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`.then(rows=>rows.length),24);
+  assert.equal(await db.$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`.then(rows=>rows.length),25);
   for(const id of [tenantId,foreign]) await db.tenant.create({data:{id,slug:id,name:"Компания "+id}});
   const passwordHash=await argon2.hash(password);
   const actor=async(role,id=tenantId,email=address())=>{

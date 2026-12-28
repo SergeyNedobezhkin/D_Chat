@@ -975,6 +975,9 @@ export class ChatService {
           data: { updatedAt: message.createdAt },
         });
 
+        await transaction.pushIntent.create({
+          data: { tenantId: principal.tenantId, messageId: message.id },
+        });
         const view = this.toMessageView(message);
         const crmLink = this.toCrmLink(membership.chat);
         const contentIncluded =

@@ -157,3 +157,23 @@ test("admin chat catalog only proxies authenticated list GET with allowlisted pa
   for(const key of ["location","set-cookie","access-control-allow-origin"]) assert.equal(response.headers.get(key),null);
   assert.equal(reads,1);
 });
+
+test("subscriptions require the authenticated same-origin browser, no query strings",async t=>{
+  let writes=0;
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    if(url.endsWith("/login")) return issue();
+    assert.equal(url,env.DCHAT_NEST_API_ORIGIN+"/api/v1/notifications/subscriptions");
+    assert.equal(init.headers.get("authorization"),"Bearer sample-access");
+    writes++;
+    return Response.json({removed:true});
+  });
+  const path="notifications/subscriptions",cookie=await login();
+  assert.equal((await call(path)).status,401);
+  assert.equal((await call(path,cookie,{origin:"https://other.test"})).status,403);
+  assert.equal((await call(path,cookie,{"x-dchat-bff":"0"})).status,403);
+  assert.equal((await call(path+"?x=1",cookie)).status,400);
+  const response=await call(path,cookie);
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  assert.equal(response.status,200);
+  assert.equal(writes,1);
+});
