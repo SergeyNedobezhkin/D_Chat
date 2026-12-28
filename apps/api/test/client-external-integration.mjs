@@ -33,7 +33,19 @@ async function state(client=db){
   return snapshot;
 }
 
+// The relay publishes earlier fixture events asynchronously. Require successful
+// delivery before taking the baseline, then compare every field without retries.
+async function waitForFixtureDelivery(){
+  const where={tenantId:{in:[tenantId,foreign]},status:{not:"PUBLISHED"}};
+  for(let i=0;i<200;i++){
+    if(await db.outboxEvent.count({where})===0) return;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.fail("Fixture outbox events were not published");
+}
+
 async function denied(id,token,status=404){
+  await waitForFixtureDelivery();
   const before=await state();
   for(const method of ["GET","PATCH","DELETE"]){
     const body=method==="PATCH"?{mode:"all"}:undefined;
@@ -227,6 +239,7 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
   await t.test("PATCH blocked by a concurrent membership deletion cannot write after commit",async()=>{
     const key={tenantId,userId:wrong.id,chatId:a.id};
     await db.chatMember.create({data:{...key,role:"GUEST"}});
+    await waitForFixtureDelivery();
     let pending;
     const before=await db.$transaction(async tx=>{
       await tx.chatMember.delete({where:{tenantId_chatId_userId:key}});
