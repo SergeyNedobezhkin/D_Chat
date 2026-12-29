@@ -4,6 +4,7 @@ type Config = {
   DCHAT_NEST_ORGANIZATION_SLUG?: string;
   DCHAT_AUTH_SECRET?: string;
   DCHAT_PUBLIC_ORIGIN?: string;
+  DCHAT_REALTIME_ORIGIN?: string;
   DCHAT_NEST_API_ORIGIN?: string;
   DCHAT_SECURE_COOKIES?: string;
 };
@@ -14,6 +15,11 @@ type Session = {
   userId: string;
   tenantId: string;
 };
+
+export function realtimeOrigin(value?: string) {
+  if (!value || !/^https:\/\/[a-z0-9.-]+(:\d+)?$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(value)) return null;
+  try {return new URL(value).origin === value ? value : null;} catch {return null;}
+}
 
 const encoder = new TextEncoder();
 const publicPaths = ["/auth/login", "/auth/register", "/auth/verify-email"];
@@ -264,8 +270,11 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
           Number(request.headers.get("content-length")) !== 0 || !validCatalogQuery(url.searchParams)) return fail(400);
     }
     if (path.startsWith(recoveryRoot)) return recoveryBff(request, env, url, api, secret, origin);
+    const ticketRoute = path === "/realtime/ticket";
+    if (ticketRoute && (method !== "POST" || url.search || request.headers.has("transfer-encoding") ||
+      (request.body && request.headers.get("content-length") !== "0"))) return fail(400);
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method) ||
-        !(path === "/feature-flags" && method === "GET") && !/^\/(auth|admin|chats|contacts|users|messages|notifications|profile|invitations|conversations|media|pinned-conversations)(\/[\w-]+)*$/.test(path)) return fail(404);
+        !ticketRoute && !(path === "/feature-flags" && method === "GET") && !/^\/(auth|admin|chats|contacts|users|messages|notifications|profile|invitations|conversations|media|pinned-conversations)(\/[\w-]+)*$/.test(path)) return fail(404);
     const login = publicPaths.includes(path);
     const issue = login || path === refresh || path === accept;
     const end = path === logout || path === revoke;
@@ -315,7 +324,15 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
       if (field) upstream.set(key, field);
     }
     if (session && path !== refresh) upstream.set("authorization", "Bearer " + session.accessToken);
-    let body: BodyInit | null = request.body;
+    const socketOrigin = realtimeOrigin(env.DCHAT_REALTIME_ORIGIN);
+    if (ticketRoute) {
+      if (!socketOrigin || (secure && !socketOrigin.startsWith("https:"))) return fail(503);
+      const key = await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+      const proof = await crypto.subtle.sign("HMAC",key,encoder.encode("realtime-v1|"+origin+"|"+upstream.get("authorization")));
+      upstream.set("x-dchat-proof",Array.from(new Uint8Array(proof),n=>n.toString(16).padStart(2,"0")).join(""));
+      upstream.set("x-dchat-origin",origin);
+    }
+    let body: BodyInit | null = ticketRoute ? null : request.body;
     if (path === refresh || path === logout) {
       upstream.set("content-type", "application/json");
       body = JSON.stringify({ refreshToken: session?.refreshToken });
@@ -328,6 +345,12 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
     });
     const status = result.status;
     if (status >= 300 && status < 400) return fail(502);
+    if (ticketRoute && session) {
+      if (!result.ok) return fail(status);
+      const {ticket} = await result.json() as {ticket?:string};
+      if (!ticket || !/^[\w-]{43}$/.test(ticket)) return fail(502);
+      return Response.json({ticket,origin:socketOrigin,userId:session.userId,tenantId:session.tenantId},{headers});
+    }
     if (status >= 500) return fail(status);
     if (path === refresh && (status === 401 || status === 403)) clear();
     if (end && result.ok) clear();

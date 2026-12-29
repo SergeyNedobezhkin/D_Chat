@@ -177,3 +177,27 @@ test("subscriptions require the authenticated same-origin browser, no query stri
   assert.equal(response.status,200);
   assert.equal(writes,1);
 });
+
+test("realtime ticket is private, POST only, origin bound and never exposes upstream credentials",async t=>{
+ const ticket="X".repeat(43),path="realtime/ticket",config={...env,DCHAT_REALTIME_ORIGIN:"https://socket.test"};
+ t.mock.method(globalThis,"fetch",async(url,init)=>{
+   if(url.endsWith("/login"))return issue();
+   assert.equal(url,env.DCHAT_NEST_API_ORIGIN+"/api/v1/"+path);
+   assert.equal(init.headers.get("authorization"),"Bearer sample-access");
+   assert.match(init.headers.get("x-dchat-proof"),/^[0-9a-f]{64}$/);
+   return Response.json({ticket,accessToken:"leak",origin:"https://evil.test"})
+ });
+ const cookie=await login();
+ for(const bad of ["https://*.test","https://socket.test/a","http://socket.test","https://socket.test?abc","ws://socket.test"]){
+   assert.equal((await call(path,cookie,{},{...config,DCHAT_REALTIME_ORIGIN:bad})).status,503);
+ }
+ assert.equal((await call(path,cookie,{origin:"https://other.test"},config)).status,403);
+ assert.equal((await call(path,cookie,{"x-dchat-bff":""},config)).status,403);
+ assert.equal((await call(path,"",{},config)).status,401);
+ const post=body=>nestBff(new Request(origin+"/api/nest/"+path,{method:"POST",body,headers:{cookie,origin,"x-dchat-bff":"1","content-length":String(body.length)}}),config);
+ assert.equal((await post("")).status,200);
+ assert.equal((await post("unexpected")).status,400);
+ const result=await call(path,cookie,{},config);
+ assert.equal(result.headers.get("cache-control"),"private, no-store");
+ assert.deepEqual(await result.json(),{ticket,origin:config.DCHAT_REALTIME_ORIGIN,userId:user.id,tenantId:user.tenantId});
+});

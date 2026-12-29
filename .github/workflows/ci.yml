@@ -121,6 +121,7 @@ jobs:
           node --test apps/api/test/admin-chats-integration.mjs
           node --test apps/api/test/client-external-integration.mjs
           node --test apps/api/test/push-integration.mjs
+          node --test apps/api/test/realtime-integration.mjs
           if grep -q P2028 "$RUNNER_TEMP/api.log"; then exit 1; fi
 
   e2e:
@@ -196,7 +197,7 @@ jobs:
             if [ "$mode" = edge ]; then port=13310; fi
             docker run -d --name "preview-$mode" -p "127.0.0.1:$port:3000" \
               -e DCHAT_AUTH_SECRET -e DCHAT_BOOTSTRAP_OWNER_EMAIL -e DCHAT_BOOTSTRAP_OWNER_PASSWORD \
-              -e DCHAT_NEST_ORGANIZATION_SLUG -e DCHAT_SECURE_COOKIES=false \
+              -e DCHAT_NEST_ORGANIZATION_SLUG -e DCHAT_REALTIME_ORIGIN=http://127.0.0.1:13301 -e DCHAT_SECURE_COOKIES=false \
               --add-host host.docker.internal:host-gateway -e DCHAT_NEST_API_ORIGIN=http://host.docker.internal:13301 \
               -e DCHAT_PUBLIC_ORIGIN="http://localhost:$port" -e DCHAT_UI_BACKEND="$mode" dchat-e2e
             curl -fsS --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 "http://127.0.0.1:$port/" -o /dev/null || { docker logs "preview-$mode"; exit 1; }

@@ -79,6 +79,9 @@ import {
 import { ContactProfileDialog } from "./ContactProfileDialog";
 import contactDirectoryStyles from "./ContactDirectoryControls.module.css";
 import newChatStyles from "./NewChatDialog.module.css";
+import { startRealtime,labels,type Phase } from "./realtime-client";
+import { mergeHistory,recover } from "./realtime-state";
+import { isFollowingMessages } from "./message-scroll-state";
 import { useMessageScroll } from "./useMessageScroll";
 import type { BackendAdapter } from "./backend";
 
@@ -97,6 +100,7 @@ type DChatSticker = {
 };
 
 type Conversation = {
+  latestId?:string|null;
   id: string;
   title: string;
   initials: string;
@@ -125,6 +129,8 @@ type Conversation = {
 };
 
 type Message = {
+  createdAt?:string;
+  clientMessageId?:string|null;
   id: string;
   author: string;
   initials: string;
@@ -191,6 +197,7 @@ type ApiUser = {
 };
 
 type ApiMessage = {
+  clientMessageId?:string|null;
   id: string;
   conversationId: string;
   kind: "text" | "system" | "file" | "voice" | "video";
@@ -229,6 +236,7 @@ type ApiConversationMember = ApiUser & {
 };
 
 type ApiConversation = {
+  latestId?:string|null;
   id: string;
   kind: "direct" | "group" | "channel" | "customer";
   scope?: "INTERNAL" | "EXTERNAL";
@@ -758,6 +766,8 @@ function mapApiMessage(message: ApiMessage, viewerId: string): Message {
       : undefined;
   return {
     id: message.id,
+    createdAt:message.createdAt,
+    clientMessageId:message.clientMessageId,
     author: message.sender.displayName,
     initials: initialsFor(message.sender.displayName),
     color: colorFor(message.sender.id),
@@ -797,6 +807,7 @@ function mapApiConversation(
       : undefined;
   return {
     id: conversation.id,
+    latestId:conversation.latestId,
     title: conversation.title,
     initials: initialsFor(conversation.title),
     color: colorFor(conversation.id),
@@ -1201,6 +1212,11 @@ export function DChatShell({
   const messageMenuRef = useRef<HTMLDivElement>(null);
   const messageMenuTriggerRef = useRef<HTMLElement | null>(null);
   const pendingReactionKeysRef = useRef(new Set<string>());
+  const [phase,setPhase]=useState<Phase>("connecting");
+  const stream=useRef<ReturnType<typeof startRealtime>|null>(null);
+  const anchors=useRef(new Map<string,string|null>());
+  const snapshotRef=useRef({items:conversationItems,selected:selectedId});
+  useEffect(()=>{snapshotRef.current={items:conversationItems,selected:selectedId}},[conversationItems,selectedId]);
   const selectedConversationIdRef = useRef(selectedId);
   const pendingReadReceiptsRef = useRef(new Map<string, string>());
   const confirmedReadReceiptsRef = useRef(new Map<string, string>());
@@ -2283,6 +2299,7 @@ export function DChatShell({
           ),
         );
 
+        anchors.current=new Map(apiConversations.map(chat=>[chat.id,chat.latestId??null]));
         setConversationItems(apiConversations);
         setConversationCursor(
           workspace.conversationPage?.hasMore === true
@@ -3160,7 +3177,7 @@ export function DChatShell({
   const appendMediaMessage = (conversationId: string, message: Message) => {
     setMessagesByChat((current) => ({
       ...current,
-      [conversationId]: [
+      [conversationId]: readOnly?mergeHistory(current[conversationId]??[],[message]):[
         ...(current[conversationId] ?? []).filter(
           (currentMessage) => currentMessage.id !== message.id,
         ),
@@ -4448,6 +4465,7 @@ export function DChatShell({
   const markVisibleConversationRead = useCallback(
     async (conversationId: string, messageId: string) => {
       if (readOnly && !backendAdapter.markMessageRead) return;
+
       const failedReceipt = failedReadReceiptsRef.current.get(conversationId);
       if (
         selectedConversationIdRef.current !== conversationId ||
@@ -4484,7 +4502,7 @@ export function DChatShell({
         failedReadReceiptsRef.current.delete(conversationId);
         setConversationItems((current) =>
           current.map((conversation) =>
-            conversation.id === conversationId
+            conversation.id === conversationId && (!readOnly || !conversation.latestId || conversation.latestId===messageId)
               ? { ...conversation, unread: 0 }
               : conversation,
           ),
@@ -4538,6 +4556,7 @@ export function DChatShell({
         );
         setMessagesByChat((current) => {
           const existing = current[conversationId] ?? [];
+          if(backendAdapter.kind==="nestjs")return {...current,[conversationId]:prepend?mergeHistory(page,existing):mergeHistory(existing,page)};
           const combined = prepend
             ? [...page, ...existing]
             : silent
@@ -4559,7 +4578,7 @@ export function DChatShell({
             ? current
             : [...current, conversationId],
         );
-        if (!prepend && cursor === null) {
+        if (!prepend && cursor === null && (backendAdapter.kind==='edge'||(!stream.current&&!document.hidden&&messageViewportRef.current?.getClientRects().length))) {
           const latestServerMessage = payload.messages.at(-1);
           if (latestServerMessage) {
             void markVisibleConversationRead(
@@ -4578,8 +4597,82 @@ export function DChatShell({
         }
       }
     },
-    [apiViewerId, backendAdapter, markVisibleConversationRead],
+    [apiViewerId, backendAdapter, markVisibleConversationRead,messageViewportRef],
   );
+
+  const useStream = readOnly && !customer && dataMode === "api" && Boolean(apiViewerId);
+  const roomKey=JSON.stringify(conversationItems.filter(c=>c.contour==="internal"&&c.apiKind!=="customer").map(c=>c.id).sort());
+  useEffect(()=>{
+    if(!useStream||!apiViewerId)return;
+    const viewer=apiViewerId;
+    const gaps=new Map<string,{cursor:string;head:string}>();
+    const rooms=()=>{
+      const {items,selected}=snapshotRef.current;
+      return items.filter(c=>c.contour==="internal"&&c.apiKind!=="customer"&&c.memberRole!=="guest")
+        .sort((a,b)=>Number(b.id===selected)-Number(a.id===selected)).map(c=>c.id);
+    };
+    const rt=startRealtime(backendAdapter,viewer,setPhase,rooms,async(signal,changed,full)=>{
+      const {items,selected}=snapshotRef.current;
+      const chats=new Map<string,Conversation>();
+      let cursor:string|null="";
+      for(let page=0;page<20;page++){
+        const res=await backendAdapter.getConversationPage!(cursor??"",50,signal);
+        if(!res.ok)throw res;
+        const data=await res.json() as {conversations:ApiConversation[];cursor:string|null};
+        for(const row of data.conversations) chats.set(row.id,mapApiConversation(row,viewer));
+        cursor=data.cursor;
+        if(!cursor||chats.size>=Math.max(50,items.length)&&items.every(c=>chats.has(c.id)))break;
+      }
+      signal.throwIfAborted();
+      if(cursor&&items.some(c=>!chats.has(c.id)))throw Error("Conversation gap");
+      if(snapshotRef.current.items!==items && snapshotRef.current.items.some(x=>!items.some(y=>y.id===x.id)))return false;
+      const removed=items.filter(c=>!chats.has(c.id)).map(c=>c.id);
+      if(removed.length){
+        for(const id of removed){anchors.current.delete(id);gaps.delete(id)}
+        setMessagesByChat(old=>{const next={...old};for(const id of removed)delete next[id];return next});
+        setLoadedMessageChatIds(old=>old.filter(id=>!removed.includes(id)));
+        if(removed.includes(selectedConversationIdRef.current)){setSelectedId("");setMobileView("list")}
+      }
+      const previous=new Map(items.map(c=>[c.id,c]));
+      setConversationItems(Array.from(chats.values(),c=>({...c,muted:previous.get(c.id)?.muted})));
+      setConversationCursor(cursor);
+      let budget=60;
+      for(const row of [...chats.values()].sort((a,b)=>Number(b.id===selected)-Number(a.id===selected))){
+        const id=row.id;
+        const anchor=anchors.current.get(id);
+        if(!anchors.current.has(id)){anchors.current.set(id,row.latestId??null)}
+        const gap=gaps.get(id);
+        if(!gap&&!changed.has(id)&&(!full||id!==selected)&&(anchor===undefined||anchor===row.latestId))continue;
+        if(!row.latestId)continue;
+        const result=await recover<ApiMessage>(async before=>{
+          if(--budget<0)throw Error("Sync budget exhausted");
+          const response=await backendAdapter.getMessages(id,before,30,signal);
+          if(!response.ok)throw response;
+          return response.json();
+        },anchor===undefined?row.latestId:anchor??undefined,gap?.cursor);
+        signal.throwIfAborted();
+        const latest=result.messages.at(-1);
+        if(!latest)continue;
+
+        const page=result.messages.map(m=>mapApiMessage(m,viewer));
+        setMessagesByChat(old=>({...old,[id]:mergeHistory(old[id]??[],page)}));
+        const head=gap?.head??latest.id;
+        if(!result.complete&&result.cursor){
+          gaps.set(id,{cursor:result.cursor,head});
+          return false;
+        }
+        gaps.delete(id);
+        anchors.current.set(id,head);
+        if(gap){stream.current?.update();continue}
+        const node=messageViewportRef.current;
+        if(id===selected&&id===selectedConversationIdRef.current&&!document.hidden&&node?.getClientRects().length&&isFollowingMessages(node.scrollTop,node.scrollHeight,node.clientHeight))void markVisibleConversationRead(id,latest.id);
+      }
+      return true;
+    });
+    stream.current=rt;
+    return ()=>{rt.dispose();stream.current=null};
+  },[apiViewerId,backendAdapter,markVisibleConversationRead,useStream,messageViewportRef]);
+  useEffect(()=>{stream.current?.update()},[roomKey,selectedId]);
 
   const loadMoreConversations = useCallback(async () => {
     const getConversationPage = backendAdapter.getConversationPage;
@@ -4663,6 +4756,7 @@ export function DChatShell({
       return;
     }
 
+    if(useStream)return;
     let cancelled = false;
     let busy = false;
     const refreshLatestMessages = async () => {
@@ -4704,6 +4798,7 @@ export function DChatShell({
     loadConversationMessagePage,
     selected.id,
     selected.source,
+    useStream,
   ]);
 
   const updateLocalMessage = (
@@ -4713,7 +4808,7 @@ export function DChatShell({
   ) => {
     setMessagesByChat((current) => ({
       ...current,
-      [conversationId]: (current[conversationId] ?? []).map((message) =>
+      [conversationId]: readOnly ? mergeHistory((current[conversationId]??[]).map(message=>message.id===localId?update(message):message),[]) : (current[conversationId] ?? []).map((message) =>
         message.id === localId ? update(message) : message,
       ),
     }));
@@ -5800,7 +5895,7 @@ export function DChatShell({
               </span>
               <span>
                 <strong>DChat</strong>
-                <small>на связи</small>
+                {useStream?<small role="status" data-realtime={phase}>{labels[phase]}</small>:<small>на связи</small>}
               </span>
             </div>
             {!customer && <div className={contactDirectoryStyles.brandActions}>

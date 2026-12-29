@@ -1349,3 +1349,28 @@ test("device lifecycle stays on the selected same-origin backend",async t=>{
     }
   }
 });
+
+for(const locks of [true,false])test("ticket and history share one 401 rotation, locks="+locks,async t=>{
+ let refresh=0,probe=0,stops=0;
+ const calls=new Map();
+ mockBrowser(t,async(url,init)=>{
+   assert.equal(init.headers.authorization,undefined);
+   if(url.endsWith("/auth/login"))return Response.json({user});
+   if(url.endsWith("/auth/logout"))return new Response(null,{status:204});
+   if(url.endsWith("/auth/refresh")){refresh++;return Response.json({user})}
+   if(url.endsWith("/auth/me")){probe++;return new Response(null,{status:401})}
+   const ticket=url.endsWith("/realtime/ticket");
+   assert.ok(ticket||url.includes("/messages?"));
+   if(ticket)assert.equal(init.method,"POST");
+   const n=(calls.get(url)??0)+1;calls.set(url,n);
+   if(n===1)return new Response(null,{status:401});
+   return Response.json(ticket?{ticket:"opaque"}:{items:[],nextCursor:null});
+ },locks?{request:(_key,fn)=>fn()}:undefined);
+ const adapter=(await loadBackend()).createBackendAdapter("nestjs",{organizationSlug:"preview"});
+ await adapter.login({email:user.email,password:"fixture",clientNonce:"test"});
+ adapter.onRealtimeStop(()=>stops++);
+ const result=await Promise.all([adapter.realtimeTicket(new AbortController().signal),adapter.getMessages("chat",null,30)]);
+ assert.ok(result.every(r=>r.ok));assert.deepEqual([...calls.values()],[2,2]);
+ assert.deepEqual([refresh,probe],[1,Number(locks)]);
+ await adapter.logout();assert.equal(stops,1);
+});

@@ -1,4 +1,4 @@
-import { nestBff } from "./nest-bff";
+import { nestBff, realtimeOrigin } from "./nest-bff";
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
@@ -14,6 +14,7 @@ interface Env {
   DCHAT_PUBLIC_ORIGIN?: string;
   DCHAT_SECURE_COOKIES?: string;
   DCHAT_NEST_ORGANIZATION_SLUG?: string;
+  DCHAT_REALTIME_ORIGIN?: string;
   DCHAT_NEST_API_ORIGIN?: string;
   DCHAT_VAPID_PUBLIC_KEY?: string;
   DCHAT_VAPID_PRIVATE_KEY?: string;
@@ -79,7 +80,7 @@ const worker = {
         }),
       );
     }
-    return withSecurityHeaders(response, request);
+    return withSecurityHeaders(response, request, env.DCHAT_UI_BACKEND === "nestjs" ? realtimeOrigin(env.DCHAT_REALTIME_ORIGIN) : null);
   },
   async scheduled(
     _controller: ScheduledController,
@@ -194,14 +195,14 @@ function isNotificationDispatchMutation(
   );
 }
 
-function withSecurityHeaders(response: Response, request: Request): Response {
+function withSecurityHeaders(response: Response, request: Request, socket?: string | null): Response {
   const headers = new Headers(response.headers);
   const requestUrl = new URL(request.url);
   const contentSecurityPolicy = [
     "default-src 'self'",
     "base-uri 'self'",
     "child-src 'none'",
-    "connect-src 'self'",
+    "connect-src 'self'" + (socket ? " " + socket.replace(/^http/,"ws") + "/socket.io/" : ""),
     "font-src 'self'",
     "frame-src 'none'",
     "frame-ancestors 'none'",

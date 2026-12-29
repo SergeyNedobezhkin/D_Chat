@@ -629,7 +629,7 @@ export class ChatService {
         },
         messages: {
           include: { media: true },
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: 1,
         },
         _count: {

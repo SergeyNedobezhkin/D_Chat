@@ -32,6 +32,11 @@ async function bootstrap(): Promise<void> {
 
   // Keep errors and rate-limit responses private as well as successful OAuth responses.
   app.getHttpAdapter().getInstance().addHook("onRequest", async (request, reply) => {
+    if (request.routeOptions.url?.endsWith("/realtime/ticket")) {
+      reply.header("cache-control", "private, no-store");
+      if (request.url.includes("?") || request.headers["transfer-encoding"] || Number(request.headers["content-length"] ?? 0) !== 0)
+        return reply.code(400).send({ message: "Invalid request" });
+    }
     if (request.routeOptions.url?.endsWith("/notifications/subscriptions")) {
       reply.header("cache-control", "private, no-store");
       if (request.url.includes("?") || Number(request.headers["content-length"]) > 4096)

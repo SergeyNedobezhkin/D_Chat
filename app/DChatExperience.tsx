@@ -463,6 +463,7 @@ export function DChatExperience({
 
   async function signOut() {
     if (auth.status !== "authenticated") return;
+    backendAdapter.stopRealtime?.();
     stopPush.current?.();
     try {
       if (backendAdapter.kind === "edge") {

@@ -56,6 +56,10 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     await this.client.set(key, JSON.stringify(value));
   }
 
+  async consume(key: string) {
+    return this.client.getdel(key);
+  }
+
   async delete(key: string): Promise<void> {
     await this.client.del(key);
   }

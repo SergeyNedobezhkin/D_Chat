@@ -75,6 +75,9 @@ export interface BackendAdapter {
   getBasicProfile?(signal: AbortSignal): Promise<BasicProfile>;
   updateProfile?(patch: ProfilePatch): Promise<BasicProfile>;
   updateDisplayName?(displayName: string): Promise<BasicProfile>;
+  realtimeTicket?(signal:AbortSignal):Promise<Response>;
+  stopRealtime?():void;
+  onRealtimeStop?(stop:()=>void):()=>void;
   pushRequest(init: RequestInit): Promise<Response>;
   getNotificationPreferences(signal: AbortSignal): Promise<Response>;
   updateNotificationPreferences(patch: NotificationPatch): Promise<Response>;
@@ -92,11 +95,12 @@ export interface BackendAdapter {
   startGoogle?(): Promise<void>;
   startGitHub?(): Promise<void>;
   getWorkspace(signal?: AbortSignal, conversationId?: string): Promise<Response>;
-  getConversationPage?(cursor: string, limit: number): Promise<Response>;
+  getConversationPage?(cursor: string, limit: number, signal?:AbortSignal): Promise<Response>;
   getMessages(
     conversationId: string,
     cursor: string | null,
     limit: number,
+    signal?:AbortSignal,
   ): Promise<Response>;
   sendMessage?(
     conversationId: string,
@@ -169,6 +173,7 @@ type NestReply = {
 };
 
 type NestMessage = {
+  clientMessageId?:string|null;
   media?: import("@d-chat/contracts").MediaView;
   id: string;
   chatId: string;
@@ -343,8 +348,10 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     // Cleanup only. Storage may be disabled.
   }
 
+  const disconnects = new Set<()=>void>();
+  function stopRealtime(){ for(const stop of disconnects)stop(); disconnects.clear(); }
   function setViewer(user: NestUser | null) {
-    if (user?.id !== viewer?.id || user?.tenantId !== viewer?.tenantId) participantsByChat.clear();
+    if (user?.id !== viewer?.id || user?.tenantId !== viewer?.tenantId) { stopRealtime(); participantsByChat.clear(); }
     viewer = user;
   }
 
@@ -396,6 +403,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
   }
 
   async function endSession(path: string) {
+    stopRealtime();
     const result = await request(path, { method: "POST" });
     if (result.ok || result.status === 401) setViewer(null);
     return result;
@@ -439,6 +447,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
   function normalizeMessage(message: NestMessage) {
     return {
       id: message.id,
+      clientMessageId:message.clientMessageId,
       conversationId: message.chatId,
       kind:
         message.kind === "SYSTEM"
@@ -494,6 +503,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         (chat.type === "DIRECT" ? other?.displayName : undefined) ??
         "Личный диалог",
       avatarUrl: chat.avatarUrl,
+      latestId: chat.lastMessage?.id ?? null,
       lastMessageAt: chat.lastMessage?.createdAt ?? chat.updatedAt,
       lastMessagePreview: chat.lastMessage
         ? chat.lastMessage.deletedAt
@@ -607,6 +617,9 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
 
   return {
     kind: "nestjs",
+    stopRealtime,
+    onRealtimeStop(stop){disconnects.add(stop);return ()=>{disconnects.delete(stop)}},
+    realtimeTicket(signal){return request("/realtime/ticket",{method:"POST",signal})},
     async getSession() {
       const response = await request("/auth/me");
       const payload = (await response.json().catch(() => ({}))) as NestUser;
@@ -759,9 +772,9 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         },
       });
     },
-    async getConversationPage(cursor, limit) {
+    async getConversationPage(cursor, limit,signal) {
       const response = await request(
-        `/chats/page?limit=${limit}&cursor=${encodeURIComponent(cursor)}`,
+        `/chats/page?limit=${limit}`+(cursor?"&cursor="+encodeURIComponent(cursor):""),{signal},
       );
       if (!response.ok) return response;
       const payload = (await response.json()) as {
@@ -773,8 +786,8 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
         cursor: payload.nextCursor,
       });
     },
-    getMessages(conversationId, cursor, limit) {
-      return messagePage(conversationId, cursor, limit);
+    getMessages(conversationId, cursor, limit, signal) {
+      return messagePage(conversationId, cursor, limit,signal);
     },
     mediaRequest(path, init = {}) {
       const route = path.replace(/^\/api(?:\/v1)?\//, "/");

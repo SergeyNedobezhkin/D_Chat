@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -5,6 +6,14 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const { chromium, request } = createRequire(join(process.env.DCHAT_BROWSER_DIR, "package.json"))("playwright-core");
+// auth.controller.ts permits 8 logins per source per fixed minute. Docker
+// may share a source across all contexts. Start a fresh quota window between
+// groups, counting intervening work but never retrying a rejected assertion.
+const loginWindow = 60_000;
+async function nextLoginWindow(lastGroupEnd) {
+  const remaining = lastGroupEnd + loginWindow - performance.now();
+  if (remaining > 0) await wait(Math.ceil(remaining));
+}
 const email = "bootstrap-owner@example.test";
 const password = "Integration-bootstrap-owner-password";
 const browser = await chromium.launch({
@@ -38,6 +47,7 @@ try {
     const page = await browser.newPage({ viewport: {width:1400,height:940} });
     page.setDefaultTimeout(60000);
     const errors = [];
+    if(!nest)page.on("websocket",()=>errors.push("Edge socket"));
     page.on("pageerror", e => errors.push(e.message));
     const text = "Сообщение 🚀 " + randomUUID();
     const name = "данные-" + randomUUID().slice(0, 8) + ".txt";
@@ -167,15 +177,21 @@ try {
     await overviewPreview(browser, email, password);
     const { clientPreview } = await import("./client-e2e.mjs");
     await clientPreview(browser,email,password);
+    const clientsFinished = performance.now();
     const { pushPreview } = await import("./push-e2e.mjs");
+    await nextLoginWindow(clientsFinished);
     await pushPreview(browser,email,password);
     const { approvalPreview } = await import("./approval-e2e.mjs");
     await approvalPreview(browser, email, password);
+    const approvalFinished = performance.now();
     const { googlePreview, githubPreview } = await import("./google-e2e.mjs");
     await googlePreview(browser);
     await githubPreview(browser);
     const { recoveryPreview } = await import("./recovery-e2e.mjs");
+    await nextLoginWindow(approvalFinished);
     await recoveryPreview(browser, email, password);
+    const { realtimePreview } = await import("./realtime-e2e.mjs");
+    await realtimePreview(browser);
   }
 } finally {
   await browser.close();

@@ -22,10 +22,10 @@
 | Реакции | Есть | `POST /conversations/:conversationId/messages/:messageId/reactions`: разрешённые emoji, count/mine в сообщениях и summary, nonce с payload hash, атомарные audit/outbox и tenant/member isolation; UI preview подключён через NestJS-адаптер | Завершено |
 | Жалобы | Есть | `POST /messages/:messageId/report`: reason/details, запрет self-report, повторная дедупликация, tenant/member isolation и атомарный audit; создание жалобы в UI preview подключено через NestJS-адаптер; `GET /admin/reports` с фильтрами/keyset-пагинацией и `PATCH /admin/reports/:reportId` для OWNER/ADMIN с атомарным review/audit; в preview подключены список, фильтр статуса и решения модератора | Завершено |
 | Идемпотентная отправка | `clientMessageId` в активном сценарии | `clientMessageId`, SHA-256 payload hash и HTTP 409 при конфликте | Перенос сообщений |
-| Realtime | Polling | Socket.IO, Redis adapter, tenant-qualified rooms | Подключение UI после parity |
+| Realtime | Polling | Socket.IO через одноразовый ticket BFF, повторная авторизация, HTTP-сверка и резервный опрос | Только внутренние чаты preview. CUSTOMER и внешние чаты остаются на HTTP. См. realtime.md |
 | Вложения и media | Upload/download/delete, avatar | MediaObject, MediaCleanup, загрузка, проверка содержимого, Range, удаление, сообщения и копирование, фото профиля и UI preview | Веха 3, [утверждённая модель](media-model.md) |
 | Звонки | P2P signaling, история, TURN credentials | Нет | Флаг и явное состояние UI на 2–4 недели, перенос первым после переключения |
-| Уведомления | Preferences, subscriptions, Web Push | Глобальные `GET/PATCH /notifications/preferences`: пять boolean-настроек, defaults, tenant/user isolation, сериализация partial updates и атомарный audit; subscriptions и Web Push не перенесены | Push-доставка — отдельный этап |
+| Уведомления | Preferences, subscriptions, Web Push | Глобальные `GET/PATCH /notifications/preferences`: пять boolean-настроек, defaults, tenant/user isolation, сериализация partial updates и атомарный audit; подписки и долговечная очередь Web Push сообщений работают в NestJS preview | Проверено с mock-провайдером, реальная доставка не подтверждена |
 | Tenant/RBAC | Tenant-scoped session и membership | Tenant-scoped JWT, RBAC и membership | Сохранить и проверять во всех этапах |
 | Tenant limits | Нет эквивалентного NestJS policy API | Redis-backed limits для owner/admin | Уже есть в NestJS |
 | CRM/outbox | Метаданные и продуктовый outbox | Transactional outbox, Redis Stream, retry | Сохранить; нужен внешний consumer |
@@ -67,7 +67,7 @@
 
 Настройки чата в UI подключены через GET/PATCH для обоих API. Доступны те же два действия, что в Edge — выключить звук бессрочно и включить обратно.
 
-В глобальных настройках оба режима используют GET/PATCH /notifications/preferences. В NestJS доступны только предпочтения аккаунта. Регистрация Web Push остаётся на Edge.
+В глобальных настройках оба режима используют GET/PATCH /notifications/preferences. Регистрация Web Push доступна в обоих режимах через адаптеры. В NestJS используется same-origin BFF.
 
 Закреплённая тема доступна в preview через GET/PUT/DELETE /conversations/:id/pin. Нормализация типа сообщения сохраняет имя автора и текст. Доступ учитывает роль и canPost.
 
