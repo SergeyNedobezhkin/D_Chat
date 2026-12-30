@@ -107,3 +107,44 @@ export function notice(
     return null;
   return m.chatId;
 }
+
+// Per viewer. The server counts only messages strictly after lastReadAt,
+// which is the target's createdAt, not the receipt's wall-clock readAt.
+export class ReadProgress {
+  private through = new Map<string, number>();
+  private revisions = new Map<string, number>();
+  version = 0;
+
+  invalidate(chat: string) {
+    this.revisions.set(chat, ++this.version);
+  }
+
+  covers(chat: string, createdAt?: string | null) {
+    return (
+      !!createdAt &&
+      Date.parse(createdAt) <= (this.through.get(chat) ?? -Infinity)
+    );
+  }
+
+  confirm(chat: string, createdAt: string) {
+    if (!date(createdAt) || this.covers(chat, createdAt)) return false;
+    this.through.set(chat, Date.parse(createdAt));
+    this.invalidate(chat);
+    return true;
+  }
+
+  project<
+    T extends {
+      id: string;
+      latestId?: string | null;
+      latestAt?: string | null;
+      unread: number;
+    },
+  >(row: T, started: number) {
+    if (row.latestId && this.covers(row.id, row.latestAt))
+      return { ...row, unread: 0 };
+    // An aggregate straddling a read can include both old and new messages.
+    // Ask for another authoritative list instead of guessing the difference.
+    return (this.revisions.get(row.id) ?? 0) > started ? null : row;
+  }
+}

@@ -192,3 +192,65 @@ test("timeout, bursts, offline and disposal bound requests without a late callba
   t.mock.timers.tick(90000);
   assert.deepEqual([issued.length, states.length, checks], [2, last, previous]);
 });
+
+const { ReadProgress } = await import(lib);
+const stamp = (n) => new Date(1700000000000 + n).toISOString();
+const summary = (n) => ({
+  id: "chat",
+  latestId: String(100 - n),
+  latestAt: stamp(n),
+  unread: 1,
+});
+
+test("deferred list cannot undo a confirmed read; a new head can be unread", async () => {
+  const reads = new ReadProgress();
+  const list = Promise.withResolvers(),
+    ack = Promise.withResolvers();
+  const revision = reads.version;
+  const applied = list.promise.then((row) => reads.project(row, revision));
+  const confirmed = ack.promise.then((at) => reads.confirm("chat", at));
+  ack.resolve(stamp(2));
+  assert.equal(await confirmed, true);
+  list.resolve(summary(2));
+  assert.equal((await applied).unread, 0);
+  assert.equal(reads.project(summary(1), reads.version).unread, 0);
+  assert.equal(
+    reads.project({ ...summary(2), latestId: "z" }, reads.version).unread,
+    0,
+  );
+  // A stale aggregate can include both covered and new rows. Refetch it.
+  assert.equal(reads.project({ ...summary(3), unread: 2 }, revision), null);
+  assert.deepEqual(reads.project(summary(3), reads.version), summary(3));
+});
+
+test("newer tab read wins over deferred history, older HTTP read and repeated events", async () => {
+  const reads = new ReadProgress(),
+    history = Promise.withResolvers(),
+    ack = Promise.withResolvers();
+  const shouldMark = history.promise.then(
+    (row) => !reads.covers("chat", row.createdAt),
+  );
+  const older = ack.promise.then((at) => reads.confirm("chat", at));
+  assert.ok(reads.confirm("chat", stamp(5)));
+  const revision = reads.version;
+  history.resolve({ id: "99", createdAt: stamp(1) });
+  ack.resolve(stamp(3));
+  assert.equal(await shouldMark, false);
+  assert.equal(await older, false);
+  assert.equal(reads.confirm("chat", stamp(5)), false);
+  assert.equal(reads.confirm("chat", stamp(2)), false);
+  assert.equal(reads.version, revision);
+  assert.equal(reads.covers("chat", stamp(6)), false);
+  assert.equal(reads.covers("other", stamp(1)), false);
+  assert.equal(reads.project(summary(5), revision).unread, 0);
+});
+
+test("unknown event target invalidates only in-flight summaries of its own chat", () => {
+  const reads = new ReadProgress(),
+    before = reads.version;
+  reads.invalidate("chat");
+  assert.equal(reads.project(summary(4), before), null);
+  assert.equal(reads.project({ ...summary(4), id: "other" }, before).unread, 1);
+  assert.equal(reads.project(summary(4), reads.version).unread, 1);
+  assert.equal(reads.covers("chat", stamp(4)), false);
+});

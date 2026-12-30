@@ -55,10 +55,22 @@ export async function realtimePreview(browser) {
     });
     assert.equal(response.status(), 201);
     const chatId = (await response.json()).chat.id;
-    const send = async (text) => {
+    const otherTitle = "Unread " + uuid().slice(0, 8);
+    const second = await a.request.post(base + "/chats", {
+      headers,
+      data: {
+        title: otherTitle,
+        clientNonce: uuid(),
+        type: "GROUP",
+        memberIds: [reader.id],
+      },
+    });
+    assert.equal(second.status(), 201);
+    const otherId = (await second.json()).chat.id;
+    const send = async (text, id = chatId) => {
       const data = { text, clientMessageId: uuid() };
       const post = () =>
-        a.request.post(base + "/chats/" + chatId + "/messages", {
+        a.request.post(base + "/chats/" + id + "/messages", {
           data,
           headers,
         });
@@ -181,6 +193,175 @@ export async function realtimePreview(browser) {
     console.log(
       "Realtime two clients, two tabs, HTTP keyboard send, private tickets and mobile OK",
     );
+    // Hold a real read before commit, then hold the old list snapshot until
+    // the UI has acknowledged the read. Observe even a one-render rollback.
+    const background = (p) =>
+      p.locator(".conversation-row").filter({ hasText: otherTitle });
+    const badge = (p) => background(p).locator("b");
+    const pagePattern = "**/api/nest/chats/page?*";
+    const readPattern = "**/api/nest/chats/" + otherId + "/read";
+    const wake = (p) =>
+      p.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const isList = (r) => r.url().includes("/api/nest/chats/page?") && r.ok();
+    const first = await send("Deferred " + uuid(), otherId);
+    await badge(tab).filter({ hasText: /^1$/ }).waitFor();
+    assert.equal(await msg(tab, text).count(), 1);
+    const gate = () => Promise.withResolvers();
+    const read = gate(),
+      release = gate();
+    const bounded = async (promise) => {
+      let timer;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(Error("Deferred read barrier timed out")),
+              15000,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const race = async (confirm) => {
+      const served = gate(),
+        snapshot = gate(),
+        apply = gate();
+      try {
+        let held = false;
+        await tab.route(pagePattern, async (route) => {
+          if (held) return route.continue();
+          const old = await route.fetch();
+          if (!old.ok()) return route.fulfill({ response: old });
+          held = true;
+          const body = await old.json();
+          snapshot.resolve(
+            body.items?.find((c) => c.id === otherId)?.unreadCount,
+          );
+          await apply.promise;
+          try {
+            await route.fulfill({ response: old });
+            served.resolve();
+          } catch (e) {
+            served.reject(e);
+          }
+        });
+        await wake(tab);
+        assert.equal(await bounded(snapshot.promise), 1);
+
+        await confirm();
+        await badge(tab).waitFor({ state: "detached" });
+        await tab.evaluate((name) => {
+          window.rollback = [];
+          window.observer = new MutationObserver(() => {
+            const row = [
+              ...document.querySelectorAll(".conversation-row"),
+            ].find((n) => n.textContent.includes(name));
+            const value = row?.querySelector("b")?.textContent;
+            if (value) window.rollback.push(value);
+          });
+          window.observer.observe(document.body, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+          });
+        }, otherTitle);
+        const delayed = tab.waitForResponse(isList);
+        apply.resolve();
+        await delayed;
+        const fresh = tab.waitForResponse(isList);
+        await wake(tab);
+        await fresh;
+        const observed = await tab.evaluate(() => {
+          window.observer.disconnect();
+          return window.rollback;
+        });
+        assert.deepEqual(
+          observed,
+          [],
+          "BUG-006: unread reappeared after confirmed read",
+        );
+      } finally {
+        apply.resolve();
+        await bounded(served.promise);
+        await tab.unroute(pagePattern);
+      }
+    };
+    await tab.route(
+      readPattern,
+      async (route) => {
+        read.resolve(route.request().postDataJSON().messageId);
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await background(tab).click();
+      assert.equal(await bounded(read.promise), first);
+      await race(async () => {
+        const ack = tab.waitForResponse(
+          (r) =>
+            r.url().endsWith("/" + otherId + "/read") && r.status() === 204,
+        );
+        release.resolve();
+        await ack;
+      });
+    } finally {
+      release.resolve();
+    }
+    await row(tab).click();
+    await msg(tab, text).waitFor();
+    console.log(
+      "Deferred list after confirmed read preserves zero without transient rollback OK",
+    );
+    const newer = "New incoming " + uuid();
+    const nextId = await send(newer, otherId);
+    await badge(tab).filter({ hasText: /^1$/ }).waitFor();
+    assert.equal(await msg(tab, text).count(), 1);
+    const marker = async () =>
+      (
+        await db.chatMember.findFirstOrThrow({
+          where: { userId: reader.id, chatId: otherId },
+        })
+      ).lastReadAt?.toISOString();
+    const created = async (id) =>
+      (
+        await db.message.findUniqueOrThrow({ where: { id } })
+      ).createdAt.toISOString();
+    assert.equal(await marker(), await created(first));
+    const failed = tab.waitForResponse(
+      (r) => r.url().endsWith("/" + otherId + "/read") && r.status() === 503,
+    );
+    await tab.route(readPattern, (r) => r.fulfill({ status: 503, body: "" }), {
+      times: 1,
+    });
+    await background(tab).click();
+    await failed;
+    await msg(tab, newer).waitFor();
+    await row(tab).click();
+    await msg(tab, text).waitFor();
+    assert.equal(await badge(tab).textContent(), "1");
+    assert.equal(await marker(), await created(first));
+    await right.setViewportSize({ width: 1280, height: 840 });
+    await right.bringToFront();
+    await race(async () => {
+      const ack = right.waitForResponse(
+        (r) => r.url().endsWith("/" + otherId + "/read") && r.status() === 204,
+      );
+      await background(right).click();
+      await ack;
+      assert.equal(await marker(), await created(nextId));
+      assert.equal(await msg(tab, text).count(), 1);
+    });
+    await row(right).click();
+    await msg(right, text).waitFor();
+    await right.setViewportSize({ width: 390, height: 844 });
+    console.log(
+      "New background unread, failed receipt and second tab read before delayed list OK",
+    );
     await b.setOffline(true);
     await right
       .locator('[data-realtime="offline"]')
@@ -226,9 +407,13 @@ export async function realtimePreview(browser) {
     // The UI can enter fallback on the first failure. Observe two actual
     // responses before checking delivery and the upper bound on attempts.
     let errorsSeen = 0;
-    const repeated = right.waitForResponse(r =>
-      r.url().endsWith("/realtime/ticket") && r.status() === 503 && ++errorsSeen === 2,
-      {timeout: 10000});
+    const repeated = right.waitForResponse(
+      (r) =>
+        r.url().endsWith("/realtime/ticket") &&
+        r.status() === 503 &&
+        ++errorsSeen === 2,
+      { timeout: 10000 },
+    );
     await right.evaluate(() => {
       window.dispatchEvent(new Event("offline"));
       window.dispatchEvent(new Event("online"));
@@ -237,7 +422,7 @@ export async function realtimePreview(browser) {
       .locator('[data-realtime="fallback"]')
       .waitFor({ state: "attached" });
     await repeated;
-    assert.equal(errorsSeen,2);
+    assert.equal(errorsSeen, 2);
     const fallback = "Fallback " + uuid();
     await send(fallback);
     await msg(right, fallback).waitFor();

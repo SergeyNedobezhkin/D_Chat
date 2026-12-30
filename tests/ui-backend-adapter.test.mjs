@@ -696,7 +696,7 @@ test("NestJS read receipts use BFF JSON and retain the guarded Edge fallback", a
   assert.match(shell, /if \(readOnly && !backendAdapter\.markMessageRead\) return;/u);
   assert.match(shell, /backendAdapter\.markMessageRead\(conversationId, messageId\)/u);
   assert.match(shell, /\/api\/conversations\/\$\{encodeURIComponent\(conversationId\)\}\/read/u);
-  assert.match(shell, /\[backendAdapter, readOnly\]/u);
+  assert.match(shell, /\[backendAdapter, confirmRead, readOnly\]/u);
 });
 
 test("NestJS replies preserve their quote after sending and reloading history", async (t) => {

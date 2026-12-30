@@ -4,6 +4,7 @@ import {
   CLIENT_EVENTS,
   SERVER_EVENTS,
   type ConnectionReadyEvent,
+  type MessageReadEvent,
 } from "../packages/contracts/src/realtime";
 import { notice, delay } from "./realtime-state";
 
@@ -31,6 +32,7 @@ export function startRealtime(
     changed: Set<string>,
     full: boolean,
   ) => Promise<boolean>,
+  ownRead: (chat: string, message: string) => void,
 ) {
   let socket: Socket | undefined,
     stopped = false,
@@ -274,6 +276,10 @@ export function startRealtime(
         if (!valid() || !ready) return;
         const id = notice(raw, tenantId, joined, kind);
         if (id) {
+          if (kind === "read") {
+            const event = raw as MessageReadEvent;
+            if (event.userId === viewer) ownRead(id, event.messageId);
+          }
           changes.add(id);
           schedule();
         }

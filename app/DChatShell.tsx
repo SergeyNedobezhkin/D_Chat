@@ -80,7 +80,7 @@ import { ContactProfileDialog } from "./ContactProfileDialog";
 import contactDirectoryStyles from "./ContactDirectoryControls.module.css";
 import newChatStyles from "./NewChatDialog.module.css";
 import { startRealtime,labels,type Phase } from "./realtime-client";
-import { mergeHistory,recover } from "./realtime-state";
+import { mergeHistory, ReadProgress, recover } from "./realtime-state";
 import { isFollowingMessages } from "./message-scroll-state";
 import { useMessageScroll } from "./useMessageScroll";
 import type { BackendAdapter } from "./backend";
@@ -100,6 +100,7 @@ type DChatSticker = {
 };
 
 type Conversation = {
+  latestAt?: string | null;
   latestId?:string|null;
   id: string;
   title: string;
@@ -808,6 +809,7 @@ function mapApiConversation(
   return {
     id: conversation.id,
     latestId:conversation.latestId,
+    latestAt: conversation.lastMessageAt,
     title: conversation.title,
     initials: initialsFor(conversation.title),
     color: colorFor(conversation.id),
@@ -1215,8 +1217,11 @@ export function DChatShell({
   const [phase,setPhase]=useState<Phase>("connecting");
   const stream=useRef<ReturnType<typeof startRealtime>|null>(null);
   const anchors=useRef(new Map<string,string|null>());
-  const snapshotRef=useRef({items:conversationItems,selected:selectedId});
-  useEffect(()=>{snapshotRef.current={items:conversationItems,selected:selectedId}},[conversationItems,selectedId]);
+  const readsRef = useRef(new ReadProgress());
+  const snapshotRef = useRef({items: conversationItems, selected: selectedId, messages: messagesByChat});
+  useEffect(() => {
+    snapshotRef.current = {items: conversationItems, selected: selectedId, messages: messagesByChat};
+  }, [conversationItems, selectedId, messagesByChat]);
   const selectedConversationIdRef = useRef(selectedId);
   const pendingReadReceiptsRef = useRef(new Map<string, string>());
   const confirmedReadReceiptsRef = useRef(new Map<string, string>());
@@ -2219,12 +2224,17 @@ export function DChatShell({
   useEffect(() => {
     const controller = new AbortController();
 
-    const loadWorkspace = async () => {
-      setWorkspaceLoading(true);
-      setWorkspaceError(null);
+    const resetReads = () => {
+      readsRef.current = new ReadProgress();
       pendingReadReceiptsRef.current.clear();
       confirmedReadReceiptsRef.current.clear();
       failedReadReceiptsRef.current.clear();
+    };
+    const unregister = backendAdapter.onRealtimeStop?.(resetReads);
+    const loadWorkspace = async () => {
+      setWorkspaceLoading(true);
+      setWorkspaceError(null);
+      resetReads();
       setPinnedMessagesByChat({});
       try {
         const currentUrl = new URL(window.location.href);
@@ -2378,7 +2388,11 @@ export function DChatShell({
     };
 
     void loadWorkspace();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      unregister?.();
+      resetReads();
+    };
   }, [backendAdapter, workspaceLoadAttempt]);
 
   useEffect(() => {
@@ -4462,8 +4476,23 @@ export function DChatShell({
     postCallSignal,
   ]);
 
+  const confirmRead = useCallback((id: string, createdAt: string) => {
+    const reads = readsRef.current;
+    if (!reads.confirm(id, createdAt)) return;
+    setConversationItems(current => current.map(row =>
+      row.id === id && row.latestId && reads.covers(id, row.latestAt)
+        ? { ...row, unread: 0 }
+        : row,
+    ));
+    // A newer head may still have an aggregate including the just-read rows.
+    const chat = snapshotRef.current.items.find(row => row.id === id);
+    if (!reads.covers(id, chat?.latestAt)) stream.current?.update();
+  }, []);
+
   const markVisibleConversationRead = useCallback(
-    async (conversationId: string, messageId: string) => {
+    async (conversationId: string, messageId: string, createdAt: string) => {
+      const reads = readsRef.current;
+      if (readOnly && reads.covers(conversationId, createdAt)) return;
       if (readOnly && !backendAdapter.markMessageRead) return;
 
       const failedReceipt = failedReadReceiptsRef.current.get(conversationId);
@@ -4498,29 +4527,37 @@ export function DChatShell({
           throw new Error(`Read API returned ${response.status}`);
         }
 
+        if (reads !== readsRef.current) return;
+        if (readOnly) {
+          failedReadReceiptsRef.current.delete(conversationId);
+          confirmRead(conversationId, createdAt);
+          return;
+        }
         confirmedReadReceiptsRef.current.set(conversationId, messageId);
         failedReadReceiptsRef.current.delete(conversationId);
         setConversationItems((current) =>
           current.map((conversation) =>
-            conversation.id === conversationId && (!readOnly || !conversation.latestId || conversation.latestId===messageId)
+            conversation.id === conversationId
               ? { ...conversation, unread: 0 }
               : conversation,
           ),
         );
       } catch {
+        if (reads !== readsRef.current) return;
         failedReadReceiptsRef.current.set(conversationId, {
           messageId,
           retryAfter: Date.now() + 7_000,
         });
       } finally {
         if (
+          reads === readsRef.current &&
           pendingReadReceiptsRef.current.get(conversationId) === messageId
         ) {
           pendingReadReceiptsRef.current.delete(conversationId);
         }
       }
     },
-    [backendAdapter, readOnly],
+    [backendAdapter, confirmRead, readOnly],
   );
 
   const loadConversationMessagePage = useCallback(
@@ -4531,6 +4568,7 @@ export function DChatShell({
       silent = false,
     ) => {
       if (!apiViewerId) return;
+      const reads = readsRef.current;
       if (!silent) {
         setLoadingMessageChatIds((current) =>
           current.includes(conversationId)
@@ -4551,6 +4589,7 @@ export function DChatShell({
           messages: ApiMessage[];
           cursor: string | null;
         };
+        if (reads !== readsRef.current) return;
         const page = payload.messages.map((message) =>
           mapApiMessage(message, apiViewerId),
         );
@@ -4584,13 +4623,14 @@ export function DChatShell({
             void markVisibleConversationRead(
               conversationId,
               latestServerMessage.id,
+              latestServerMessage.createdAt,
             );
           }
         }
       } catch {
-        if (!silent) setToast("Не удалось загрузить историю переписки");
+        if (!silent && reads === readsRef.current) setToast("Не удалось загрузить историю переписки");
       } finally {
-        if (!silent) {
+        if (!silent && reads === readsRef.current) {
           setLoadingMessageChatIds((current) =>
             current.filter((id) => id !== conversationId),
           );
@@ -4613,6 +4653,8 @@ export function DChatShell({
     };
     const rt=startRealtime(backendAdapter,viewer,setPhase,rooms,async(signal,changed,full)=>{
       const {items,selected}=snapshotRef.current;
+      const reads = readsRef.current;
+      const started = reads.version;
       const chats=new Map<string,Conversation>();
       let cursor:string|null="";
       for(let page=0;page<20;page++){
@@ -4624,6 +4666,15 @@ export function DChatShell({
         if(!cursor||chats.size>=Math.max(50,items.length)&&items.every(c=>chats.has(c.id)))break;
       }
       signal.throwIfAborted();
+      if (reads !== readsRef.current) return false;
+      for (const [id, row] of chats) {
+        const projected = reads.project(row, started);
+        if (!projected) {
+          stream.current?.update();
+          return false;
+        }
+        chats.set(id, projected);
+      }
       if(cursor&&items.some(c=>!chats.has(c.id)))throw Error("Conversation gap");
       if(snapshotRef.current.items!==items && snapshotRef.current.items.some(x=>!items.some(y=>y.id===x.id)))return false;
       const removed=items.filter(c=>!chats.has(c.id)).map(c=>c.id);
@@ -4651,6 +4702,7 @@ export function DChatShell({
           return response.json();
         },anchor===undefined?row.latestId:anchor??undefined,gap?.cursor);
         signal.throwIfAborted();
+        if (reads !== readsRef.current) return false;
         const latest=result.messages.at(-1);
         if(!latest)continue;
 
@@ -4665,13 +4717,19 @@ export function DChatShell({
         anchors.current.set(id,head);
         if(gap){stream.current?.update();continue}
         const node=messageViewportRef.current;
-        if(id===selected&&id===selectedConversationIdRef.current&&!document.hidden&&node?.getClientRects().length&&isFollowingMessages(node.scrollTop,node.scrollHeight,node.clientHeight))void markVisibleConversationRead(id,latest.id);
+        if(id===selected&&id===selectedConversationIdRef.current&&!document.hidden&&node?.getClientRects().length&&isFollowingMessages(node.scrollTop,node.scrollHeight,node.clientHeight))void markVisibleConversationRead(id,latest.id,latest.createdAt);
       }
       return true;
+    }, (id, messageId) => {
+      const {items, messages} = snapshotRef.current;
+      const target = messages[id]?.find(m => m.id === messageId)?.createdAt ??
+        items.find(c => c.id === id && c.latestId === messageId)?.latestAt;
+      if (target) confirmRead(id, target);
+      else readsRef.current.invalidate(id); // notify already schedules an authoritative list
     });
     stream.current=rt;
     return ()=>{rt.dispose();stream.current=null};
-  },[apiViewerId,backendAdapter,markVisibleConversationRead,useStream,messageViewportRef]);
+  },[apiViewerId,backendAdapter,confirmRead,markVisibleConversationRead,useStream,messageViewportRef]);
   useEffect(()=>{stream.current?.update()},[roomKey,selectedId]);
 
   const loadMoreConversations = useCallback(async () => {
@@ -4684,6 +4742,8 @@ export function DChatShell({
     ) {
       return;
     }
+    const reads = readsRef.current;
+    const started = reads.version;
     setLoadingMoreConversations(true);
     try {
       const response = await getConversationPage(conversationCursor, 50);
@@ -4698,9 +4758,16 @@ export function DChatShell({
       ) {
         throw new Error("Conversation page returned an invalid response");
       }
-      const page = payload.conversations.map((conversation) =>
-        mapApiConversation(conversation, apiViewerId),
-      );
+      if (reads !== readsRef.current) return;
+      const page: Conversation[] = [];
+      for (const conversation of payload.conversations) {
+        const row = reads.project(mapApiConversation(conversation, apiViewerId), started);
+        if (!row) {
+          stream.current?.update();
+          return;
+        }
+        page.push(row);
+      }
       setConversationItems((current) => {
         const byId = new Map(current.map((conversation) => [conversation.id, conversation]));
         for (const conversation of page) {
@@ -4717,9 +4784,9 @@ export function DChatShell({
       });
       setConversationCursor(payload.cursor);
     } catch {
-      setToast("Не удалось загрузить ещё чаты");
+      if (reads === readsRef.current) setToast("Не удалось загрузить ещё чаты");
     } finally {
-      setLoadingMoreConversations(false);
+      if (reads === readsRef.current) setLoadingMoreConversations(false);
     }
   }, [apiViewerId, backendAdapter, conversationCursor, loadingMoreConversations]);
 
