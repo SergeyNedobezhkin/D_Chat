@@ -1,3 +1,5 @@
+import { PrismaClient } from "@prisma/client";
+import { cleaned, sameBytes, stored } from "../apps/api/test/minio-check.mjs";
 import { setTimeout as wait } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -27,6 +29,7 @@ try {
     const base = nest ? "http://127.0.0.1:13301/api/v1" : origin + "/api";
     const title = "Тест " + randomUUID().slice(0, 8);
     const client = await request.newContext({ extraHTTPHeaders: { origin } });
+    let chatId;
     try {
       if (process.argv.includes("--bootstrap")) {
         const owner = await client.post(base + "/auth/register", {
@@ -39,10 +42,19 @@ try {
       } });
       assert.equal(login.status(), 200);
       const headers = nest ? {authorization: "Bearer " + (await login.json()).tokens.accessToken} : {};
+      // The CLIENT suite waits for an existing row. Its fixture must outlive
+      // the media chat, which is deliberately deleted to prove cascade cleanup.
+      if (nest && process.argv.includes("--bootstrap")) {
+        const seed = await client.post(base + "/chats", {
+          headers, data: { title: "Workspace " + randomUUID(), clientNonce: randomUUID(), type: "GROUP" },
+        });
+        assert.equal(seed.status(), 201);
+      }
       const chat = await client.post(base + (nest ? "/chats" : "/conversations"), {
         headers, data: {title, clientNonce:randomUUID(), ...(nest ? {type:"GROUP"} : {kind:"group"})},
       });
       assert.equal(chat.status(), 201);
+      if(nest)chatId=(await chat.json()).chat.id;
     } finally { await client.dispose(); }
     const page = await browser.newPage({ viewport: {width:1400,height:940} });
     page.setDefaultTimeout(60000);
@@ -120,6 +132,47 @@ try {
       await attachment.click();
       const download = await started;
       assert.deepEqual(await readFile(await download.path()), bytes);
+      const db=new PrismaClient();
+      try{
+        const check=async (fileName,expected)=>{
+          const file=await db.mediaObject.findFirstOrThrow({where:{chatId,fileName,status:"AVAILABLE"}});
+          assert.equal(await db.message.count({where:{chatId,mediaId:file.id}}),1);
+          await stored(file,expected);
+          for(const range of [false,true]){
+            const data=await page.evaluate(async ({id,range})=>{
+              const res=await fetch("/api/nest/media/"+id,{headers:range?{range:"bytes=1-9"}:{}});
+              return {status:res.status,contentRange:res.headers.get("content-range"),bytes:[...new Uint8Array(await res.arrayBuffer())]};
+            },{id:file.id,range});
+            assert.equal(data.status,range?206:200);
+            assert.equal(data.contentRange,range?"bytes 1-9/"+expected.length:null);
+            sameBytes(Buffer.from(data.bytes),range?expected.subarray(1,10):expected);
+          }
+          return file.objectKey;
+        };
+        const desktopKey=await check(name,bytes);
+        await page.setViewportSize({width:390,height:844});
+        const mobileName="мобильный-"+randomUUID().slice(0,8)+".txt";
+        const mobileBytes=Buffer.from("Мобильная проверка "+randomUUID());
+        const chooser=page.waitForEvent("filechooser");
+        await page.getByRole("button",{name:"Прикрепить файл",exact:true}).click();
+        await (await chooser).setFiles({name:mobileName,mimeType:"text/plain",buffer:mobileBytes});
+        await page.getByRole("button",{name:"Отправить файл",exact:true}).click();
+        const card=page.locator(".attachment-card").filter({hasText:mobileName});
+        await card.waitFor();
+        await page.reload();
+        await row.click();
+        await card.waitFor();
+        const mobileKey=await check(mobileName,mobileBytes);
+        assert.notEqual(desktopKey,mobileKey);
+        const status=await page.evaluate(async id=>(await fetch("/api/nest/chats/"+id,{
+          method:"DELETE",headers:{"x-dchat-bff":"1"},
+        })).status,chatId);
+        assert.equal(status,200);
+        await Promise.all([desktopKey,mobileKey].map(key=>cleaned(db,key)));
+        assert.equal(await db.mediaObject.count({where:{chatId}}),0);
+        await page.setViewportSize({width:1400,height:940});
+        console.log("MinIO Chrome desktop and 390x844 attach, reload, SHA-256, range and cascade OK");
+      }finally{await db.$disconnect()}
     } else {
       const actual = await attachment.evaluate(async link => {
         const response = await fetch(link.href);
@@ -153,6 +206,7 @@ try {
       const forbidden = /accessToken|refreshToken|dchat:nestjs:refresh-token|eyJ[\w-]+\.[\w-]+\./i;
       assert.ok([...urls, ...logs].every(value => !forbidden.test(value) && !value.includes(cookie.value)));
       assert.ok(urls.every(value => !value.includes(":13301/")));
+      assert.ok([...urls,...logs].every(value=>!/:1900[012]|X-Amz-Credential|AWS4-HMAC-SHA256/i.test(value)));
       const api = origin + "/api/nest/auth/";
       const headers = { origin, "x-dchat-bff": "1" };
       const http = page.context().request;

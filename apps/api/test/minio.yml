@@ -1,0 +1,13 @@
+services:
+  test-minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    entrypoint: ["minio"]
+    command: ["server", "/tmp/objects", "--quiet"]
+    environment:
+      MINIO_ROOT_USER: test-only
+      MINIO_ROOT_PASSWORD: test-only-secret
+      MINIO_BROWSER: "off"
+    tmpfs:
+      - /tmp:rw,size=256m,mode=1777
+    ports:
+      - "127.0.0.1:19000:9000"

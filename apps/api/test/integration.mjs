@@ -1,3 +1,4 @@
+import { keys, stored, control, until, cleaned, download } from "./minio-check.mjs";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -875,7 +876,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     form.set("purpose", purpose);
     form.set("file", new Blob([bytes], { type: mime }), "Файл " + randomUUID() + ".txt");
     return fetch(apiBaseUrl + "/conversations/" + id + "/media", {
-      method: "POST", headers: token ? { authorization: "Bearer " + token } : {}, body: form,
+      method: "POST", signal:AbortSignal.timeout(25000), headers: token ? { authorization: "Bearer " + token } : {}, body: form,
     });
   };
 
@@ -888,7 +889,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal((await upload(chat.id, "text/plain", "")).status, 413);
     assert.equal((await upload(chat.id, "image/png", text)).status, 415);
     assert.equal((await upload(chat.id, "text/plain", Buffer.from([0, 255, 0]))).status, 415);
-    assert.deepEqual((await mailRequest("/objects")).keys, []);
+    assert.deepEqual((await keys()), []);
   });
 
   await t.test("media streams above the JSON body limit and commits metadata and audit together", async () => {
@@ -908,29 +909,54 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     assert.equal(await prisma.auditLog.count({ where: {
       tenantId: tenant.id, action: "media.upload", resourceId: file.id,
     } }), 1);
-    assert.deepEqual((await mailRequest("/objects")).keys, ["/dchat-test/" + row.objectKey]);
-    await mailRequest("/objects", { method: "PUT", body: { clear: true } });
+    assert.deepEqual((await keys()), [row.objectKey]);
+    await stored(row,Buffer.from(text));
+    const get=await fetch(apiBaseUrl+"/media/"+file.id,{headers:{authorization:"Bearer "+session.tokens.accessToken}});
+    assert.ok(get.headers.get("content-disposition").endsWith(encodeURIComponent(file.fileName)));
+    await download(get,Buffer.from(text),"text/plain");
+    const deleted=await fetch(apiBaseUrl+"/media/"+file.id,{method:"DELETE",headers:{authorization:"Bearer "+session.tokens.accessToken}});
+    assert.equal((await deleted.json()).storageDeleted,true);
     await prisma.mediaObject.delete({ where: { id: file.id } });
   });
 
   await t.test("media compensates a completed PUT when posting rights change before commit", async () => {
     const where = { tenantId_chatId_userId: { tenantId: tenant.id, chatId: chat.id, userId: user.id } };
     const beforeCount = await prisma.mediaObject.count({ where: { tenantId: tenant.id } });
-    await mailRequest("/objects", { method: "PUT", body: { pause: true } });
-    const sending = upload(chat.id, "text/plain", randomUUID());
-    try {
-      for (let i = 0; i < 80 && !(await mailRequest("/objects")).pending; i++) {
-        await new Promise(resolve => setTimeout(resolve, 25));
+    for (const failure of ["posting","membership","db"]) {
+      await control("hold");
+      const payload=randomUUID();
+      const sending=upload(chat.id,"text/plain",payload);
+      let collision;
+      const member=await prisma.chatMember.findUniqueOrThrow({where});
+      try {
+        await until("real PUT acknowledgement",async()=> (await control("state")).pending,8000);
+        const objects=await keys();
+        assert.equal(objects.length,1);
+        const key=objects[0], id=key.split("/").at(-1);
+        await stored({objectKey:key,size:payload.length,mimeType:"text/plain"},Buffer.from(payload));
+        if(failure==="posting") await prisma.chatMember.update({where,data:{canPost:false}});
+        if(failure==="membership") await prisma.chatMember.delete({where});
+        if(failure==="db"){
+          // Force a real PK conflict without a trigger, migration or product hook.
+          collision=await prisma.mediaObject.create({data:{
+            id,tenantId:tenant.id,uploaderId:user.id,chatId:chat.id,objectKey:randomUUID(),
+            purpose:"ATTACHMENT",fileName:"collision.txt",mimeType:"text/plain",size:1,status:"DELETED",deletedAt:new Date(),
+          }});
+        }
+        await control("normal");
+        const response=await sending;
+        if(failure==="db") assert.ok([409,500].includes(response.status),"DB conflict "+response.status);
+        else assert.equal(response.status,403);
+        assert.deepEqual(await keys(),[]);
+        assert.equal(await prisma.mediaObject.count({where:{objectKey:key}}),0);
+        assert.equal(await prisma.auditLog.count({where:{resourceId:id,action:"media.upload"}}),0);
+      } finally {
+        await control("normal");
+        await sending;
+        if(collision) await prisma.mediaObject.delete({where:{id:collision.id}});
+        await prisma.chatMember.upsert({where,create:member,update:{canPost:member.canPost}});
       }
-      assert.equal((await mailRequest("/objects")).keys.length, 1);
-      await prisma.chatMember.update({ where, data: { canPost: false } });
-      await mailRequest("/objects", { method: "PUT", body: { pause: false } });
-      assert.equal((await sending).status, 403);
-      assert.deepEqual((await mailRequest("/objects")).keys, []);
       assert.equal(await prisma.mediaObject.count({ where: { tenantId: tenant.id } }), beforeCount);
-    } finally {
-      await mailRequest("/objects", { method: "PUT", body: { pause: false, clear: true } });
-      await prisma.chatMember.update({ where, data: { canPost: true } });
     }
   });
 
@@ -941,7 +967,23 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
   await t.test("private media ranges, invisible links, repeat cleanup and foreign tenant", async () => {
     const text = randomUUID();
     const { upload: file } = await (await upload(chat.id, "text/plain", text)).json();
+    const actual=await prisma.mediaObject.findUniqueOrThrow({where:{id:file.id}});
+    await stored(actual,Buffer.from(text));
+    const url=apiBaseUrl+"/media/"+file.id;
+    assert.equal((await fetch(url,{headers:{range:"bytes=0-1"}})).status,401);
+    const foreignLogin=await request("/auth/login",{method:"POST",body:{
+      organizationSlug:otherTenant.slug,email:otherUser.email,password,deviceName:"MinIO isolation",
+    }});
+    assert.equal(foreignLogin.status,200);
+    const headers={authorization:"Bearer "+foreignLogin.body.tokens.accessToken,range:"bytes=0-1"};
+    assert.equal((await fetch(url,{headers})).status,404);
+    assert.equal((await fetch(url,{headers:{...headers,range:"bytes=-"}})).status,404);
+    await prisma.user.update({where:{id:user.id},data:{status:"SUSPENDED"}});
+    try {assert.equal((await mediaRequest(file.id,"GET","bytes=0-2")).status,401)}
+    finally {await prisma.user.update({where:{id:user.id},data:{status:"ACTIVE"}})}
     const full = await mediaRequest(file.id);
+    await download(full.clone(),Buffer.from(text),"text/plain");
+    assert.equal(full.headers.get("accept-ranges"),"bytes");
     assert.equal(full.status, 200);
     assert.match(full.headers.get("cache-control"), /private.*no-store/);
     assert.equal(full.headers.get("x-content-type-options"), "nosniff");
@@ -950,10 +992,14 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       const part = await mediaRequest(file.id, "GET", range);
       assert.equal(part.status, 206);
       assert.equal(part.headers.get("content-range"), "bytes " + start + "-" + end + "/36");
+      await download(part.clone(),Buffer.from(text.slice(start,end+1)),"text/plain","bytes "+start+"-"+end+"/36");
       assert.equal(await part.text(), text.slice(start, end+1));
     }
     for (const value of ["bytes=-0","bytes=36-","bytes=4-1","bytes=0-1,4-5","bytes=-"]) {
-      assert.equal((await mediaRequest(file.id, "GET", value)).status, 416);
+      const invalid=await mediaRequest(file.id, "GET", value);
+      assert.equal(invalid.status,416);
+      assert.equal(invalid.headers.has("content-range"),false);
+      assert.ok(!(await invalid.text()).includes(text));
     }
     const foreign = await prisma.mediaObject.create({ data: {
       tenantId: otherTenant.id, chatId: otherChat.id, uploaderId: otherUser.id, purpose: "ATTACHMENT",
@@ -972,7 +1018,39 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     }
     assert.equal((await mediaRequest(file.id)).status, 404);
     assert.equal(await prisma.auditLog.count({where: {resourceId: file.id, action: "media.delete_orphan"}}), 1);
-    assert.deepEqual((await mailRequest("/objects")).keys, []);
+    assert.deepEqual((await keys()), []);
+  });
+
+  await t.test("MinIO unavailable PUT, retry and durable orphan cleanup after API restart",async()=>{
+    const bytes=Buffer.from(randomUUID());
+    const before=await prisma.mediaObject.count({where:{chatId:chat.id}});
+    await control("deny-put");
+    try {
+      assert.equal((await upload(chat.id,"text/plain",bytes)).status,503);
+      assert.deepEqual(await keys(),[]);
+      assert.equal(await prisma.mediaObject.count({where:{chatId:chat.id}}),before);
+    } finally {await control("normal")}
+    const res=await upload(chat.id,"text/plain",bytes);
+    assert.equal(res.status,201);
+    const id=(await res.json()).upload.id;
+    const row=await prisma.mediaObject.findUniqueOrThrow({where:{id}});
+    await stored(row,bytes);
+    const task=()=>prisma.mediaCleanup.findUniqueOrThrow({where:{objectKey:row.objectKey}});
+    const {pid}=await control("deny-delete");
+    try {
+      for(const deduplicated of [false,true]){
+        const deletion=await mediaRequest(id,"DELETE");
+        assert.deepEqual(await deletion.json(),{deleted:true,storageDeleted:false,deduplicated});
+        assert.equal((await task()).tenantId,tenant.id);
+        await stored(row,bytes);
+      }
+      assert.equal((await mediaRequest(id)).status,404);
+      assert.notEqual((await control("restart")).pid,pid);
+      assert.equal((await task()).tenantId,tenant.id);
+      await stored(row,bytes);
+    } finally {await control("normal")}
+    await cleaned(prisma,row.objectKey);
+    assert.deepEqual(await keys(),[]);
   });
 
   await t.test("media bind, idempotency, same-chat forward, resources and deletion race", async () => {
@@ -988,7 +1066,8 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       token, method: "POST", body: { clientMessageId: randomUUID(), ...body },
     });
     try {
-      const {upload:file} = await (await upload(source, "text/plain", randomUUID())).json();
+      const original=Buffer.from("Источник "+randomUUID());
+      const {upload:file} = await (await upload(source, "text/plain", original)).json();
       const body = {clientMessageId:randomUUID(), mediaId:file.id, kind:"FILE", text:"Пример"};
       assert.equal((await post(body,target)).status,400);
       assert.equal((await post({...body,kind:"TEXT"})).status,400);
@@ -1015,12 +1094,23 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       const originalObject = await prisma.mediaObject.findUniqueOrThrow({where:{id:file.id}});
       const copiedObject = await prisma.mediaObject.findUniqueOrThrow({where:{id:copied.body.media.id}});
       assert.notEqual(copiedObject.objectKey,originalObject.objectKey);
+      await stored(originalObject,original);
+      await stored(copiedObject,original);
+      assert.equal((await keys()).length,2);
+      assert.equal(await prisma.auditLog.count({where:{action:"media.copy",resourceId:copiedObject.id}}),1);
+      assert.equal(await prisma.auditLog.count({where:{action:"chat.message.send",resourceId:copied.body.id}}),1);
+      assert.equal(await prisma.message.count({where:{chatId:target,clientMessageId:copyBody.clientMessageId}}),1);
       assert.equal(await (await mediaRequest(copiedObject.id)).text(), await (await mediaRequest(file.id)).text());
       await prisma.chatMember.deleteMany({where:{userId:user.id,chatId:source}});
       assert.equal((await post({...copyBody,clientMessageId:randomUUID()},target)).status,403);
       assert.equal((await mediaRequest(file.id)).status,403);
+      assert.equal((await mediaRequest(file.id,"GET","bytes=0-1")).status,403);
       assert.equal((await mediaRequest(copiedObject.id)).status,200);
       await prisma.chatMember.create({data:{tenantId:tenant.id,userId:user.id,chatId:source,role:"OWNER"}});
+      assert.equal((await request("/chats/"+target,{method:"DELETE",token})).status,200);
+      await cleaned(prisma,copiedObject.objectKey);
+      await stored(originalObject,original);
+      await download(await mediaRequest(file.id),original,"text/plain");
       const history = await request("/chats/"+source+"/messages",{token});
       assert.equal(history.body.items[0].media.id,file.id);
       await post({text:"https://example.test/abc https://example.test/abc"});
@@ -1035,7 +1125,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       assert.equal(linked,attach.status===201?1:0);
     } finally {
       await prisma.chat.deleteMany({where:{id:{in:[source,target]}}});
-      await mailRequest("/objects", { method:"PUT",body:{clear:true} });
+      await until("chat cascade",async()=>!(await keys()).length,95000);
     }
   });
 
@@ -1054,7 +1144,10 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     const route = apiBaseUrl + "/users/" + user.id + "/avatar";
     const get = () => fetch(route,{headers});
     assert.equal((await get()).status,404);
+    let previous;
     for (let i=0;i<2;i++) {
+      if(previous)await control("deny-delete");
+      try {
       const response = await send(png);
       assert.equal(response.status,201);
       assert.equal((await response.json()).profile.avatarUrl,"/api/v1/users/" + user.id + "/avatar");
@@ -1065,15 +1158,28 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       const avatar = await prisma.mediaObject.findFirstOrThrow({where:{tenantId:tenant.id,purpose:"AVATAR",status:"AVAILABLE"}});
       assert.equal((await mediaRequest(avatar.id)).status,404);
       assert.equal((await mediaRequest(avatar.id,"DELETE")).status,404);
+      await stored(avatar,png);
+      await download(await get(),png,"image/png");
+      if(previous){
+        assert.notEqual(previous.objectKey,avatar.objectKey);
+        assert.ok(await prisma.mediaCleanup.findUnique({where:{objectKey:previous.objectKey}}));
+        await stored(previous,png);
+        await control("normal");
+        await cleaned(prisma,previous.objectKey);
+        await stored(avatar,png);
+      }
+      previous=avatar;
+      } finally {await control("normal")}
     }
     const foreign = await prisma.mediaObject.create({data:{tenantId:otherTenant.id,uploaderId:otherUser.id,objectKey:randomUUID(),
       fileName:"a.png",mimeType:"image/png",size:png.length,purpose:"AVATAR"}});
     assert.equal((await fetch(apiBaseUrl+"/users/"+otherUser.id+"/avatar",{headers})).status,404);
     await prisma.mediaObject.delete({where:{id:foreign.id}});
     const removed = await fetch(endpoint,{method:"DELETE",headers});
+    await cleaned(prisma,previous.objectKey);
     assert.equal((await removed.json()).profile.avatarUrl,null);
     assert.equal((await get()).status,404);
-    assert.deepEqual((await mailRequest("/objects")).keys,[]);
+    assert.deepEqual((await keys()),[]);
   });
 
   await t.test("current user matches the authenticated identity", async () => {

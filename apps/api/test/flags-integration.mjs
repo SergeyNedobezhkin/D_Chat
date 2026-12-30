@@ -1,3 +1,4 @@
+import { stored, download } from "./minio-check.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -189,6 +190,10 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
     const file = await upload("voice");
     assert.equal(file.status,201);
     const {upload:recording} = await file.json();
+    const voiceRow=await db.mediaObject.findUniqueOrThrow({where:{id:recording.id}});
+    assert.equal(voiceRow.mimeType,"audio/wav");
+    await stored(voiceRow,wav);
+    await download(await fetch(base+"/media/"+recording.id,{headers:{authorization:"Bearer "+token}}),wav,"audio/wav");
     await patch(token,voice,false);
     assert.deepEqual(await rights(),{voice:false,video:true});
     assert.equal((await upload("voice")).status,403);
@@ -208,6 +213,42 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
     const binary = await fetch(base+"/media/"+recording.id,{headers:{authorization:"Bearer "+token}});
     assert.equal(binary.status,200);
     assert.deepEqual(Buffer.from(await binary.arrayBuffer()),wav);
+  });
+
+  await t.test("real MinIO video and avatar bytes, same-tenant viewer and foreign denial",async()=>{
+    await patch(token,video,true);
+    const auth = who => ({authorization:"Bearer "+who});
+    // 16x16 VP8 frames recorded from a three-colour canvas in Chrome.
+    const clip=Buffer.from("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAIAEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAe7srgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDdGZmTYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh+3rIFBDEhSDgQFV7oEBhoVWX1ZQOOCdsIEQuoEQU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAQ7ngQCg6aG+gQAAAPACAJ0BKhAAEAAABwiFhYiZhIgBJBATrVAfwB/QEGpvcP7+67y/+U9jivo/8p+//5PdnjSmiX/5OAB1oaampO6BAaWfEAIAnQEqEAAQAAAHCIWFiJmEiAEkEABgawD+/7qDAKDPoa6BAHcAsQEAABAJIADAAYH/oGAHeP7/p3k//8nuzxpTRL/8nu//Ovmuo4upvUQAdaGZppfugQGlktEBAAAQCSAAwADCwX+gAEAAAPuBAKDNoayBAPQAsQEAABAJIADAAYH/oGAGEP77sCv/vxBTikqf/fiL/+WH4/qTz/5WIHWhmaaX7oEBpZLRAQAAEAkgAMAAwsF/oABAAAD7gXccU7trjbuLs4EAt4b3gQHxgdQ=","base64");
+    const form=new FormData();
+    form.set("purpose","video-message");
+    form.set("durationMs","330");
+    form.set("file",new Blob([clip],{type:"video/webm"}),"клип.webm");
+    const result=await fetch(base+media,{method:"POST",headers:auth(token),body:form});
+    assert.equal(result.status,201);
+    const {upload:file}=await result.json();
+    assert.equal(file.fileName,"клип.webm");
+    assert.equal((await post({kind:"VIDEO",mediaId:file.id})).status,201);
+    const row=await db.mediaObject.findUniqueOrThrow({where:{id:file.id}});
+    assert.equal(row.purpose,"VIDEO_MESSAGE");
+    await stored(row,clip);
+    const url=base+"/media/"+file.id;
+    await download(await fetch(url,{headers:auth(token)}),clip,"video/webm");
+    await download(await fetch(url,{headers:{...auth(token),range:"bytes=-8"}}),clip.subarray(-8),"video/webm","bytes "+(clip.length-8)+"-"+(clip.length-1)+"/"+clip.length);
+    assert.equal((await fetch(url,{headers:auth(employee.token)})).status,403);
+    assert.equal((await fetch(url,{headers:auth(outside.token)})).status,404);
+    await patch(token,video,false);
+
+    const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64");
+    const avatar=new FormData();
+    avatar.set("file",new Blob([png],{type:"image/png"}),"фото.png");
+    const endpoint=base+"/profile/avatar";
+    assert.equal((await fetch(endpoint,{method:"POST",headers:auth(token),body:avatar})).status,201);
+    const route=base+"/users/"+user.id+"/avatar";
+    await download(await fetch(route,{headers:auth(employee.token)}),png,"image/png");
+    assert.equal((await fetch(route,{headers:auth(outside.token)})).status,404);
+    assert.equal((await fetch(route)).status,401);
+    assert.ok((await fetch(endpoint,{method:"DELETE",headers:auth(token)})).ok);
   });
 
   await t.test("disabled forwarding denies same/cross chat text and file without side effects",async()=>{

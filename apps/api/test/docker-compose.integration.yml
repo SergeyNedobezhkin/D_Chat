@@ -1,8 +1,22 @@
 services:
+  test-minio:
+    extends:
+      file: ./apps/api/test/minio.yml
+      service: test-minio
+    networks: [backend]
+
+  api-migrate:
+    environment:
+      DCHAT_TEST_COMPOSE: "1"
+
   api:
+    command: ["node", "apps/api/test/minio-harness.mjs"]
+    volumes:
+      - ./apps/api/test:/app/apps/api/test:ro
     environment:
       DCHAT_MAIL_PROVIDER: resend
-      DCHAT_S3_ENDPOINT: http://mail-capture:3025
+      DCHAT_TEST_COMPOSE: "1"
+      DCHAT_S3_ENDPOINT: http://127.0.0.1:19001
       DCHAT_S3_BUCKET: dchat-test
       DCHAT_S3_REGION: us-east-1
       DCHAT_S3_ACCESS_KEY_ID: test-only
@@ -17,6 +31,8 @@ services:
       DCHAT_BOOTSTRAP_OWNER_PASSWORD: Integration-bootstrap-owner-password
       RATE_LIMIT_MAX: 1000
     depends_on:
+      test-minio:
+        condition: service_started
       mail-capture:
         condition: service_healthy
 
