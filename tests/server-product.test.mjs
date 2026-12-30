@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFile(new URL(path, root), "utf8");
@@ -387,16 +388,63 @@ test("recorded media retries reuse upload identity and respect read-only chats",
   );
 });
 
-test("read receipts retry after a quiet bounded backoff", async () => {
-  const shell = await source("app/DChatShell.tsx");
-  const receiptAt = shell.indexOf("const markVisibleConversationRead");
-  const receipt = shell.slice(receiptAt, receiptAt + 2_300);
-
-  assert.ok(receiptAt > 0);
+function assertReadBackoff(shell) {
+  const file = ts.createSourceFile("DChatShell.tsx", shell, ts.ScriptTarget.Latest);
+  const receipts = [];
+  function visit(node) {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "markVisibleConversationRead"
+    ) {
+      receipts.push(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  assert.equal(receipts.length, 1, "expected one read callback declaration");
+  const [declaration] = receipts;
+  assert.ok(declaration.getStart(file) > 0);
+  const receipt = declaration.getText(file);
   assert.match(shell, /messageId: string; retryAfter: number/);
   assert.match(receipt, /failedReceipt\.retryAfter > Date\.now\(\)/);
-  assert.match(receipt, /retryAfter: Date\.now\(\) \+ 7_000/);
+  assert.match(receipt, /retryAfter: Date\.now\(\) \+ 7_000\s*,/);
   assert.doesNotMatch(receipt, /setToast\(/);
+}
+
+test("read receipts retry after a quiet bounded backoff", async () => {
+  assertReadBackoff(await source("app/DChatShell.tsx"));
+});
+
+test("read backoff survives LF, CRLF and a longer callback", async () => {
+  const shell = await source("app/DChatShell.tsx");
+  const lf = shell.replaceAll("\r\n", "\n");
+  for (const eol of ["\n", "\r\n"]) {
+    const variant = lf.replaceAll("\n", eol);
+    assertReadBackoff(variant);
+    const padded = variant.replace(
+      "retryAfter: Date.now()",
+      "/*" + "x".repeat(2_301) + "*/ retryAfter: Date.now()",
+    );
+    assert.notEqual(padded, variant);
+    assertReadBackoff(padded);
+  }
+});
+
+test("an unrelated retry cannot satisfy a broken read backoff", async () => {
+  const shell = await source("app/DChatShell.tsx");
+  const retry = "retryAfter: Date.now() + 7_000";
+  const broken = shell.replace(retry, "retryAfter: Infinity");
+  assert.notEqual(broken, shell);
+  const decoy = broken.replace(
+    "const loadConversationMessagePage",
+    "const unrelated = { " + retry + " };\n  const loadConversationMessagePage",
+  );
+  assert.notEqual(decoy, broken);
+  assert.throws(() => assertReadBackoff(decoy), {
+    code: "ERR_ASSERTION",
+    actual: /retryAfter: Infinity/,
+  });
 });
 
 test("files and links are uploaded, listed and opened from conversation history", async () => {
