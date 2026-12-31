@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { waitScan, pollVerdict, fixture } from "./minio-check.mjs";
 import { keys, stored, control, until, cleaned, download } from "./minio-check.mjs";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
@@ -871,13 +874,22 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     );
   });
 
-  const upload = (id, mime, bytes, purpose = "attachment", token = session.tokens.accessToken) => {
+  const rawUpload = (id, mime, bytes, purpose = "attachment", token = session.tokens.accessToken) => {
     const form = new FormData();
     form.set("purpose", purpose);
     form.set("file", new Blob([bytes], { type: mime }), "Файл " + randomUUID() + ".txt");
     return fetch(apiBaseUrl + "/conversations/" + id + "/media", {
       method: "POST", signal:AbortSignal.timeout(25000), headers: token ? { authorization: "Bearer " + token } : {}, body: form,
     });
+  };
+
+  const upload = async (...args) => {
+    const response = await rawUpload(...args);
+    if (!response.ok) return response;
+    assert.equal(response.status,202);
+    const payload = await response.json();
+    await pollVerdict(payload, apiBaseUrl, session.tokens.accessToken);
+    return Response.json(payload, {status:response.status});
   };
 
   await t.test("media refuses unauthorized, foreign, disabled, empty and mislabeled uploads before storage", async () => {
@@ -896,7 +908,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     const text = randomUUID() + "я".repeat(1024 * 1024);
     const response = await upload(chat.id, "text/plain", text);
     const result = await response.json();
-    assert.equal(response.status, 201, JSON.stringify(result));
+    assert.equal(response.status, 202, JSON.stringify(result));
     const { upload: file } = result;
     assert.equal(file.conversationId, chat.id);
     assert.equal(file.size, Buffer.byteLength(text));
@@ -960,6 +972,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
     }
   });
 
+  let foreignAvToken;
   const mediaRequest = (id, method = "GET", range) => fetch(apiBaseUrl + "/media/" + id, {
     method, headers: { authorization: "Bearer " + session.tokens.accessToken, ...(range && {range}) },
   });
@@ -975,6 +988,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       organizationSlug:otherTenant.slug,email:otherUser.email,password,deviceName:"MinIO isolation",
     }});
     assert.equal(foreignLogin.status,200);
+    foreignAvToken=foreignLogin.body.tokens.accessToken;
     const headers={authorization:"Bearer "+foreignLogin.body.tokens.accessToken,range:"bytes=0-1"};
     assert.equal((await fetch(url,{headers})).status,404);
     assert.equal((await fetch(url,{headers:{...headers,range:"bytes=-"}})).status,404);
@@ -1031,7 +1045,7 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       assert.equal(await prisma.mediaObject.count({where:{chatId:chat.id}}),before);
     } finally {await control("normal")}
     const res=await upload(chat.id,"text/plain",bytes);
-    assert.equal(res.status,201);
+    assert.equal(res.status,202);
     const id=(await res.json()).upload.id;
     const row=await prisma.mediaObject.findUniqueOrThrow({where:{id}});
     await stored(row,bytes);
@@ -1085,7 +1099,16 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       await prisma.chat.update({where:{id:target},data:{historyExportDisabled:true}});
       assert.equal((await post(copyBody,target)).status,403);
       await prisma.chat.update({where:{id:target},data:{historyExportDisabled:false}});
-      const copied = await post(copyBody,target);
+      await control("av-hold");
+      const copying = post(copyBody,target);
+      try {
+        await until("destination scan",async()=> (await control("state")).avPending);
+        const row=await prisma.mediaObject.findFirstOrThrow({where:{chatId:target}});
+        assert.equal(row.scanStatus,"PENDING");
+        assert.equal((await mediaRequest(row.id)).status,404);
+        assert.equal(await prisma.message.count({where:{mediaId:row.id}}),0);
+      } finally {await control("av-normal")}
+      const copied = await copying;
       assert.equal(copied.status,201,JSON.stringify(copied.body));
       assert.notEqual(copied.body.media.id,file.id);
       assert.equal(copied.body.media.conversationId,target);
@@ -1149,8 +1172,8 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       if(previous)await control("deny-delete");
       try {
       const response = await send(png);
-      assert.equal(response.status,201);
-      assert.equal((await response.json()).profile.avatarUrl,"/api/v1/users/" + user.id + "/avatar");
+      await waitScan(response,apiBaseUrl,session.tokens.accessToken);
+      assert.equal((await prisma.user.findUniqueOrThrow({where:{id:user.id}})).avatarUrl,"/api/v1/users/" + user.id + "/avatar");
       const image = await get();
       assert.equal(image.headers.get("content-type"),"image/png");
       assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
@@ -1175,11 +1198,187 @@ test("NestJS works with real PostgreSQL and Redis", async (t) => {
       fileName:"a.png",mimeType:"image/png",size:png.length,purpose:"AVATAR"}});
     assert.equal((await fetch(apiBaseUrl+"/users/"+otherUser.id+"/avatar",{headers})).status,404);
     await prisma.mediaObject.delete({where:{id:foreign.id}});
+    await control("av-hold");
+    const unsafe = await send(Buffer.concat([png,fixture()]));
+    try {
+      await until("replacement held",async()=> (await control("state")).avPending);
+      await download(await get(),png,"image/png");
+    } finally {await control("av-normal")}
+    const refused=await waitScan(unsafe,apiBaseUrl,session.tokens.accessToken,"INFECTED");
+    const rejected=await prisma.mediaObject.findUniqueOrThrow({where:{id:refused}});
+    await cleaned(prisma,rejected.objectKey);
+    await download(await get(),png,"image/png");
+    await stored(previous,png);
     const removed = await fetch(endpoint,{method:"DELETE",headers});
     await cleaned(prisma,previous.objectKey);
     assert.equal((await removed.json()).profile.avatarUrl,null);
     assert.equal((await get()).status,404);
     assert.deepEqual((await keys()),[]);
+  });
+
+  const avToken=session.tokens.accessToken;
+  const scanRow=id=>prisma.mediaObject.findUniqueOrThrow({where:{id}});
+  const denied=async id=>{
+    assert.equal((await mediaRequest(id)).status,404);
+    assert.equal((await mediaRequest(id,"GET","bytes=0-1")).status,404);
+    const bind=await request("/chats/"+chat.id+"/messages",{method:"POST",token:avToken,
+      body:{clientMessageId:randomUUID(),kind:"FILE",mediaId:id}});
+    assert.equal(bind.status,400);
+    // Simulate a pre-upgrade message still linked to an object under quarantine.
+    const tenantId=tenant.id;
+    const link=await prisma.message.create({data:{tenantId,chatId:chat.id,senderId:user.id,kind:"FILE",mediaId:id}});
+    const target=await prisma.chat.create({data:{tenantId,createdById:user.id,title:randomUUID(),type:"GROUP"}});
+    try {
+      await prisma.chatMember.create({data:{tenantId,chatId:target.id,userId:user.id,role:"OWNER"}});
+      const list=await request("/conversations/"+chat.id+"/media",{token:avToken});
+      assert.equal(list.status,200);
+      assert.ok(!list.body.media.some(item=>item.id===id));
+      assert.equal((await mediaRequest(id)).status,404);
+      const copy=await request("/chats/"+target.id+"/messages",{method:"POST",token:avToken,
+        body:{clientMessageId:randomUUID(),forwardedFromMessageId:link.id,copyMedia:true}});
+      assert.equal(copy.status,404);
+      assert.equal(await prisma.mediaObject.count({where:{chatId:target.id}}),0);
+    } finally {
+      await prisma.message.delete({where:{id:link.id}});
+      await prisma.chat.delete({where:{id:target.id}});
+    }
+  };
+  const submit=async(bytes=Buffer.from(randomUUID()))=>{
+    const accepted=await rawUpload(chat.id,"text/plain",bytes);
+    assert.equal(accepted.status,202);
+    const payload=await accepted.json();
+    const {upload}=payload;
+    assert.equal(upload.scanStatus,"PENDING");
+    assert.equal(upload.url,undefined);
+    return {id:upload.id,payload};
+  };
+  const scanAudit=id=>prisma.auditLog.findMany({where:{resourceId:id,action:"media.scan"}});
+  await t.test("AV blocked verdicts never authorize content, survive unavailable delete and restart",async()=>{
+    const rows=[];
+    await control("deny-delete");
+    try {
+      for(const infected of [true,false]){
+        await control(infected?"av-hold":"av-large");
+        const bytes=Buffer.concat([Buffer.from(randomUUID()),infected?fixture():Buffer.alloc(0)]);
+        const {id,payload}=await submit(bytes);
+        if(infected){
+          await until("real verdict held",async()=> (await control("state")).avPending);
+          await denied(id);
+          const path="/media/"+id+"/scan-status";
+          assert.equal((await request(path,{})).status,401);
+          const access=foreignAvToken;
+          assert.equal((await request(path,{token:access})).status,404);
+          await control("av-normal");
+        }
+        const result=infected?"INFECTED":"SCAN_FAILED";
+        await pollVerdict(payload,apiBaseUrl,avToken,result);
+        await denied(id);
+        const row=await scanRow(id);
+        rows.push(row);
+        assert.equal(row.scanAttempts,infected?1:3);
+        await stored(row,bytes);
+        const audit=await scanAudit(id);
+        assert.equal(audit.length,1);
+        assert.deepEqual(audit[0].metadata,{result,attempts:row.scanAttempts});
+      }
+      await control("av-normal");
+      await control("restart");
+      for(const row of rows) assert.ok(await prisma.mediaCleanup.findUnique({where:{objectKey:row.objectKey}}));
+    } finally {await control("normal");await control("av-normal")}
+    await Promise.all(rows.map(row=>cleaned(prisma,row.objectKey)));
+    for(const row of rows)assert.equal((await scanRow(row.id)).scanStatus,row.scanStatus);
+  });
+
+  await t.test("AV lost, invalid, timed out and unavailable responses retry only the same object",async()=>{
+    for(const fault of ["drop","bad","slow","off"]){
+      await control("av-"+fault);
+      const {id,payload}=await submit();
+      try {
+        await until("persistent retry",async()=>{
+          const row=await scanRow(id);
+          return row.scanAttempts===1 && !row.scanLease && row.scanStatus==="PENDING";
+        },18000);
+        assert.equal((await mediaRequest(id)).status,404);
+      } finally {await control("av-normal")}
+      await pollVerdict(payload,apiBaseUrl,avToken);
+      assert.equal((await scanAudit(id)).length,1);
+      assert.ok((await scanRow(id)).scanAttempts>1);
+      assert.equal((await mediaRequest(id,"DELETE")).status,200);
+    }
+  });
+
+  await t.test("AV expired lease after API and engine restart, authorization rechecked",async()=>{
+    const where={tenantId_chatId_userId:{tenantId:tenant.id,chatId:chat.id,userId:user.id}};
+    const member=await prisma.chatMember.findUniqueOrThrow({where});
+    await control("av-hold");
+    const {id,payload}=await submit();
+    try {
+      await until("claimed",async()=> (await control("state")).avPending);
+      const row=await scanRow(id);
+      assert.ok(row.scanLease);
+      await prisma.chatMember.update({where,data:{canPost:false}});
+      await prisma.mediaObject.update({where:{id},data:{scanLeaseUntil:new Date(Date.now()+120000)}});
+      await control("restart");
+      await control("av-normal");
+      const project=process.env.DCHAT_AV_PROJECT;
+      assert.match(project,/^(dc014av\d+|dchat-av)$/);
+      execFileSync("docker",["compose","-p",project,"-f",fileURLToPath(new URL("./clamav.yml",import.meta.url)),
+        "restart","-t","2","test-av"],{timeout:30000,stdio:"ignore"});
+      await until("real signatures after restart",async()=> (await fetch(apiBaseUrl+"/health/ready")).ok,90000);
+      assert.equal((await scanRow(id)).scanStatus,"PENDING");
+      await prisma.mediaObject.update({where:{id},data:{scanLeaseUntil:new Date(Date.now()-1000)}});
+      await pollVerdict(payload,apiBaseUrl,avToken);
+      assert.equal((await scanAudit(id)).length,1);
+      assert.ok((await scanRow(id)).scanAttempts>1);
+      assert.equal((await mediaRequest(id)).status,404);
+      assert.equal((await request("/chats/"+chat.id+"/messages",{method:"POST",token:avToken,
+        body:{clientMessageId:randomUUID(),kind:"FILE",mediaId:id}})).status,403);
+      await prisma.chatMember.delete({where});
+      assert.equal((await mediaRequest(id)).status,403);
+    } finally {
+      await control("av-normal");
+      await prisma.chatMember.upsert({where,create:member,update:{canPost:member.canPost}});
+    }
+    assert.equal((await mediaRequest(id,"DELETE")).status,200);
+  });
+
+  await t.test("AV database rollback cannot publish a scanned object without its audit",async()=>{
+    await control("av-hold");
+    const {id,payload}=await submit();
+    try {
+      await until("scan before audit", async()=> (await control("state")).avPending);
+      await prisma.$executeRaw`ALTER TABLE "AuditLog" ADD CONSTRAINT av_test_failure
+        CHECK (action <> 'media.scan') NOT VALID`;
+      try {
+        await control("av-normal");
+        const barrier=await submit();
+        await until("worker processed next job",async()=> (await scanRow(barrier.id)).scanAttempts>0);
+        const row=await scanRow(id);
+        assert.equal(row.scanStatus,"PENDING");
+        assert.ok(row.scanLease);
+        assert.equal((await scanAudit(id)).length,0);
+        assert.equal((await mediaRequest(id)).status,404);
+        await mediaRequest(barrier.id,"DELETE");
+      } finally {await prisma.$executeRaw`ALTER TABLE "AuditLog" DROP CONSTRAINT av_test_failure`}
+      await prisma.mediaObject.update({where:{id},data:{scanLeaseUntil:new Date(0)}});
+      await pollVerdict(payload,apiBaseUrl,avToken);
+      assert.equal((await scanAudit(id)).length,1);
+      assert.equal((await mediaRequest(id,"DELETE")).status,200);
+    } finally {await control("av-normal")}
+  });
+
+  await t.test("AV late result cannot revive a deleted upload",async()=>{
+    await control("av-hold");
+    const {id}=await submit();
+    try {
+      await until("claimed",async()=> (await control("state")).avPending);
+      assert.equal((await mediaRequest(id,"DELETE")).status,200);
+    } finally {await control("av-normal")}
+    const next=await submit();
+    await pollVerdict(next.payload,apiBaseUrl,avToken);
+    assert.equal((await scanRow(id)).status,"DELETED");
+    assert.equal((await scanAudit(id)).length,0);
+    assert.equal((await mediaRequest(next.id,"DELETE")).status,200);
   });
 
   await t.test("current user matches the authenticated identity", async () => {

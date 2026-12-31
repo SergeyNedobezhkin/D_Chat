@@ -53,6 +53,7 @@ function validCatalogQuery(params: URLSearchParams) {
 }
 
 export interface BackendAdapter {
+  watchScans?(show: (state: string) => void): () => void;
   mediaRequest?(path: string, init?: RequestInit): Promise<Response>;
   createChat?(title: string, type: "DIRECT" | "GROUP" | "CLIENT", memberIds: string[], clientNonce: string): Promise<Response>;
   deleteChat?(id: string): Promise<Response>;
@@ -350,8 +351,81 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
 
   const disconnects = new Set<()=>void>();
   function stopRealtime(){ for(const stop of disconnects)stop(); disconnects.clear(); }
+  let reportScan: ((state: string) => void) | undefined;
+  const scans = new Set<AbortController>();
+  const scanKey = () => viewer && "dchat.scan." + viewer.tenantId + "." + viewer.id;
+  const validId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  function cancelScans(clear = false) {
+    for (const controller of scans) controller.abort();
+    scans.clear();
+    const key = scanKey();
+    if (clear && key) {
+      try { window.sessionStorage.removeItem(key); } catch { /* unavailable */ }
+      reportScan?.("");
+    }
+  }
+
+  async function pollScan(id: string, avatar: boolean, resume = false, parent?: AbortSignal) {
+    const controller = new AbortController();
+    scans.add(controller);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000), ...(parent ? [parent] : [])]);
+    const key = scanKey();
+    try {
+      if (!key || !validId.test(id)) throw Error();
+      try { window.sessionStorage.setItem(key, (avatar ? "avatar:" : "file:") + id); } catch { /* no reload */ }
+      reportScan?.("PENDING");
+      for (let i = 0; i < 80; i++) {
+        signal.throwIfAborted();
+        const response = await request("/media/" + id + "/scan-status", { signal });
+        if (!response.ok) throw Error();
+        const status = await response.json() as { mediaId: string; scanStatus: string; terminal: boolean };
+        signal.throwIfAborted();
+        if (status.mediaId !== id || status.terminal !== (status.scanStatus !== "PENDING")) throw Error();
+        if (status.scanStatus === "CLEAN") {
+          try {
+            if (window.sessionStorage.getItem(key)?.endsWith(":" + id)) window.sessionStorage.removeItem(key);
+          } catch { /* optional storage */ }
+          reportScan?.(resume && !avatar ? "RESELECT" : "CLEAN");
+          return;
+        }
+        if (status.scanStatus !== "PENDING") {
+          reportScan?.(status.scanStatus === "INFECTED" ? "INFECTED" : "SCAN_FAILED");
+          return false;
+        }
+        await new Promise(resolve => setTimeout(resolve, 750));
+      }
+    } catch { /* Never display an upstream error or verdict. */ }
+    finally { scans.delete(controller); }
+    if (!controller.signal.aborted) reportScan?.("SCAN_FAILED");
+    return false;
+  }
+
+  async function uploadMedia(route: string, init: RequestInit) {
+    const controller = new AbortController();
+    scans.add(controller);
+    const signal = init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
+    const failure = () => Response.json({ error: { message: "Файл не прошёл проверку. Выберите другой файл." } }, { status: 422 });
+    try {
+      const result = await request(route, { ...init, signal });
+      if (!result.ok) return result;
+      if (result.status !== 202) return failure();
+      const { upload } = await result.json() as { upload?: { id: string; scanStatus: string } };
+      signal.throwIfAborted();
+      const avatar = route === "/profile/avatar";
+      if (upload?.scanStatus !== "PENDING" || !validId.test(upload.id) ||
+          await pollScan(upload.id, avatar, false, signal) === false) return failure();
+      signal.throwIfAborted();
+      if (avatar) {
+        const profile = await request("/profile", { signal });
+        if (!profile.ok) return failure();
+        return Response.json({ profile: await profile.json() });
+      }
+      return Response.json({ upload: { ...upload, scanStatus: "CLEAN", url: "/api/v1/media/" + upload.id } });
+    } finally { scans.delete(controller); }
+  }
+
   function setViewer(user: NestUser | null) {
-    if (user?.id !== viewer?.id || user?.tenantId !== viewer?.tenantId) { stopRealtime(); participantsByChat.clear(); }
+    if (user?.id !== viewer?.id || user?.tenantId !== viewer?.tenantId) { cancelScans(true); stopRealtime(); participantsByChat.clear(); }
     viewer = user;
   }
 
@@ -403,6 +477,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
   }
 
   async function endSession(path: string) {
+    cancelScans(true);
     stopRealtime();
     const result = await request(path, { method: "POST" });
     if (result.ok || result.status === 401) setViewer(null);
@@ -789,6 +864,18 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
     getMessages(conversationId, cursor, limit, signal) {
       return messagePage(conversationId, cursor, limit,signal);
     },
+    watchScans(show) {
+      reportScan = show;
+      const key = scanKey();
+      try {
+        const saved = key && window.sessionStorage.getItem(key);
+        if (saved) {
+          const [kind, id] = saved.split(":");
+          if (validId.test(id)) void pollScan(id, kind === "avatar", true);
+        }
+      } catch { /* optional storage */ }
+      return () => { reportScan = undefined; cancelScans(); };
+    },
     mediaRequest(path, init = {}) {
       const route = path.replace(/^\/api(?:\/v1)?\//, "/");
       if (!/^\/(?:conversations\/[a-f0-9-]+\/media(?:\/access)?|media\/[a-f0-9-]+|users\/[a-f0-9-]+\/avatar|profile\/avatar)$/i.test(route)) {
@@ -806,7 +893,7 @@ function createNestAdapter(options: BackendAdapterOptions): BackendAdapter {
             form.append(key, value);
           }
         }
-        return request(route, { ...init, body: form });
+        return uploadMedia(route, { ...init, body: form });
       }
       return request(route, init);
     },

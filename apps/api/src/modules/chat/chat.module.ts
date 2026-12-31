@@ -1,3 +1,4 @@
+import { ScanService } from "../media/scan.service";
 import { Module } from "@nestjs/common";
 
 import { OutboxModule } from "../../outbox/outbox.module";
@@ -39,6 +40,7 @@ import { PinnedConversationsService } from "./pinned-conversations.service";
   providers: [
     ChatService,
     MediaStorage,
+    ScanService,
     PinnedConversationsService,
     NotificationPreferencesService,
     ConversationPinService,

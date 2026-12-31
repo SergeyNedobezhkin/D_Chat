@@ -3,7 +3,7 @@ import { randomUUID, randomBytes } from "node:crypto";
 import test from "node:test";
 import { ConfigService } from "@nestjs/config";
 import { AuthService } from "../dist/auth/auth.service.js";
-import { prepareUpgrade, seed, snapshot } from "./upgrade-fixture.mjs";
+import { insertLegacyMedia, legacyMedia, prepareUpgrade, seed, snapshot } from "./upgrade-fixture.mjs";
 
 const hash = () => randomBytes(32).toString("hex");
 
@@ -24,13 +24,13 @@ test("populated profile upgrade 21 -> 22 preserves identity, approval and conten
   await db.authIdentity.create({data:{...binding,userId:pending.id,provider:"github",subject:randomUUID()}});
   await db.auditLog.create({data:{tenantId:tenant.id,actorId:owner.id,resourceType:"user",
     resourceId:pending.id,action:"admin.user.oauth_approved"}});
-  await db.mediaObject.create({data:{tenantId:tenant.id,uploaderId:owner.id,purpose:"AVATAR",
-    objectKey:randomUUID(),fileName:"test.png",mimeType:"image/png",size:128}});
+  await insertLegacyMedia(db,{tenantId:tenant.id,uploaderId:owner.id,purpose:"AVATAR",
+    objectKey:randomUUID(),fileName:"test.png",mimeType:"image/png",size:128});
   await db.emailVerification.create({data:{...binding,challengeHash:hash(),passwordHash:hash(),codeHash:hash(),expiresAt}});
   await db.passwordRecovery.create({data:{...binding,purpose:"password-reset",credential:hash(),secretHash:hash(),expiresAt}});
   const state = async () => ({ ...await snapshot(db),
     identities: await db.authIdentity.findMany({orderBy:{subject:"asc"}}),
-    audit: await db.auditLog.findMany(), media: await db.mediaObject.findMany(),
+    audit: await db.auditLog.findMany(), media: await db.mediaObject.findMany({select:legacyMedia}),
     verification: await db.emailVerification.findMany(), recovery: await db.passwordRecovery.findMany(),
   });
   const before = await state();

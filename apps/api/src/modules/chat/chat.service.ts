@@ -1,3 +1,6 @@
+import { assertMediaPrincipal } from "../media/access";
+import { setTimeout as waitScan } from "node:timers/promises";
+import { readable, isReadable } from "../media/clam";
 import { guestAccess, isClient, lockChat } from "./client-access";
 import {
   DOMAIN_EVENT_TYPES,
@@ -918,6 +921,7 @@ export class ChatService {
     let created: Message & { replyTo: Message | null };
     try {
       created = await this.prisma.$transaction(async (transaction) => {
+        if (mediaId) await assertMediaPrincipal(transaction, principal);
         if (policy) enforce(await commitFlags(transaction, this.config, principal.tenantId), kind, forwarding);
         if (isClient(membership.chat)) await lockChat(transaction, principal.tenantId, chatId);
         if (!mediaId) {
@@ -935,17 +939,21 @@ export class ChatService {
           if (!target.canPost) throw new ForbiddenException();
           const visible = await transaction.message.findFirst({
             where: { id: copying.id, tenantId: principal.tenantId, deletedAt: null, mediaId,
-              media: { is: { status: "AVAILABLE", purpose: copy.purpose } } },
+              media: { is: { ...readable, purpose: copy.purpose } } },
           });
           if (!visible || copy.purpose !== purpose) throw new BadRequestException("INVALID_MEDIA");
-          await transaction.mediaObject.create({ data: copy });
+          const released = await transaction.mediaObject.updateMany({
+            where: { id: copy.id, ...readable, copyUntil: { gt: new Date() } },
+            data: { copyUntil: null },
+          });
+          if (!released.count) throw new BadRequestException("INVALID_MEDIA");
           await transaction.auditLog.create({data: {tenantId: principal.tenantId, actorId: principal.userId,
             action: "media.copy", resourceType: "media", resourceId: copy.id, metadata: { chatId, sourceMessageId: copying.id } }});
         } else if (mediaId) {
           await transaction.$queryRaw`SELECT id FROM "MediaObject"
             WHERE "tenantId" = ${principal.tenantId}::uuid AND id = ${mediaId}::uuid FOR UPDATE`;
           const file = await transaction.mediaObject.findFirst({
-            where: { id: mediaId, tenantId: principal.tenantId, chatId, status: "AVAILABLE",
+            where: { id: mediaId, tenantId: principal.tenantId, chatId, ...readable,
               OR: [
                 { uploaderId: principal.userId, messages: { none: {} } },
                 { messages: { some: { deletedAt: null } } },
@@ -1029,7 +1037,7 @@ export class ChatService {
         return message;
       });
     } catch (error) {
-      if (copy) await this.storage.compensate(copy.objectKey);
+      if (copy) await this.discardCopy(copy.id);
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === "P2002"
@@ -1068,24 +1076,43 @@ export class ChatService {
     }
   }
 
+  private async discardCopy(id: string) {
+    await this.prisma.mediaObject.updateMany({
+      where: { id, copyUntil: { not: null }, status: "AVAILABLE" },
+      data: { status: "DELETED", deletedAt: new Date() },
+    });
+  }
+
   private async prepareCopy(principal: AuthPrincipal, message: Message, mediaId: string, target: Chat) {
     const { tenantId, userId: uploaderId } = principal;
     const source = await this.assertMember(principal, message.chatId);
     this.checkCopy(source.chat, target);
     const file = await this.prisma.mediaObject.findFirst({
-      where: { id: mediaId, tenantId, chatId: message.chatId, status: "AVAILABLE" },
+      where: { id: mediaId, tenantId, chatId: message.chatId, ...readable },
     });
     if (!file) throw new NotFoundException("MEDIA_NOT_FOUND");
     const id = randomUUID();
     const objectKey = "tenants/" + tenantId + "/conversations/" + target.id + "/" + id;
     try {
       await this.storage.copy(file.objectKey, objectKey);
+      const { fileName, size, durationMs, mimeType, purpose } = file;
+      const copy = await this.prisma.mediaObject.create({ data: {
+        tenantId, id, chatId: target.id, uploaderId, objectKey, fileName, size, durationMs, mimeType, purpose,
+        copyUntil: new Date(Date.now() + 60000),
+      } });
+      for (let attempt = 0; attempt < 80; attempt++) {
+        await waitScan(150);
+        const row = await this.prisma.mediaObject.findUnique({ where: { id }, select: { scanStatus: true, status: true } });
+        if (row?.status !== "AVAILABLE") break;
+        if (row.scanStatus === "CLEAN") return copy;
+        if (row.scanStatus !== "PENDING") break;
+      }
+      throw new ConflictException("MEDIA_COPY_UNAVAILABLE");
     } catch (error) {
       await this.storage.compensate(objectKey);
+      await this.discardCopy(id);
       throw error;
     }
-    const { fileName, size, durationMs, mimeType, purpose } = file;
-    return { tenantId, id, chatId: target.id, uploaderId, objectKey, fileName, size, durationMs, mimeType, purpose };
   }
 
   private async toIdempotentMessageView(
@@ -1400,7 +1427,7 @@ export class ChatService {
       senderId: message.senderId,
       clientMessageId: message.clientMessageId,
       kind: message.kind,
-      ...(message.media?.status === "AVAILABLE" && !message.deletedAt
+      ...(isReadable(message.media) && !message.deletedAt
         ? { media: mediaView(message.media, this.config.getOrThrow<string>("API_PREFIX")) } : {}),
       text: message.text,
       replyToMessageId: message.replyToMessageId,

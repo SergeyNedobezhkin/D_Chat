@@ -101,5 +101,22 @@ export async function prepareUpgrade(t, previous) {
       WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
     assert.deepEqual(applied.map((row) => row.migration_name), names.slice(0, count));
   }
-  return { db, names, copy, deploy };
+  return { url, db, names, copy, deploy };
+}
+
+export const legacyMedia = {
+  id:true, tenantId:true, chatId:true, uploaderId:true, objectKey:true,
+  fileName:true, mimeType:true, size:true, durationMs:true, purpose:true,
+  status:true, createdAt:true, deletedAt:true,
+};
+
+// The v26 client can write defaults for columns absent in older databases.
+export async function insertLegacyMedia(db, data) {
+  const id = randomUUID();
+  await db.$executeRaw`INSERT INTO "MediaObject"
+    (id,"tenantId","chatId","uploaderId","objectKey","fileName","mimeType",size,purpose,status,"deletedAt")
+    VALUES (${id}::uuid,${data.tenantId}::uuid,${data.chatId ?? null}::uuid,${data.uploaderId}::uuid,
+      ${data.objectKey},${data.fileName},${data.mimeType},${data.size},${data.purpose}::"MediaPurpose",
+      ${data.status ?? "AVAILABLE"}::"MediaStatus",${data.deletedAt ?? null})`;
+  return db.mediaObject.findUniqueOrThrow({where:{id},select:legacyMedia});
 }

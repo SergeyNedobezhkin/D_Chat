@@ -1,3 +1,6 @@
+import { ConfigService } from "@nestjs/config";
+import { readFlags, enforce } from "../../feature-flags/policy";
+import { readable } from "./clam";
 import {
   ConflictException, Controller, Delete, Get, Headers, HttpException, NotFoundException,
   Param, ParseUUIDPipe, Res, StreamableFile,
@@ -24,10 +27,24 @@ function byteRange(header: string, size: number) {
 @Controller("media")
 export class DownloadController {
   constructor(
+    private readonly config: ConfigService,
     private readonly chats: ChatService,
     private readonly prisma: PrismaService,
     private readonly storage: MediaStorage,
   ) {}
+
+  @Get(":id/scan-status")
+  async status(@CurrentUser() user: AuthPrincipal, @Param("id", ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) reply: FastifyReply) {
+    const row = await this.prisma.mediaObject.findFirst({
+      where: { id, tenantId: user.tenantId, status: "AVAILABLE", uploaderId: user.userId, copyUntil: null },
+      select: { scanStatus: true, chatId: true },
+    });
+    if (!row) throw new NotFoundException("MEDIA_NOT_FOUND");
+    if (row.chatId) await this.chats.assertMember(user, row.chatId);
+    reply.header("cache-control", "private, no-store");
+    return { mediaId: id, scanStatus: row.scanStatus, terminal: row.scanStatus !== "PENDING" };
+  }
 
   @Get(":id")
   async download(
@@ -35,14 +52,21 @@ export class DownloadController {
     @Headers("range") header: string | undefined, @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const file = await this.prisma.mediaObject.findFirst({
-      where: { id, tenantId: user.tenantId, status: "AVAILABLE", chatId: { not: null },
+      select: { chatId:true, uploaderId:true, purpose:true, objectKey:true, size:true, mimeType:true, fileName:true,
+        _count: { select: { messages:true } } },
+      where: { id, tenantId: user.tenantId, ...readable, chatId: { not: null },
         OR: [
           { messages: { some: { deletedAt: null } } },
           { messages: { none: {} }, uploaderId: user.userId },
         ] },
     });
     if (!file?.chatId) throw new NotFoundException("MEDIA_NOT_FOUND");
-    await this.chats.assertMember(user, file.chatId);
+    const member = await this.chats.assertMember(user, file.chatId);
+    if (!member.canPost && user.userId === file.uploaderId) throw new NotFoundException("MEDIA_NOT_FOUND");
+    // Existing messages remain playable when recording is disabled (TASK-007).
+    if (!file._count.messages && (file.purpose === "VOICE" || file.purpose === "VIDEO_MESSAGE")) {
+      enforce((await readFlags(this.prisma, this.config, user.tenantId)).effective, file.purpose === "VOICE" ? "VOICE" : "VIDEO", false);
+    }
     const range = header ? byteRange(header, file.size) : undefined;
     const length = range ? range.last - range.first + 1 : file.size;
     const contentRange = range && "bytes " + range.first + "-" + range.last + "/" + file.size;

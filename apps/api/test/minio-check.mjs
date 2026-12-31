@@ -1,3 +1,4 @@
+import { PutObjectCommand, DeleteObjectCommand, DeleteBucketCommand } from "@aws-sdk/client-s3";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -43,6 +44,42 @@ export async function keys() {
   const page = await send(new ListObjectsV2Command({ Bucket }));
   assert.ok(!page.IsTruncated);
   return (page.Contents ?? []).map((item) => item.Key);
+}
+
+export async function waitScan(response, base, token, expected = "CLEAN") {
+  assert.equal(response.status, 202);
+  return pollVerdict(await response.json(), base, token, expected);
+}
+
+export async function pollVerdict({upload, requestId}, base, token, expected = "CLEAN") {
+  assert.ok(requestId && upload.id);
+  assert.equal(upload.scanStatus, "PENDING");
+  assert.equal(upload.url, undefined);
+  const mediaId = upload.id;
+  await until("scan " + expected, async () => {
+    const res = await fetch(base + "/media/" + mediaId + "/scan-status", {
+      headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(res.status, 200);
+    const status = await res.json();
+    if (status.scanStatus === "PENDING") return false;
+    assert.deepEqual(status, { mediaId, scanStatus: expected, terminal: true });
+    return true;
+  }, 45000);
+  return mediaId;
+}
+
+export const fixture = () => Buffer.from(["X5O!P%@AP[4\\PZX54(P^)7CC)7}$","EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join(""));
+
+export async function seedStorage(t, rows, body) {
+  await provision();
+  t.after(async () => {
+    for (const row of rows) await send(new DeleteObjectCommand({ Bucket, Key: row.objectKey }));
+    await send(new DeleteBucketCommand({ Bucket }));
+  });
+  for (const row of rows) await send(new PutObjectCommand({
+    Bucket, Key: row.objectKey, Body: body, ContentType: row.mimeType,
+  }));
 }
 
 export async function provision() {

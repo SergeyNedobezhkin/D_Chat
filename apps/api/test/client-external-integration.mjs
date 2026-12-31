@@ -1,3 +1,4 @@
+import { waitScan } from "./minio-check.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID as uuid, createHash } from "node:crypto";
@@ -73,7 +74,7 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
   assert.deepEqual(await db.$queryRaw`SELECT conname::text AS name FROM pg_constraint
     WHERE conrelid='"TenantFeatureFlag"'::regclass AND contype='c' AND convalidated`,
     [{name:"TenantFeatureFlag_key_check"}]);
-  assert.equal(await db.$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`.then(rows=>rows.length),25);
+  assert.equal(await db.$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`.then(rows=>rows.length),26);
   for(const id of [tenantId,foreign]) await db.tenant.create({data:{id,slug:id,name:"Компания "+id}});
   const passwordHash=await argon2.hash(password);
   const actor=async(role,id=tenantId,email=address())=>{
@@ -295,8 +296,8 @@ test("CLIENT customer boundary on isolated tenants",async t=>{
       return fetch(base+"/conversations/"+a.id+"/media",{method:"POST",headers:{authorization:"Bearer "+guest},body:form});
     };
     const res=await upload();
-    assert.equal(res.status,201);
-    file=(await res.json()).upload.id;
+    file=await waitScan(res,base,guest);
+    assert.equal((await fetch(base+"/media/"+file+"/scan-status",{headers:{authorization:"Bearer "+manager.token}})).status,404);
     assert.equal(await (await fetch(base+"/media/"+file,{headers:{authorization:"Bearer "+guest}})).text(),bytes);
     const attached=(await send(guest,a.id,{kind:"FILE",mediaId:file})).data;
     for(const [id,token] of [[b.id,guest],[internal.id,manager.token]]){

@@ -270,6 +270,8 @@ export async function nestBff(request: Request, env: Config): Promise<Response> 
           Number(request.headers.get("content-length")) !== 0 || !validCatalogQuery(url.searchParams)) return fail(400);
     }
     if (path.startsWith(recoveryRoot)) return recoveryBff(request, env, url, api, secret, origin);
+    if (path.includes("/scan-status") && (method !== "GET" || url.search ||
+        !/^\/media\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/scan-status$/i.test(path))) return fail(404);
     const ticketRoute = path === "/realtime/ticket";
     if (ticketRoute && (method !== "POST" || url.search || request.headers.has("transfer-encoding") ||
       (request.body && request.headers.get("content-length") !== "0"))) return fail(400);

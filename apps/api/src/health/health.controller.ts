@@ -1,3 +1,4 @@
+import { ready } from "../modules/media/clam";
 import {
   Controller,
   Get,
@@ -30,6 +31,7 @@ export class HealthController {
       await Promise.all([
         this.prisma.$queryRaw`SELECT 1`,
         this.redis.ping(),
+        process.env.DCHAT_S3_ENDPOINT ? ready() : undefined,
       ]);
       return {
         status: "ok",

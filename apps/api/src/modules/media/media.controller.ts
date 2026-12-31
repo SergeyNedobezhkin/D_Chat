@@ -1,9 +1,11 @@
+import { assertMediaPrincipal } from "./access";
+import { readable } from "./clam";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  Controller, ForbiddenException, Get, Logger, Param, ParseUUIDPipe, Post, Req, Res,
+  Controller, HttpCode, ForbiddenException, Get, Logger, Param, ParseUUIDPipe, Post, Req, Res,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -43,7 +45,7 @@ export class MediaController {
     const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
     const [files, texts] = await Promise.all([
       this.prisma.message.findMany({
-        where: { ...where, media: { is: { status: "AVAILABLE" } } },
+        where: { ...where, media: { is: readable } },
         orderBy: [...orderBy], take: 200, include: { media: true, sender: { select: { displayName: true } } },
       }),
       this.prisma.message.findMany({
@@ -74,6 +76,7 @@ export class MediaController {
   }
 
   @Post()
+  @HttpCode(202)
   @AtomicAudit()
   async upload(
     @CurrentUser() user: AuthPrincipal, @Param("chatId", ParseUUIDPipe) chatId: string,
@@ -92,6 +95,7 @@ export class MediaController {
       await this.storage.put(objectKey, path, file);
       try {
         const row = await this.prisma.$transaction(async tx => {
+          await assertMediaPrincipal(tx, user);
           if (!(await this.chats.assertMember(user, chatId, tx)).canPost) throw new ForbiddenException("POSTING_DISABLED");
           if (purpose !== "attachment") {
             enforce(await commitFlags(tx, this.config, tenantId), purpose === "voice" ? "VOICE" : "VIDEO", false);
@@ -108,7 +112,7 @@ export class MediaController {
         });
         return { requestId: request.id, upload: {
           id, conversationId: chatId, fileName, mimeType, size, durationMs, purpose,
-          createdAt: row.createdAt.toISOString(), url: "/" + this.config.getOrThrow<string>("API_PREFIX") + "/media/" + id,
+          createdAt: row.createdAt.toISOString(), scanStatus: row.scanStatus,
         } };
       } catch (error) {
         try {

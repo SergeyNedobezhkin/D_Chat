@@ -64,11 +64,11 @@ export class MediaStorage {
     } catch { Logger.error("Media reconciliation required", "MediaStorage"); }
   }
 
-  async get(key: string, length: number, range?: { first: number; last: number }) {
+  async get(key: string, length: number, range?: { first: number; last: number }, signal?: AbortSignal) {
     try {
       const result = await this.connection().send(new GetObjectCommand({
         Bucket: this.bucket, Key: key, Range: range && "bytes=" + range.first + "-" + range.last,
-      }), { abortSignal: AbortSignal.timeout(120000) });
+      }), { abortSignal: signal ?? AbortSignal.timeout(120000) });
       if (!(result.Body instanceof Readable) || result.ContentLength !== length ||
           (range && !result.ContentRange?.startsWith("bytes " + range.first + "-" + range.last + "/"))) {
         if (result.Body instanceof Readable) result.Body.destroy();

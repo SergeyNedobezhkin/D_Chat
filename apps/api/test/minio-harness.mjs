@@ -1,3 +1,4 @@
+import { createServer as tcp, connect } from "node:net";
 // Test-only parent. The fault proxy preserves signed Host, path and streaming
 // body. It can delay a real acknowledgement but never stores or serves bytes.
 import assert from "node:assert/strict";
@@ -10,6 +11,39 @@ import { compose, direct, provision, until } from "./minio-check.mjs";
 assert.equal(process.env.DCHAT_S3_ENDPOINT, "http://127.0.0.1:19001");
 assert.equal(process.env.DCHAT_S3_BUCKET, "dchat-test");
 await provision();
+// Relay the real engine response or inject transport faults. Never synthesize a clean verdict.
+let fault = "normal";
+const held = new Set();
+const av = tcp(client => {
+  const upstream = connect(compose ? 3310 : 13312, compose ? "test-av" : "127.0.0.1");
+  const stop = () => { upstream.destroy(); client.destroy(); };
+  client.on("error", stop).on("close", stop).setTimeout(18000, stop);
+  upstream.on("error", stop);
+  let command = "", mode = "normal";
+  client.on("data", chunk => {
+    if (command.length < 10) {
+      command += chunk.subarray(0, 10 - command.length).toString("latin1");
+      if (command.startsWith("zINSTREAM")) mode = fault;
+    }
+    if (mode === "off") stop();
+  });
+  client.pipe(upstream);
+  const bytes = [];
+  upstream.on("data", chunk => bytes.push(chunk));
+  upstream.on("end", () => {
+    const send = () => client.end(Buffer.concat(bytes));
+    if (mode === "drop") return stop();
+    if (mode === "slow") return;
+    if (mode === "large") return client.end(Buffer.alloc(513));
+    if (mode === "bad") return client.end("unknown\\0");
+    if (mode !== "hold" || fault !== "hold") return send();
+    held.add(send);
+    client.once("close", () => held.delete(send));
+  });
+});
+await once(av.listen(13313, "127.0.0.1"), "listening");
+process.env.DCHAT_AV_HOST = "127.0.0.1";
+process.env.DCHAT_AV_PORT = "13313";
 let mode = "normal",
   release,
   child,
@@ -107,7 +141,10 @@ const controls = createServer(async (req, res) => {
     return res.writeHead(403).end();
   const action = req.url.slice(1);
   try {
-    if (["hold", "normal", "deny-delete", "deny-put"].includes(action)) {
+    if (/^av-(normal|off|drop|slow|bad|large|hold)$/.test(action)) {
+      fault = action.slice(3);
+      if (fault !== "hold") { for (const send of held) send(); held.clear(); }
+    } else if (["hold", "normal", "deny-delete", "deny-put"].includes(action)) {
       mode = action;
       if (mode !== "hold") release?.();
     } else if (action === "restart") {
@@ -130,7 +167,7 @@ const controls = createServer(async (req, res) => {
     } else if (action === "shutdown") {
       res.on("finish", shutdown);
     } else if (action !== "state") return res.writeHead(404).end();
-    res.end(JSON.stringify({ pending: !!release, pid: child?.pid }));
+    res.end(JSON.stringify({ avPending: held.size, pending: !!release, pid: child?.pid }));
   } catch {
     res.writeHead(500).end();
   }

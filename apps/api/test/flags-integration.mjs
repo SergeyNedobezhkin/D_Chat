@@ -1,3 +1,4 @@
+import { waitScan, pollVerdict, fixture } from "./minio-check.mjs";
 import { stored, download } from "./minio-check.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -188,8 +189,19 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
     assert.equal((await upload("voice")).status,403);
     await db.chatMember.updateMany({where:member,data:{canPost:true}});
     const file = await upload("voice");
-    assert.equal(file.status,201);
-    const {upload:recording} = await file.json();
+    const fileData = await file.json();
+    assert.equal(file.status,202);
+    await pollVerdict(fileData,base,token);
+    const infected = Buffer.from(wav);
+    fixture().copy(infected,65);
+    const sample = new FormData();
+    sample.set("purpose","voice");
+    sample.set("durationMs","100");
+    sample.set("file",new Blob([infected],{type:"audio/wav"}),"audio.wav");
+    const blockedVoice=await waitScan(await fetch(base+media,{method:"POST",headers:{authorization:"Bearer "+token},body:sample}),base,token,"INFECTED");
+    assert.equal((await post({kind:"VOICE",mediaId:blockedVoice})).status,400);
+    assert.equal((await fetch(base+"/media/"+blockedVoice,{headers:{authorization:"Bearer "+token}})).status,404);
+    const {upload:recording} = fileData;
     const voiceRow=await db.mediaObject.findUniqueOrThrow({where:{id:recording.id}});
     assert.equal(voiceRow.mimeType,"audio/wav");
     await stored(voiceRow,wav);
@@ -225,8 +237,14 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
     form.set("durationMs","330");
     form.set("file",new Blob([clip],{type:"video/webm"}),"клип.webm");
     const result=await fetch(base+media,{method:"POST",headers:auth(token),body:form});
-    assert.equal(result.status,201);
-    const {upload:file}=await result.json();
+    const resultData = await result.json();
+    assert.equal(result.status,202);
+    await pollVerdict(resultData,base,token);
+    form.set("file",new Blob([clip,fixture()],{type:"video/webm"}),"sample.webm");
+    const blockedVideo=await waitScan(await fetch(base+media,{method:"POST",headers:auth(token),body:form}),base,token,"INFECTED");
+    assert.equal((await post({kind:"VIDEO",mediaId:blockedVideo})).status,400);
+    assert.equal((await fetch(base+"/media/"+blockedVideo,{headers:{...auth(token),range:"bytes=0-1"}})).status,404);
+    const {upload:file}=resultData;
     assert.equal(file.fileName,"клип.webm");
     assert.equal((await post({kind:"VIDEO",mediaId:file.id})).status,201);
     const row=await db.mediaObject.findUniqueOrThrow({where:{id:file.id}});
@@ -243,7 +261,7 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
     const avatar=new FormData();
     avatar.set("file",new Blob([png],{type:"image/png"}),"фото.png");
     const endpoint=base+"/profile/avatar";
-    assert.equal((await fetch(endpoint,{method:"POST",headers:auth(token),body:avatar})).status,201);
+    await waitScan(await fetch(endpoint,{method:"POST",headers:auth(token),body:avatar}),base,token);
     const route=base+"/users/"+user.id+"/avatar";
     await download(await fetch(route,{headers:auth(employee.token)}),png,"image/png");
     assert.equal((await fetch(route,{headers:auth(outside.token)})).status,404);
@@ -253,8 +271,10 @@ test("tenant flags on disposable PostgreSQL, Redis and an isolated allowlisted A
 
   await t.test("disabled forwarding denies same/cross chat text and file without side effects",async()=>{
     const attachment = await upload("attachment");
-    assert.equal(attachment.status,201);
-    const file = (await attachment.json()).upload;
+    const attachmentData = await attachment.json();
+    assert.equal(attachment.status,202);
+    await pollVerdict(attachmentData,base,token);
+    const file = attachmentData.upload;
     const sent = await post({kind:"FILE",mediaId:file.id});
     const text = await post({text:randomUUID()});
     assert.equal(sent.status,201);

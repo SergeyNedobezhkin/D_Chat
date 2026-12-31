@@ -1,4 +1,9 @@
 services:
+  test-av:
+    extends:
+      file: ./apps/api/test/clamav.yml
+      service: test-av
+    networks: [backend]
   test-minio:
     extends:
       file: ./apps/api/test/minio.yml
@@ -7,6 +12,8 @@ services:
 
   api-migrate:
     environment:
+      DCHAT_AV_HOST: 127.0.0.1
+      DCHAT_AV_PORT: "13313"
       DCHAT_TEST_COMPOSE: "1"
 
   api:
@@ -15,6 +22,8 @@ services:
       - ./apps/api/test:/app/apps/api/test:ro
     environment:
       DCHAT_MAIL_PROVIDER: resend
+      DCHAT_AV_HOST: 127.0.0.1
+      DCHAT_AV_PORT: "13313"
       DCHAT_TEST_COMPOSE: "1"
       DCHAT_S3_ENDPOINT: http://127.0.0.1:19001
       DCHAT_S3_BUCKET: dchat-test
@@ -31,6 +40,8 @@ services:
       DCHAT_BOOTSTRAP_OWNER_PASSWORD: Integration-bootstrap-owner-password
       RATE_LIMIT_MAX: 1000
     depends_on:
+      test-av:
+        condition: service_healthy
       test-minio:
         condition: service_started
       mail-capture:

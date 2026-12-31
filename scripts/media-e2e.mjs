@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { cleaned, sameBytes, stored } from "../apps/api/test/minio-check.mjs";
+import { control, fixture, cleaned, sameBytes, stored } from "../apps/api/test/minio-check.mjs";
 import { setTimeout as wait } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -100,6 +100,66 @@ try {
     }
     const { profileFlow } = await import("./profile-e2e.mjs");
     await profileFlow(page, nest, urls);
+    if(nest) {
+      const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+      const openProfile=async()=>{
+        await page.locator("nav button:visible").filter({hasText:/^Профиль$/}).first().click();
+        await page.locator(".settings-dialog").waitFor();
+        if(page.viewportSize().width===390) await page.locator(".settings-dialog select:visible").first().selectOption("profile");
+        else await page.getByRole("button",{name:"Раздел настроек: Профиль",exact:true}).click();
+        await page.locator(".settings-dialog textarea").first().waitFor();
+      };
+      const uploadAvatar=buffer=>page.locator('.settings-dialog input[type="file"]').setInputFiles({
+        name:randomUUID()+".png",mimeType:"image/png",buffer,
+      });
+      // Wait for outstanding workspace requests and cookie rotation before navigation.
+      const reloadScan=async()=>{
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(()=>navigator.locks.request("dchat-nest-refresh",()=>true));
+        await page.reload();
+      };
+      const state=value=>page.locator('[data-scan="'+value+'"]').waitFor({timeout:15000});
+      for(const width of [1400,390]){
+        await page.setViewportSize({width,height:width===390?844:940});
+        for(const avatar of [true,false]){
+          if(avatar) await openProfile();
+          else await row.click();
+          const name=randomUUID()+".txt";
+          await control("av-hold");
+          try {
+            if(avatar) await uploadAvatar(Buffer.concat([png,fixture()]));
+            else {
+              const picker=page.waitForEvent("filechooser");
+              await page.getByRole("button",{name:"Прикрепить файл",exact:true}).click();
+              await (await picker).setFiles({name,mimeType:"text/plain",buffer:Buffer.concat([Buffer.from(randomUUID()),fixture()])});
+              await page.getByRole("button",{name:"Отправить файл",exact:true}).click();
+            }
+            await state("PENDING");
+            assert.equal(await page.locator(".attachment-card").filter({hasText:name}).count(),0);
+            await reloadScan();
+            await state("PENDING");
+          } finally {await control("av-normal")}
+          await state("INFECTED");
+          await reloadScan();
+          await state("INFECTED");
+          if(avatar){
+            await openProfile();
+            assert.equal(await page.getByText("Удалить фото").count(),0);
+            await uploadAvatar(png);
+            await state("CLEAN");
+            await page.getByText("Удалить фото").click();
+            await page.getByText("Удалить фото").waitFor({state:"detached"});
+            await page.keyboard.press("Escape");
+          } else {
+            await row.click();
+            assert.equal(await page.locator(".attachment-card").filter({hasText:name}).count(),0);
+            await reloadScan();
+          }
+          console.log("AV",width,avatar?"avatar":"file","pending, reload, rejected, no premature publication OK");
+        }
+      }
+      await page.setViewportSize({width:1400,height:940});
+    }
     await row.click();
     await page.locator(".composer textarea").fill(text);
     await page.getByRole("button",{name:"Отправить сообщение",exact:true}).click();
@@ -206,7 +266,7 @@ try {
       const forbidden = /accessToken|refreshToken|dchat:nestjs:refresh-token|eyJ[\w-]+\.[\w-]+\./i;
       assert.ok([...urls, ...logs].every(value => !forbidden.test(value) && !value.includes(cookie.value)));
       assert.ok(urls.every(value => !value.includes(":13301/")));
-      assert.ok([...urls,...logs].every(value=>!/:1900[012]|X-Amz-Credential|AWS4-HMAC-SHA256/i.test(value)));
+      assert.ok([...urls,...logs].every(value=>!/:1331[23]|:3310|objectKey|Dchat\.SafeFixture|:1900[012]|X-Amz-Credential|AWS4-HMAC-SHA256/i.test(value)));
       const api = origin + "/api/nest/auth/";
       const headers = { origin, "x-dchat-bff": "1" };
       const http = page.context().request;

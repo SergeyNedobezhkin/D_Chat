@@ -1025,6 +1025,13 @@ export function DChatShell({
 }) {
   const readOnly = backendAdapter.kind === "nestjs";
   const [previewAvatar, setPreviewAvatar] = useState<string | null>(null);
+  const [scanState, setScanState] = useState("");
+  useEffect(() => backendAdapter.watchScans?.(setScanState), [backendAdapter]);
+  useEffect(() => {
+    if (!scanState || scanState === "PENDING") return;
+    const timeout = setTimeout(() => setScanState(""), 6000);
+    return () => clearTimeout(timeout);
+  }, [scanState]);
   const mediaUnavailable = readOnly && !backendAdapter.mediaRequest;
   const [selectedId, setSelectedId] = useState("");
   const [filter, setFilter] = useState<ChatFilter>("all");
@@ -5936,6 +5943,12 @@ export function DChatShell({
 
   return (
     <MediaContext.Provider value={backendAdapter.mediaRequest}>
+      {scanState && <div className="toast" role="status" data-scan={scanState} style={{zIndex: 10000, pointerEvents: "none", top: 8, bottom: "auto"}}>
+        {scanState === "PENDING" ? "Проверяем файл…" :
+          scanState === "CLEAN" ? "Проверка пройдена" :
+          scanState === "RESELECT" ? "Проверка пройдена. Для отправки выберите файл заново." :
+          scanState === "INFECTED" ? "Файл отклонён. Выберите другой." : "Не удалось проверить файл. Повторите загрузку."}
+      </div>}
     <main className="dchat-viewport">
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />

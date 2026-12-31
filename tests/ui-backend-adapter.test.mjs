@@ -1268,12 +1268,13 @@ test("preview media sends purpose before file and uses the private adapter for r
     if (url.endsWith("/media")) {
       assert.deepEqual([...init.body.keys()],["purpose","durationMs","file"]);
       assert.equal(init.body.get("file").name,"ролик.webm");
-      return Response.json({upload:media});
+      return Response.json({upload:{...media,scanStatus:"PENDING"}},{status:202});
     }
     if (url.endsWith("/messages")) {
       assert.deepEqual(JSON.parse(init.body),{clientMessageId:nonce,kind:"VIDEO",mediaId,text:""});
       return Response.json({id:crypto.randomUUID(),chatId:id,senderId:user.id,kind:"VIDEO",media});
     }
+    if (url.endsWith("/"+mediaId+"/scan-status")) return Response.json({mediaId,scanStatus:"CLEAN",terminal:true});
     assert.equal(url,"/api/nest/media/"+mediaId);
     return new Response("video");
   });
@@ -1373,4 +1374,51 @@ for(const locks of [true,false])test("ticket and history share one 401 rotation,
  assert.ok(result.every(r=>r.ok));assert.deepEqual([...calls.values()],[2,2]);
  assert.deepEqual([refresh,probe],[1,Number(locks)]);
  await adapter.logout();assert.equal(stops,1);
+});
+
+test("preview AV adapter fails closed on unknown, mismatched and infected replies",async t=>{
+  const {createBackendAdapter}=await loadBackend();
+  const id=crypto.randomUUID();
+  const path="/conversations/"+crypto.randomUUID()+"/media";
+  let reply, calls=0;
+  mockBrowser(t,async url=>{
+    if(url.endsWith("/auth/login"))return Response.json({user});
+    if(url.endsWith(path)) return Response.json({upload:{id,scanStatus:"PENDING"}},{status:202});
+    assert.equal(url,"/api/nest/media/"+id+"/scan-status");
+    calls++;
+    return Response.json(reply);
+  });
+  const api=createBackendAdapter("nestjs",{organizationSlug:"sample"});
+  await api.login({email:user.email,password:"example"});
+  const states=[];
+  const stop=api.watchScans(state=>states.push(state));
+  for (const scanStatus of ["INFECTED","SCAN_FAILED","UNKNOWN","CLEAN"]) {
+    reply={scanStatus,terminal:true,mediaId:scanStatus==="CLEAN"?crypto.randomUUID():id};
+    const result=await api.mediaRequest(path,{method:"POST",body:new FormData()});
+    assert.equal(result.status,422);
+    assert.equal((await result.json()).upload,undefined);
+    assert.equal(states.at(-1),scanStatus==="INFECTED"?"INFECTED":"SCAN_FAILED");
+  }
+  assert.equal(calls,4);
+  stop();
+});
+
+test("preview AV dispose cancels pending status and never returns usable media",async t=>{
+  const {createBackendAdapter}=await loadBackend();
+  const id=crypto.randomUUID();
+  const started=Promise.withResolvers();
+  mockBrowser(t,async (url,init)=>{
+    if(url.endsWith("/auth/login"))return Response.json({user});
+    if(url.endsWith("/media"))return Response.json({upload:{id,scanStatus:"PENDING"}},{status:202});
+    assert.ok(url.endsWith("/scan-status"));
+    started.resolve();
+    return new Promise((_,reject)=>init.signal.addEventListener("abort",()=>reject(Error("cancelled"))));
+  });
+  const api=createBackendAdapter("nestjs",{organizationSlug:"sample"});
+  await api.login({email:user.email,password:"example"});
+  const stop=api.watchScans(()=>{});
+  const result=api.mediaRequest("/conversations/"+id+"/media",{method:"POST",body:new FormData()});
+  await started.promise;
+  stop();
+  assert.equal((await result).status,422);
 });
