@@ -112,11 +112,17 @@ try {
       const uploadAvatar=buffer=>page.locator('.settings-dialog input[type="file"]').setInputFiles({
         name:randomUUID()+".png",mimeType:"image/png",buffer,
       });
-      // Wait for outstanding workspace requests and cookie rotation before navigation.
+      // Background sync may never go idle. Serialize only navigation with BFF rotation.
       const reloadScan=async()=>{
-        await page.waitForLoadState("networkidle");
-        await page.evaluate(()=>navigator.locks.request("dchat-nest-refresh",()=>true));
-        await page.reload();
+        const navigated=page.waitForEvent("framenavigated", frame=>frame===page.mainFrame());
+        await page.evaluate(()=>{
+          void navigator.locks.request("dchat-nest-refresh",()=>new Promise(resolve=>{
+            window.addEventListener("pagehide",()=>resolve(true),{once:true});
+            location.reload();
+          }));
+        });
+        await navigated;
+        await page.waitForLoadState("domcontentloaded");
       };
       const state=value=>page.locator('[data-scan="'+value+'"]').waitFor({timeout:15000});
       for(const width of [1400,390]){
