@@ -30,7 +30,7 @@
     "@nestjs/platform-fastify": "^11.1.3",
     "@nestjs/platform-socket.io": "^11.1.3",
     "@nestjs/websockets": "^11.1.3",
-    "@prisma/client": "^6.12.0",
+    "@prisma/client": "6.12.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "argon2": "^0.43.0",
     "busboy": "^1.6.0",
@@ -50,7 +50,7 @@
     "@types/busboy": "^1.5.5",
     "@types/node": "^22.15.30",
     "@types/passport-jwt": "^4.0.1",
-    "prisma": "^6.12.0",
+    "prisma": "6.12.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.8.3"
   }
